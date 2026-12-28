@@ -146,23 +146,26 @@ pub(crate) fn sure<T: Clone + PartialEq + Default>(data: &mut [T], code: impl Fn
 }
 
 /// Packs a camera photo. With `show`, a recording of the predictions for the window is put there.
-pub fn pack_with(t: &Tables, d: &[u8], show: Option<&mut Vec<u8>>) -> Result<Vec<u8>, String> {
+pub fn pack_with(t: &Tables, d: &[u8], mut show: Option<&mut Vec<u8>>) -> Result<Vec<u8>, String> {
     let (begun, on) = (std::time::Instant::now(), show.is_some());
     if d.len() as u64 > MAX_FILE { return Err("This photo is too large.".into()) }
-    let raw = match find(d) {
-        Ok(r) => r,
-        Err(e) => {
-            let (a, streams, hash) = std::thread::scope(|s| {
-                let hash = s.spawn(|| sha256(d));
-                let z = catch_unwind(AssertUnwindSafe(|| photo::pack(t, d, show))).ok().flatten();
-                z.map(|(a, s)| (a, s, hash.join().unwrap()))
-            }).ok_or(e)?;
+    let raw = find(d);
+    // Sony keeps its preview before the pixels. Others, such as Hasselblad, have it elsewhere: photo.rs finds it.
+    let sony = raw.as_ref().is_ok_and(|r| largest(d).is_some_and(|p| p.end <= r.offset) || photo::previews(d, &[(r.offset, r.width * r.height * 2)]).is_empty());
+    if !sony {
+        let done = std::thread::scope(|s| {
+            let hash = s.spawn(|| sha256(d));
+            let z = catch_unwind(AssertUnwindSafe(|| photo::pack(t, d, show.as_deref_mut()))).ok().flatten();
+            z.map(|(a, s)| (a, s, hash.join().unwrap()))
+        });
+        if let Some((a, streams, hash)) = done {
             let mut out = header(Kind::Camera, d.len() as u64, a, &streams, &hash);
             streams.iter().for_each(|s| out.extend_from_slice(s));
             head(&out, out.len() as u64).map_err(|_| CHECK)?;
             return Ok(out);
         }
-    };
+    }
+    let raw = raw?;
     let end = raw.offset + raw.width * raw.height * 2;
     let pixels = &d[raw.offset..end];
     let (rows, width) = (strip_rows(raw.height, STRIPS), raw.width);
@@ -304,7 +307,7 @@ pub fn info(z: &[u8], total: u64) -> Result<Info, String> {
     let all = !h.kind.has_preview();
     let other = h.kind == Kind::Camera && h.small.1 == 0 && h.aside.1 > 0;
     let small = if all { total.min(MAX_FILE) as usize } else if other { h.strips[h.strips.len().min(photo::FIRST) - 1].end } else { h.side.end.max(h.preview.end) };
-    Ok(Info { kind: h.kind, size: h.size, hash: h.hash, quick: if all { h.size as usize } else if h.kind == Kind::Camera { h.small.1.max(h.aside.1) + 64 } else { h.raw.offset + 64 }, small, start: h.start,
+    Ok(Info { kind: h.kind, size: h.size, hash: h.hash, quick: if all { h.size as usize } else if h.kind == Kind::Camera { h.small.1.max(h.aside.1) + 64 } else { (h.size as usize).saturating_sub(h.raw.width * h.raw.height * 2) + 64 }, small, start: h.start,
               preview: h.kind == Kind::Arw || h.kind == Kind::Camera && (h.small.1 > 0 || other), repair: z[7] == b'4' })
 }
 
@@ -385,7 +388,7 @@ fn photo(t: &Tables, z: &[u8], h: &Head, show: Option<&mut Vec<u8>>) -> Result<V
     Ok(out)
 }
 
-/// Where the largest JPEG preview of an ARW photo is.
+/// Where the largest JPEG preview of an uncompressed photo is.
 fn largest(data: &[u8]) -> Option<std::ops::Range<usize>> {
     let mut best = 0..0;
     let mut dir = num(data, 4, 4)? as usize;
@@ -394,9 +397,18 @@ fn largest(data: &[u8]) -> Option<std::ops::Range<usize>> {
             let r = a as usize..(a + n) as usize;
             if data.get(r.clone()).is_some_and(|p| p.starts_with(&[0xFF, 0xD8])) && r.len() > best.len() { best = r }
         }
+        if let Some(r) = strip_preview(data, dir) { if data.get(r.clone()).is_some_and(|p| p.starts_with(&[0xFF, 0xD8])) && r.len() > best.len() { best = r } }
         dir = match num(data, dir, 2).and_then(|n| num(data, dir + 2 + n as usize * 12, 4)) { Some(n) if n != 0 => n as usize, _ => break };
     }
     (!best.is_empty()).then_some(best)
+}
+
+/// The place of a picture that is stored as one JPEG, as Hasselblad does it. (Pixels in lossless JPEG are no pictures.)
+fn strip_preview(d: &[u8], dir: usize) -> Option<std::ops::Range<usize>> {
+    if !matches!(tag(d, dir, 259)?, 6 | 7) || tag(d, dir, 262)? == 32803 || num(d, dir, 2)? > 1000 { return None }
+    let one = |wanted| (0..num(d, dir, 2)? as usize).map(|k| dir + 2 + k * 12).find(|&e| num(d, e, 2) == Some(wanted)).filter(|&e| num(d, e + 4, 4) == Some(1)).and_then(|_| tag(d, dir, wanted));
+    let (at, size) = (one(273)? as usize, one(279)? as usize);
+    Some(at..at.checked_add(size)?)
 }
 
 /// A JPEG picture of a photo: the camera's preview for ARW (its pixels are not unpacked), or the photo itself.
@@ -417,8 +429,12 @@ pub fn preview(t: &Tables, d: &[u8], total: u64) -> Result<Vec<u8>, String> {
         }
         if d.len() < h.side.end.max(h.preview.end) { return Err("This file is incomplete or damaged.".into()) }
         let mut side = catch_unwind(AssertUnwindSafe(|| side(t, d, &h))).unwrap_or(Err(String::new())).map_err(|_| "This file is damaged.")?;
-        side.truncate(8192 + h.raw.offset);
-        side.split_off(8192)
+        let rest = side.split_off(8192);
+        // Everything but the pixels. A preview behind them is nearer to the beginning here.
+        let (offset, pixels) = (h.raw.offset, h.raw.width * h.raw.height * 2);
+        let behind = num(&rest, 4, 4).and_then(|dir| strip_preview(&rest, dir as usize)).filter(|r| r.start >= offset + pixels).map(|r| r.start - pixels..r.end - pixels);
+        if let Some(j) = behind.and_then(|r| rest.get(r)).filter(|j| j.starts_with(&[0xFF, 0xD8])) { return Ok(turned(j, turn(&rest) as u8)) }
+        rest
     } else {
         // Pictures of other kinds are shown as they are.
         if find(d).is_err() && (is_known(d) || d.starts_with(b"FUJIFILMCCD-RAW ") || d.get(4..11) == Some(b"ftypcrx")) {

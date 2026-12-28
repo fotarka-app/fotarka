@@ -25,7 +25,8 @@ Measured in December 2026 with version 1.2.0 on about 1,300 files: 380 RAW photo
 | Olympus and OM System ORF, ORI | 81 to 100%; OM System is left as it is | 100% | 16 |
 | Pentax PEF | 85 to 97% | 94% | 12 |
 | Samsung SRW | 73 to 100% | 100% | 11 |
-| Hasselblad, Phase One, Leaf (3FR, FFF, IIQ, MOS) | 81 to 100%: most are left as they are | 100% | 19 |
+| Hasselblad 3FR, uncompressed (X2D II 100C) | 32 to 61% | 53% | 9 photos of one person |
+| Hasselblad, Phase One, Leaf (3FR, FFF, IIQ, MOS), already compressed | 81 to 100%: most are left as they are | 100% | 19 |
 | DNG of phones | 25 to 87%: uncompressed ones about 35%, others about 85% | 40% | 26 |
 | DNG of drones, action, 360° and cinema cameras | 31 to 76% | 38% | 15 |
 | DNG of Leica | 47 to 85% | 64% | 15 |

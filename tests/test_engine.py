@@ -107,5 +107,35 @@ def left_alone():
     check("without a window the engine ends properly, and leaves nothing half done", not odd, odd)
 
 
-gains(), exact(), larger(), videos(), left_alone()
+def hasselblad():
+    """An uncompressed photo whose preview is behind the pixels, as in 3FR files."""
+    import io
+    folder, w, h = os.path.join(WORK, "medium"), 1200, 800
+    os.makedirs(folder)
+    camera(os.path.join(folder, "plain.arw"), w, h)
+    px = open(os.path.join(folder, "plain.arw"), "rb").read()[200:]
+    os.unlink(os.path.join(folder, "plain.arw"))
+    j = io.BytesIO()
+    noisy(900, 600).save(j, "JPEG", quality=90)
+    jpeg, at = j.getvalue(), 4096
+    entry = lambda t, k, v: struct.pack("<HHII", t, k, 1, v)
+    first = [entry(259, 3, 7), entry(262, 3, 6), entry(273, 4, at + len(px)), entry(274, 3, 8), entry(279, 4, len(jpeg) + 99), entry(330, 4, 200)]
+    raw = [entry(t, 4, v) for t, v in ((256, w), (257, h), (258, 16), (259, 1), (262, 32803), (273, at), (279, len(px)))]
+    d = (b"II*\0" + struct.pack("<IH", 8, len(first)) + b"".join(first)).ljust(200, b"\0") + struct.pack("<H", len(raw)) + b"".join(raw)
+    photo, shown = os.path.join(folder, "photo.3FR"), os.path.join(WORK, "shown.jpg")
+    with open(photo, "wb") as f:
+        f.write(d.ljust(at, b"\0") + px + jpeg + b"\0" * 99)
+    good = lambda: os.path.exists(shown) and Image.open(shown).size == (900, 600) and Image.open(shown).getexif().get(274) == 8
+    fka("preview", photo, shown)
+    check("a 3FR photo has a preview", good())
+    fka("pack", photo)
+    os.path.exists(shown) and os.unlink(shown)
+    fka("preview", photo + ".fka", shown)
+    check("and has it when it is packed", good())
+    before, size = sha(photo), os.path.getsize(photo + ".fka")
+    fka("unpack", "-o", os.path.join(folder, "back"), photo + ".fka")
+    check("and comes back exactly, much smaller", sha(os.path.join(folder, "back", "photo.3FR")) == before and size < .7 * os.path.getsize(photo), size)
+
+
+gains(), exact(), larger(), videos(), hasselblad(), left_alone()
 done()
