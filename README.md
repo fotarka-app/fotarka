@@ -4,6 +4,10 @@
 
 Lossless archive for photos and videos on Windows. Files get smaller, and restored files are identical to the original, byte for byte.
 
+> [!NOTE]
+> **This project is vibe-coded.** The code, the tests and this text were written by an AI (Claude), directed by a person. Don't assume that
+> an expert has reviewed the code. Every file is unpacked and compared with the original before it is saved, but keep a backup of your originals.
+
 ## Install
 
 Needs 64-bit Windows 10 or 11.
