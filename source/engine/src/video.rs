@@ -1,6 +1,6 @@
 //! Videos whose frames we understand: HAP, Apple ProRes, RED, Motion JPEG, H.264, H.265 and video without compression. The file is cut into pieces that stand on their
 //! own: groups of frames for the models, and everything else for LZMS.
-use crate::{watch, containers, mix, stream::Stream, flat, jpeg, red, blocks::{self, expand, full, squeeze, window, DAMAGED}, coder::*, hap, pool::{limit, stopped, work, STOPPED}, prores, sha256::Sha256};
+use crate::{watch, containers, mix, stream::Stream, flat, jpeg, red, blocks::{self, expand, full, squeeze, window, DAMAGED}, coder::*, hap, pool::{ahead, begin, first, limit, stopped, tick, STOPPED}, prores, sha256::Sha256};
 use std::collections::VecDeque;
 use std::io::{Read, Seek, SeekFrom, Write};
 
@@ -331,6 +331,7 @@ fn pack_stream<const AVX: bool>(method: u8, setup: &Setup, across: usize, d: &[u
         if stopped() { return None }
         side.extend_from_slice(&d[at..a]);
         notes.push((a - at) as u32);
+        tick(a + n - at);
         at = a + n;
         if step > 0 {
             // The headers of the packets go to the list, their content is the video.
@@ -377,9 +378,11 @@ fn unpack_stream<const AVX: bool>(method: u8, mut z: &[u8], size: usize) -> Opti
     let step = match wide { 5 => 188, 6 => 192, _ => 0 };
     let across = if step > 0 { get(&mut text)? as u16 } else { 0 };
     let mut m = Stream::<_, AVX>::new(Decoder::new(z), method == HEVC, if step > 0 { 0 } else { wide }, &sets);
-    let mut out = Vec::with_capacity(size);
+    let (mut out, mut told) = (Vec::with_capacity(size), 0);
     for _ in 0..get(&mut text)? {
         if stopped() { return None }
+        tick(out.len() - told);
+        told = out.len();
         out.extend_from_slice(take(get(&mut text)? as usize, &mut side)?);
         match get(&mut text)? {
             0 if step > 0 => {
@@ -436,6 +439,7 @@ pub fn pack_group(t: &Tables, method: u8, across: usize, planes: &[flat::Plane],
         if stopped() { return None }
         notes.push((a - at) as u32);
         side.extend_from_slice(&d[at..a]);
+        tick(a + n - at);
         at = a + n;
         let f = &d[a..at];
         if let Some(ago) = seen.iter().rev().position(|s| *s == f) { notes.extend([SAME, ago as u32]); continue }
@@ -508,8 +512,11 @@ pub fn unpack_group(t: &Tables, method: u8, mut z: &[u8], size: usize) -> Option
     if across == 0 { return None }
     let planes = if method == FLAT { flat::load(&mut notes)? } else { Vec::new() };
     let mut seen: Vec<std::ops::Range<usize>> = Vec::new();
+    let mut told = 0;
     for _ in 0..count {
         if stopped() { return None }
+        tick(out.len() - told);
+        told = out.len();
         out.extend_from_slice(take(&mut side, *notes.next()? as usize)?);
         let start = out.len();
         match *notes.next()? {
@@ -616,25 +623,24 @@ pub fn pack(t: &Tables, i: &Index, from: &mut (impl Read + Seek), size: u64, to:
                 if let Some(p) = pieces.next() {
                     let d = full(from, p.size).map_err(|e| format!("Can't read this file: {e}"))?;
                     hash.update(&d);
-                    busy.push_back(s.spawn(move || work(|| {
+                    busy.push_back(begin(s, d.len(), 2, move || {
                         watch::set_name(name);
                         let r = smaller(t, i, method, &d, &p);
                         if stopped() { return None }
                         let n = d.len();
                         Some((n, r.unwrap_or((STORED, d))))
-                    })));
+                    }));
                     continue;
                 }
             }
-            let Some(b) = busy.pop_front() else { break };
-            let (n, (kind, z)) = b.join().ok().flatten().ok_or(if stopped() { STOPPED } else { "The check failed, so nothing was saved." })?;
+            let (n, (kind, z)) = first(&mut busy, done, step).flatten().ok_or(if stopped() { STOPPED } else { "The check failed, so nothing was saved." })?;
             let mut head = vec![kind];
             head.extend_from_slice(&(n as u32).to_le_bytes());
             head.extend_from_slice(&(z.len() as u32).to_le_bytes());
             to.write_all(&head).and_then(|_| to.write_all(&z)).map_err(|e| format!("Can't write: {e}"))?;
             written += (HEAD + z.len()) as u64;
             done += n as u64;
-            if !step(done) { return Err(STOPPED.to_string()) }
+            if !step(done + ahead(&busy)) { return Err(STOPPED.to_string()) }
         }
         Ok(())
     })?;
@@ -656,15 +662,14 @@ pub fn unpack(t: &Tables, from: &mut impl Read, size: u64, to: &mut impl Write, 
                 if n == 0 || n as u64 > left || n > GROUP * 4 + GAP as usize || bytes > n || kind > HEVC || kind == STORED && bytes != n { return Err(DAMAGED.to_string()) }
                 let z = full(from, bytes).map_err(|_| DAMAGED)?;
                 left -= n as u64;
-                busy.push_back(s.spawn(move || work(|| { watch::set_name(name); if stopped() { None } else if kind == STORED { Some(z) } else { larger(t, kind, &z, n) } })));
+                busy.push_back(begin(s, n, 1, move || { watch::set_name(name); if stopped() { None } else if kind == STORED { Some(z) } else { larger(t, kind, &z, n) } }));
                 continue;
             }
-            let Some(b) = busy.pop_front() else { break };
-            let d = b.join().ok().flatten().ok_or(if stopped() { STOPPED } else { DAMAGED })?;
+            let d = first(&mut busy, done, step).flatten().ok_or(if stopped() { STOPPED } else { DAMAGED })?;
             hash.update(&d);
             to.write_all(&d).map_err(|e| format!("Can't write: {e}"))?;
             done += d.len() as u64;
-            if !step(done) { return Err(STOPPED.to_string()) }
+            if !step(done + ahead(&busy)) { return Err(STOPPED.to_string()) }
         }
         Ok(())
     })?;

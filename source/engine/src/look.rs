@@ -1,0 +1,114 @@
+//! Does an original look damaged? It is packed like any other file, byte for byte. But somebody should know before the
+//! good copy on the camera card is erased. Only the plan of the file is read here, never its pixels.
+use std::io::{Read, Seek, SeekFrom};
+
+const CUT: &str = "it ends too early, so a part is missing";
+const NIL: &str = "there are only zeros where it should begin";
+
+/// A JPEG that has no end mark after its picture data.
+pub fn jpeg(d: &[u8]) -> Option<&'static str> {
+    if !d.starts_with(&[0xFF, 0xD8]) { return None }
+    let mut at = 2;
+    loop {
+        // Between two marks there may be filling bytes.
+        while d.get(at) == Some(&0xFF) && d.get(at + 1) == Some(&0xFF) { at += 1 }
+        let (Some(&a), Some(&m)) = (d.get(at), d.get(at + 1)) else { return Some(CUT) };
+        if a != 0xFF { return None } // not built like a JPEG: that is for others to judge
+        at += 2;
+        match m {
+            0xD9 => return None,
+            0x01 | 0xD0..=0xD7 => continue,
+            _ => {}
+        }
+        let Some(n) = d.get(at..at + 2) else { return Some(CUT) };
+        at += u16::from_be_bytes([n[0], n[1]]) as usize;
+        if m == 0xDA {
+            // The picture data goes on until a mark that is neither a zero nor a restart.
+            loop {
+                let Some(k) = d.get(at..).and_then(|r| r.iter().position(|&b| b == 0xFF)) else { return Some(CUT) };
+                at += k;
+                match d.get(at + 1) { None => return Some(CUT), Some(0 | 0xD0..=0xD7) => at += 2, Some(0xFF) => at += 1, _ => break }
+            }
+        }
+    }
+}
+
+/// Every other kind: PNG, TIFF and the camera formats made from it, MP4 and MOV.
+pub fn other(f: &mut (impl Read + Seek), size: u64, video: bool) -> Option<&'static str> {
+    let start = read(f, 0, 4096)?;
+    if start.len() >= 512 && start.iter().all(|&b| b == 0) { return Some(NIL) }
+    if start.starts_with(b"\x89PNG\r\n\x1a\n") { return png(f, size) }
+    if start.starts_with(b"II*\0") || start.starts_with(b"MM\0*") { return tiff(f, size, start[0] == b'I') }
+    if start.get(4..8) == Some(b"ftyp") { return boxes(f, size, video) }
+    None
+}
+
+/// Up to n bytes. None only if the disk can't be read: then packing says so.
+fn read(f: &mut (impl Read + Seek), at: u64, n: u64) -> Option<Vec<u8>> {
+    let mut b = Vec::new();
+    f.seek(SeekFrom::Start(at)).ok()?;
+    f.take(n).read_to_end(&mut b).ok()?;
+    Some(b)
+}
+
+fn png(f: &mut (impl Read + Seek), size: u64) -> Option<&'static str> {
+    let mut at = 8;
+    for _ in 0..1_000_000 {
+        let h = read(f, at, 8)?;
+        if h.len() < 8 { return Some(CUT) }
+        at += 12 + u32::from_be_bytes([h[0], h[1], h[2], h[3]]) as u64;
+        if at > size { return Some(CUT) }
+        if &h[4..] == b"IEND" { return None }
+    }
+    None
+}
+
+fn boxes(f: &mut (impl Read + Seek), size: u64, video: bool) -> Option<&'static str> {
+    let (mut at, mut index) = (0, false);
+    for _ in 0..100_000 {
+        if at + 8 > size { break }
+        let h = read(f, at, 16)?;
+        let mut n = u32::from_be_bytes([h[0], h[1], h[2], h[3]]) as u64;
+        if n == 1 && h.len() == 16 { n = u64::from_be_bytes(h[8..16].try_into().unwrap()) }
+        index |= &h[4..8] == b"moov";
+        if n == 0 { return None } // until the end, wherever that is
+        if n < 8 { return None }
+        at = at.saturating_add(n);
+        if at > size && matches!(&h[4..8], b"mdat" | b"moov") { return Some(CUT) }
+    }
+    (video && !index).then_some("its index is missing, as after a recording that was broken off")
+}
+
+fn tiff(f: &mut (impl Read + Seek), size: u64, little: bool) -> Option<&'static str> {
+    let two = |b: &[u8]| if little { u16::from_le_bytes([b[0], b[1]]) } else { u16::from_be_bytes([b[0], b[1]]) } as u64;
+    let four = |b: &[u8]| if little { u32::from_le_bytes([b[0], b[1], b[2], b[3]]) } else { u32::from_be_bytes([b[0], b[1], b[2], b[3]]) } as u64;
+    let first = read(f, 4, 4)?;
+    if first.len() < 4 { return Some(CUT) }
+    let mut todo = vec![four(&first)];
+    let mut seen = 0;
+    while let Some(at) = todo.pop() {
+        if at == 0 { continue }
+        seen += 1;
+        if seen > 64 { break }
+        if at >= size { return Some(CUT) }
+        let n = read(f, at, 2)?;
+        if n.len() < 2 { return Some(CUT) }
+        let n = two(&n);
+        let d = read(f, at + 2, n * 12 + 4)?;
+        if (d.len() as u64) < n * 12 { return Some(CUT) }
+        if d.len() as u64 == n * 12 + 4 { todo.push(four(&d[d.len() - 4..])) }
+        let mut list = |tag: u64| -> Vec<u64> {
+            let Some(e) = d.chunks_exact(12).find(|e| two(e) == tag) else { return vec![] };
+            let (wide, count) = (match two(&e[2..]) { 3 => 2, 4 | 13 => 4, _ => return vec![] }, four(&e[4..]).min(1 << 20));
+            let b = if wide * count <= 4 { e[8..].to_vec() } else { read(f, four(&e[8..]), wide * count).unwrap_or_default() };
+            b.chunks_exact(wide as usize).take(count as usize).map(|v| if wide == 2 { two(v) } else { four(v) }).collect()
+        };
+        // Strips, tiles, and the camera's own preview: all of them must begin and end inside the file.
+        for (start, length) in [(273, 279), (324, 325), (513, 514)] {
+            let (a, b) = (list(start), list(length));
+            if a.len() == b.len() && a.iter().zip(&b).any(|(a, b)| a + b > size) { return Some(CUT) }
+        }
+        todo.extend(list(330));
+    }
+    None
+}

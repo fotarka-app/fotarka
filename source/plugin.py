@@ -35,7 +35,7 @@ class Plugin:
             if e[0] in ("ok", "skip"):  # packed before: tested below like all others
                 ready.append(e[1])
             else:
-                self.result[e[1]] = "can't be made smaller" if e[0] == "keep" else e[2]
+                self.result[e[1]] = "can't be made smaller" if e[0] == "keep" and "smaller" in e[2] else e[2]
         if self.stopped or not ready:
             return
         self.step, before, good = "Testing every packed file", tools.states(ready), []

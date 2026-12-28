@@ -12,7 +12,7 @@ Lossless archive for photos and videos on Windows. Files get smaller, and restor
 
 Needs 64-bit Windows 10 or 11.
 
-1. Download `Fotarka-Setup-1.0.0.exe` from [Releases](../../releases).
+1. Download `Fotarka-Setup-1.0.2.exe` from [Releases](../../releases).
 2. Run it. The setup is not signed, so Windows may warn about an unknown publisher: choose "More info", then "Run anyway".
 3. Choose what you want: opening `.fka` files with a double-click, dragging them into other programs, a desktop icon,
    and `fka` on the command line.
@@ -51,6 +51,7 @@ Needs 64-bit Windows 10 or 11.
    Add `-NoSetup` to leave out the setup.
 
 The program is then in `dist\Fotarka` (start `Fotarka.exe`), and the setup in `setup`. The engine uses no other Rust packages.
+The tests are `python tests/test_engine.py`, `test_damage.py`, `test_window.py` and `test_problems.py`. They make their own pictures, and videos if `ffmpeg` is there.
 `source/logo` has the logo as an editable vector file.
 
 ![The Fotarka window](docs/window.png)
@@ -87,6 +88,8 @@ The program is then in `dist\Fotarka` (start `Fotarka.exe`), and the setup in `s
 ## Using it
 
 - `Fotarka.exe`: the window. Drop photos or folders, then Compress, Restore or Check integrity. Double-click to view. The rest is under Tools.
+  If files are chosen in the list, only those are worked on, and the button says so: "Compress selected (3)". Esc chooses none.
+  Files with a problem are counted until they are fine; "Show only problems" lists just those. Point at a result to read all of it.
 - `fka.exe`: the same for the command line. Run it without arguments for help.
 - Options (in the window) apply to double-clicking a `.fka` in Explorer as well: the viewer, quick previews instead of
   RAW, the whole folder or one photo, how many photos to prepare in advance, thumbnails, processor use, disk space.
@@ -135,7 +138,9 @@ The program is then in `dist\Fotarka` (start `Fotarka.exe`), and the setup in `s
 - Every file becomes one `.fka` file, for example `DSC01234.ARW.fka` or `trip.mov.fka`. A video opens in the Windows
   default program for it, after it is restored in a temporary folder. Only this program can open it: keep a copy of
   the program with your archives.
-- Files that would not get at least 3% smaller are left as they are, and no `.fka` is made.
+- Files that would not get at least 3% smaller, repair data included, are left as they are, and no `.fka` is made.
+- Originals that are empty, cut off or broken in a visible way are named when they are packed, so you can copy them again while the card still has them.
+  This looks at how the file is built (JPEG, PNG, TIFF, most camera formats, MP4 and MOV), not at every pixel: no message is no proof that a photo is fine.
 - Each file is unpacked again and compared with the original before it is saved. Originals are never changed,
   and only removed when you ask for it (to the Recycle Bin). Existing files are never overwritten.
 - Other cameras (ORF, RW2, PEF, SRW, 3FR, IIQ and more) and other camera videos (BRAW, CRM, ARI, NEV, MLV) are accepted too,

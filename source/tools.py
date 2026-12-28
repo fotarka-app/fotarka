@@ -110,18 +110,20 @@ class Window(tk.Toplevel):
         look()
 
 
-def free_space(app, found, failed):
+def free_space(app, found, failed, kept=0):
     """`found`: (path, bytes, packed bytes, state before the test) of originals that were just compared with what is packed."""
     here = [f for f in found if has_bin(f[0])]
     away = len(found) - len(here)
     if not here:
-        messagebox.showinfo("Free up space", "No original can be removed." + (f"\n\n{failed} file(s) are not packed, or not the same as what is packed." if failed else "")
+        messagebox.showinfo("Free up space", "No original can be removed." + (f"\n\n{failed} file(s) are not the same as what is packed, or their .fka has a problem." if failed else "")
+                            + (f"\n\n{kept} file(s) stay because they are not packed yet, or because there is nothing to win. The list says which." if kept else "")
                             + (f"\n\n{away} file(s) are on a drive without a Recycle Bin. They are left alone." if away else ""))
         return []
     total = sum(f[1] for f in here)
     if not messagebox.askyesno("Free up space", f"{len(here)} original(s), {size(total)}, are packed, and restoring gives exactly the same files. This was just tested.\n\n"
                                f"Move these originals to the Recycle Bin? The .fka files take {size(sum(f[2] for f in here))}. The space is free when you empty the Recycle Bin."
-                               + (f"\n\n{failed} other file(s) stay: they are not packed, or not the same as what is packed." if failed else "")
+                               + (f"\n\n{failed} other file(s) stay: they are not the same as what is packed, or their .fka has a problem." if failed else "")
+                               + (f"\n\n{kept} other file(s) stay: they are not packed yet, or there is nothing to win." if kept else "")
                                + (f"\n\n{away} file(s) on drives without a Recycle Bin stay too." if away else "")
                                + "\n\nLightroom shows photos as missing when their originals are gone. For photos that are in a catalog, use the Lightroom plug-in instead (Tools).", default="no", icon="warning"):
         return []

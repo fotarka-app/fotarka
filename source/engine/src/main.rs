@@ -1,5 +1,5 @@
 //! Fotarka: packs photos and videos without losing anything.
-use fotarka::{camera, repair::{self, Healed}, watch, blocks, coder::Tables, format, kinds::*, pool::{self, STOP}, settings::{self, Settings}, sha256::Sha256};
+use fotarka::{camera, repair::{self, Healed}, watch, blocks, coder::Tables, format, look, kinds::*, pool::{self, STOP}, settings::{self, Settings}, sha256::Sha256};
 use std::fs;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::os::windows::fs::FileTimesExt;
@@ -7,7 +7,10 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 use std::time::Instant;
 
-const HELP: &str = "Fotarka 1.0.0 - packs photos and videos without losing anything
+/// A line for whoever listens. If the window is gone, the work must end properly, not with a crash that leaves half a file.
+macro_rules! say { ($($a:tt)*) => {{ let _ = writeln!(std::io::stdout(), $($a)*); }} }
+
+const HELP: &str = "Fotarka 1.0.2 - packs photos and videos without losing anything
 
   fka pack    [-o folder] photos or folders...   makes photo.arw.fka files
   fka unpack  [-o folder] files or folders...    restores the exact files
@@ -33,7 +36,7 @@ Options:  --threads N  processor threads to use in all (0 = all of this computer
 It takes the photos of cameras (ARW, DNG, NEF, CR2, RAF and others), JPEG, PNG, GIF, TIFF, BMP, TGA, DPX, EXR and nearly
 all other pictures, and videos: R3D, MOV, MP4, AVI, MKV, MXF, MTS, WebM, Y4M, BRAW and many others.
 RAW photos, JPEG, PNG, GIF, TIFF, RED, HAP, ProRes, H.264, H.265, Motion JPEG and video without compression have
-methods of their own. Files that would not get at least 3% smaller are left as they are; HEIC, WebP and CR3 are like that.
+methods of their own. Files that would not get at least 3% smaller, repair data included, are left as they are; HEIC, WebP and CR3 are like that.
 
 Folders keep their name and their subfolders inside the output folder.
 
@@ -41,6 +44,12 @@ Originals are never changed or deleted, and existing files are never overwritten
 
 const EXISTS: char = '\u{1}'; // marks the message for --skip
 const MEND: char = '\u{3}'; // marks damage that can be put right
+/// A .fka must be at least 3% smaller than its original, also with its repair data.
+fn gains(packed: u64, original: u64) -> bool {
+    (packed + if PROTECT.load(SeqCst) { repair::extra(packed) } else { 0 }) * 100 < original * 97
+}
+
+thread_local! { static SHOWN: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) }; } // compare: the original whose .fka is tested
 static PROTECT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 static BIN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false); // compare: only for drives with a Recycle Bin
 static QUICK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -140,7 +149,7 @@ fn pack_blocks(t: &Tables, source: &Path, place: &Path) -> Result<(usize, usize,
     let no = |e: std::io::Error| format!("Can't read this file: {e}");
     let mut from = fs::File::open(source).map_err(no)?;
     let size = from.metadata().map_err(no)?.len();
-    let step = |part: u64, whole: u64| move |done: u64| { println!("part\t{}\t{}", source.display(), part + done * whole / 100); !STOP.load(SeqCst) };
+    let step = |part: u64, whole: u64| move |done: u64| { say!("part\t{}\t{}", source.display(), part + done * whole / 100); !STOP.load(SeqCst) };
     let known = std::cell::Cell::new((0u64, [0u8; 32], [0u8; 32]));
     let inner = std::cell::Cell::new(0u64);
     let proven = std::cell::Cell::new(false);
@@ -153,7 +162,7 @@ fn pack_blocks(t: &Tables, source: &Path, place: &Path) -> Result<(usize, usize,
         let total = start.len() as u64 + n;
         known.set((total, h, to.1.finish()));
         proven.set(kind == format::Kind::Video);
-        if total * 100 >= size * 97 { return Err(format!("{KEEP}{}", blocks::NO_GAIN)) }
+        if !gains(total, size) { return Err(format!("{KEEP}{}", blocks::NO_GAIN)) }
         f.seek(SeekFrom::Start(0)).and_then(|_| f.write_all(&format::blocks_header(kind, note, size, &h))).map_err(text)?;
         inner.set(total);
         if PROTECT.load(SeqCst) {
@@ -182,7 +191,10 @@ fn unpack_blocks(t: &Tables, source: &Path, z: &mut Healed, i: &format::Info, pl
     let no = |e: std::io::Error| format!("Can't read this file: {e}");
     let total = z.size() as usize;
     z.seek(SeekFrom::Start(i.start as u64)).map_err(no)?;
-    let step = |done: u64| { println!("part\t{}\t{}", source.display(), done * total as u64 / i.size.max(1)); !STOP.load(SeqCst) };
+    let step = |done: u64| {
+        SHOWN.with_borrow(|s| match s { Some(p) => say!("part\t{}\t{done}", p.display()), None => say!("part\t{}\t{}", source.display(), done * total as u64 / i.size.max(1)) });
+        !STOP.load(SeqCst)
+    };
     let mut restore = |to: &mut dyn Write| {
         let same = blocks::unpack(t, i.kind, z, i.size, &mut Dyn(to), &step)? == i.hash;
         let end = z.stream_position().map_err(no)?;
@@ -212,13 +224,17 @@ impl Write for Dyn<'_> {
 /// PNG, TIFF and other pictures. What we don't understand is treated like any other file.
 fn pack_picture(t: &Tables, source: &Path, place: &Path) -> Result<(usize, usize, PathBuf), String> {
     let data = fs::read(source).map_err(|e| format!("Can't read this file: {e}"))?;
+    let size = data.len() as u64;
     // The name may be wrong.
     let jpeg = if data.starts_with(&[0xFF, 0xD8]) { format::pack(t, &data).ok() } else { None };
-    let Some(out) = jpeg.or_else(|| format::pack_picture(t, &data)) else { drop(data); if pool::stopped() { return Err(pool::STOPPED.into()) } return pack_blocks(t, source, place) };
-    if out.len() * 100 >= data.len() * 97 { drop(data); return pack_blocks(t, source, place) }
+    let Some(out) = jpeg.or_else(|| format::pack_picture(t, &data)) else { if pool::stopped() { return Err(pool::STOPPED.into()) } notice(source, look::jpeg(&data)); drop(data); return pack_blocks(t, source, place) };
+    if !gains(out.len() as u64, size) { drop(data); return pack_blocks(t, source, place) }
     let n = save_packed(source, place, out)?;
     Ok((data.len(), n, place.to_path_buf()))
 }
+
+/// The original looks damaged. It is packed all the same, but this is said.
+fn notice(source: &Path, what: Option<&str>) { if let Some(w) = what { say!("look\t{}\t{w}", source.display()) } }
 
 fn jpeg_name(p: &Path) -> bool { JPEGS.iter().any(|e| has_ext(p, e)) }
 
@@ -317,7 +333,7 @@ fn estimate(t: &Tables, list: &[(PathBuf, PathBuf)]) {
         groups.entry((kind, camera_of(p))).or_default().push((fs::metadata(p).map_or(0, |m| m.len()), p));
     }
     let folder = std::env::temp_dir().join(format!("fotarka_estimate_{}", std::process::id()));
-    println!("start\t{}", groups.len());
+    say!("start\t{}", groups.len());
     for ((kind, camera), mut files) in groups {
         files.sort();
         let all: u64 = files.iter().map(|f| f.0).sum();
@@ -331,7 +347,7 @@ fn estimate(t: &Tables, list: &[(PathBuf, PathBuf)]) {
             let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| one(t, "pack", p, &name, Some(&folder))));
             match r { Ok(Ok((_, z, place))) => { a += n; b += z as u64; let _ = fs::remove_file(place); } Ok(Err(e)) if e.starts_with(KEEP) => { a += n; b += n } _ => {} }
         }
-        println!("guess\t{kind}\t{camera}\t{}\t{all}\t{a}\t{b}\t{:.2}", files.len(), began.elapsed().as_secs_f32());
+        say!("guess\t{kind}\t{camera}\t{}\t{all}\t{a}\t{b}\t{:.2}", files.len(), began.elapsed().as_secs_f32());
     }
     let _ = fs::remove_dir(&folder);
 }
@@ -374,12 +390,18 @@ fn one(t: &Tables, mode: &str, source: &Path, relative: &Path, folder: Option<&P
         _ => PathBuf::new(),
     };
     if mode == "compare" {
-        if BIN.load(SeqCst) && !has_bin(source) { return Err("This drive has no Recycle Bin, so the original stays.".into()) }
+        if BIN.load(SeqCst) && !has_bin(source) { return Err(format!("{KEEP}this drive has no Recycle Bin")) }
+        if BIN.load(SeqCst) && !place.is_file() { return Err(format!("{KEEP}not packed yet")) }
         if !place.is_file() { return Err(format!("Not packed yet: there is no {}", place.display())) }
         if !finished(mode, source, &place) { return Err(format!("This is not what is in {}", place.display())) }
-        // Restores everything from the disk. What comes out has the checksum that was just compared with the original.
-        one(t, "check", &place, &place, None).map_err(|e| format!("The packed file has a problem: {}", e.trim_start_matches(MEND)))?;
         let n = |p: &Path| fs::metadata(p).map_or(0, |m| m.len() as usize);
+        // Version 1.0.0 made some small files larger. Nothing is won when such an original goes.
+        if BIN.load(SeqCst) && n(&place) >= n(source) { return Err(format!("{KEEP}its packed file is not smaller")) }
+        // Restores everything from the disk. What comes out has the checksum that was just compared with the original.
+        SHOWN.set(Some(source.into()));
+        let r = one(t, "check", &place, &place, None);
+        SHOWN.set(None);
+        r.map_err(|e| if e == pool::STOPPED { e } else { format!("The packed file has a problem: {}", e.trim_start_matches(MEND)) })?;
         return Ok((n(source), n(&place), place));
     }
     if mode != "check" && mode != "cache" && place.exists() {
@@ -397,7 +419,9 @@ fn one(t: &Tables, mode: &str, source: &Path, relative: &Path, folder: Option<&P
     let size = fs::metadata(source).map_err(|e| format!("Can't read this file: {e}"))?.len();
     let jpeg = jpeg_name(source);
     if mode == "pack" {
-        if size > 1 << 30 || size == 0 || is_video(source) { return pack_blocks(t, source, &place) }
+        if size == 0 { notice(source, Some("it is empty (0 bytes)")); return Err(format!("{KEEP}empty file")) }
+        notice(source, fs::File::open(source).ok().and_then(|mut f| look::other(&mut f, size, is_video(source))));
+        if size > 1 << 30 || is_video(source) { return pack_blocks(t, source, &place) }
         if !(jpeg || is_raw(source)) { return pack_picture(t, source, &place) }
     } else {
         let no = |e: std::io::Error| format!("Can't read this file: {e}");
@@ -418,7 +442,7 @@ fn one(t: &Tables, mode: &str, source: &Path, relative: &Path, folder: Option<&P
                 if healed { r = unpack_blocks(t, source, &mut z, &i, to) }
             }
             if r.is_ok() && mode == "check" && i.repair { damage(source)?; }
-            if r.is_ok() && healed { println!("healed\t{}", source.display()) }
+            if r.is_ok() && healed { say!("healed\t{}", source.display()) }
             return r;
         }
     }
@@ -431,14 +455,14 @@ fn one(t: &Tables, mode: &str, source: &Path, relative: &Path, folder: Option<&P
             r => {
                 if mode == "check" { damage(source)?; }
                 let whole = r.as_ref().err().cloned();
-                match repair::healed(source, r.as_ref().ok().cloned()) { Some(z) => { println!("healed\t{}", source.display()); z } None => match whole { Some(e) => return Err(e), None => r? } }
+                match repair::healed(source, r.as_ref().ok().cloned()) { Some(z) => { say!("healed\t{}", source.display()); z } None => match whole { Some(e) => return Err(e), None => r? } }
             }
         }
     };
     if mode == "pack" && jpeg {
         // Rare kinds of JPEG are treated like any other file.
-        let Ok(out) = format::pack(t, &data) else { drop(data); return pack_blocks(t, source, &place) };
-        if out.len() * 100 >= data.len() * 97 { return Err(format!("{KEEP}{}", blocks::NO_GAIN)) }
+        let Ok(out) = format::pack(t, &data) else { notice(source, look::jpeg(&data)); drop(data); return pack_blocks(t, source, &place) };
+        if !gains(out.len() as u64, size) { return Err(format!("{KEEP}{}", blocks::NO_GAIN)) }
         let n = save_packed(source, &place, out)?;
         return Ok((data.len(), n, place));
     }
@@ -455,7 +479,7 @@ fn one(t: &Tables, mode: &str, source: &Path, relative: &Path, folder: Option<&P
         Err(_) if mode == "pack" && format::find(&data).is_err() => { drop(data); return pack_blocks(t, source, &place) }
         o => o?,
     };
-    if mode == "pack" && out.len() * 100 >= data.len() * 97 && format::find(&data).is_err() { return Err(format!("{KEEP}{}", blocks::NO_GAIN)) }
+    if mode == "pack" && !gains(out.len() as u64, size) { return Err(format!("{KEEP}{}", blocks::NO_GAIN)) }
     if mode == "pack" {
         let n = save_packed(source, &place, out)?;
         return Ok((data.len(), n, place));
@@ -528,7 +552,7 @@ fn main() {
         std::process::exit(1);
     }
     if !["pack", "unpack", "check", "cache", "repair", "protect", "compare", "estimate", "uncache"].contains(&mode.as_str()) || args.len() < 2 {
-        println!("{HELP}");
+        say!("{HELP}");
         std::process::exit(if mode.is_empty() || mode == "--help" { 0 } else { 2 });
     }
     // The window reads tab-separated lines and closes our input to stop after the current photos.
@@ -578,7 +602,7 @@ fn main() {
                 None => (is_raw(p) || is_picture(p) || is_video(p)) && !is_text(p),
             };
             if let Err(e) = collect(&p, &base, &take, &mut list) {
-                println!("fail\t{}\tCan't read this: {e}", p.display());
+                say!("fail\t{}\tCan't read this: {e}", p.display());
                 failed += 1;
             }
         }
@@ -610,7 +634,7 @@ fn main() {
     let workers = (pool::processors() + 2).min(64).min(list.len().max(1));
     let (next, bad, sum_in, sum_out) = (AtomicUsize::new(0), AtomicUsize::new(failed), AtomicUsize::new(0), AtomicUsize::new(0));
     let start = Instant::now();
-    println!("start\t{}", list.len());
+    say!("start\t{}", list.len());
     std::thread::scope(|s| {
         for _ in 0..workers {
             let (t, mode, list, folder, room, weight, busy) = (&t, &mode, &list, &folder, &room, &weight, &busy);
@@ -632,6 +656,7 @@ fn main() {
                 };
                 let (p, rel) = item;
                 let began = Instant::now();
+                say!("begin\t{}", p.display());
                 let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| one(t, mode, p, rel, folder.as_deref())))
                     .unwrap_or_else(|_| Err("Unexpected error (is there enough memory?).".into()));
                 *busy.lock().unwrap() -= load;
@@ -645,25 +670,25 @@ fn main() {
                         if mode == "cache" { settings::note("cached.tsv", &format!("{}\t{}", full(&out), full(p))) }
                         sum_in.fetch_add(a, SeqCst);
                         sum_out.fetch_add(b, SeqCst);
-                        println!("ok\t{}\t{a}\t{b}\t{:.2}\t{}", p.display(), began.elapsed().as_secs_f32(), out.display());
+                        say!("ok\t{}\t{a}\t{b}\t{:.2}\t{}", p.display(), began.elapsed().as_secs_f32(), out.display());
                     }
-                    Err(e) if skip && e.starts_with(EXISTS) => println!("skip\t{}\t{}", p.display(), &e[1..]),
+                    Err(e) if skip && e.starts_with(EXISTS) => say!("skip\t{}\t{}", p.display(), &e[1..]),
                     Err(e) if e == pool::STOPPED => {} // the window shows it as not done
-                    Err(e) if e.starts_with(KEEP) => println!("keep\t{}\t{}", p.display(), &e[1..]),
+                    Err(e) if e.starts_with(KEEP) => say!("keep\t{}\t{}", p.display(), &e[1..]),
                     Err(e) if e.starts_with(MEND) => {
                         bad.fetch_add(1, SeqCst);
-                        println!("mend\t{}\t{}", p.display(), &e[1..]);
+                        say!("mend\t{}\t{}", p.display(), &e[1..]);
                     }
                     Err(e) => {
                         let e = e.trim_start_matches(EXISTS);
                         bad.fetch_add(1, SeqCst);
-                        println!("fail\t{}\t{e}", p.display());
+                        say!("fail\t{}\t{e}", p.display());
                     }
                 }
             });
         }
     });
     let (a, b) = (sum_in.into_inner(), sum_out.into_inner());
-    println!("end\t{a}\t{b}\t{:.1}\t{:.2}%", start.elapsed().as_secs_f32(), if a > 0 { 100.0 * b as f64 / a as f64 } else { 0.0 });
+    say!("end\t{a}\t{b}\t{:.1}\t{:.2}%", start.elapsed().as_secs_f32(), if a > 0 { 100.0 * b as f64 / a as f64 } else { 0.0 });
     std::process::exit((bad.into_inner() > 0) as i32);
 }

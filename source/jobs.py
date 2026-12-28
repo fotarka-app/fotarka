@@ -211,6 +211,8 @@ class Run:
                 if e[0] == "ok":
                     good, before, after = good + 1, before + int(e[2]), after + int(e[3])
                     packed.append((e[5], next(b for a, b in todo if a == e[1]) + options.PACKED[0]))
+                elif e[0] == "look":  # packed all the same, and said only once: it is not tried again
+                    self.say(f"{e[1]}: this original looks damaged: {e[2]}", True)
                 elif e[0] == "keep":
                     s = os.stat(e[1])
                     with open(KEPT, "a", encoding="utf-8") as f:

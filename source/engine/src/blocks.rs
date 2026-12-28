@@ -1,7 +1,7 @@
 //! Videos and all other files: large blocks, each made smaller by LZMS, the strongest method that is part of Windows.
 //! Video that is already packed (R3D) has its own method, in smaller blocks: bits.rs.
 //! Works from disk to disk, so that the size of a file doesn't matter.
-use crate::{bits, video, coder::Tables, format::Kind, pool::{limit, stopped, work, STOPPED}, sha256::Sha256};
+use crate::{bits, video, coder::Tables, format::Kind, pool::{ahead, begin, first, limit, stopped, STOPPED}, sha256::Sha256};
 use std::collections::VecDeque;
 use std::ffi::c_void;
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -132,20 +132,19 @@ pub fn pack(t: &Tables, from: &mut (impl Read + Seek), size: u64, to: &mut impl 
                 let d = full(from, left.min(block(kind) as u64) as usize).map_err(cant_read)?;
                 left -= d.len() as u64;
                 hash.update(&d);
-                busy.push_back(s.spawn(move || work(|| {
+                busy.push_back(begin(s, d.len(), 2, move || {
                     if stopped() { return Err(()) }
                     let Some(z) = smaller(t, kind, &d) else { return Ok((d.len(), true, d)) };
                     if larger(t, kind, &z, d.len()).as_ref() != Some(&d) { return Err(()) }
                     Ok((d.len(), false, z))
-                })));
+                }));
                 continue;
             }
-            let Some(b) = busy.pop_front() else { break };
-            let (n, stored, z) = b.join().unwrap_or(Err(())).map_err(|_| if stopped() { STOPPED } else { "The check failed, so nothing was saved." })?;
+            let (n, stored, z) = first(&mut busy, done, step).unwrap_or(Err(())).map_err(|_| if stopped() { STOPPED } else { "The check failed, so nothing was saved." })?;
             to.write_all(&(z.len() as u32 | if stored { STORED } else { 0 }).to_le_bytes()).and_then(|_| to.write_all(&z)).map_err(cant_write)?;
             written += 4 + z.len() as u64;
             done += n as u64;
-            if !step(done) { return Err(STOPPED.to_string()) }
+            if !step(done + ahead(&busy)) { return Err(STOPPED.to_string()) }
         }
         Ok(())
     })?;
@@ -169,15 +168,14 @@ pub fn unpack(t: &Tables, kind: Kind, from: &mut impl Read, size: u64, to: &mut 
                 if bytes > n || (stored && bytes != n) { return Err(DAMAGED.to_string()) }
                 let z = full(from, bytes).map_err(|_| DAMAGED)?;
                 left -= n as u64;
-                busy.push_back(s.spawn(move || work(|| if stopped() { None } else if stored { Some(z) } else { larger(t, kind, &z, n) })));
+                busy.push_back(begin(s, n, 1, move || if stopped() { None } else if stored { Some(z) } else { larger(t, kind, &z, n) }));
                 continue;
             }
-            let Some(b) = busy.pop_front() else { break };
-            let d = b.join().ok().flatten().ok_or(if stopped() { STOPPED } else { DAMAGED })?;
+            let d = first(&mut busy, done, step).flatten().ok_or(if stopped() { STOPPED } else { DAMAGED })?;
             hash.update(&d);
             to.write_all(&d).map_err(|e| format!("Can't write: {e}"))?;
             done += d.len() as u64;
-            if !step(done) { return Err(STOPPED.to_string()) }
+            if !step(done + ahead(&busy)) { return Err(STOPPED.to_string()) }
         }
         Ok(())
     })?;

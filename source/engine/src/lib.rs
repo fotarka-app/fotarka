@@ -12,6 +12,7 @@ pub mod lanes;
 pub mod jpeg;
 pub mod blocks;
 pub mod kinds;
+pub mod look;
 pub mod camera;
 pub mod photo;
 pub mod bits;

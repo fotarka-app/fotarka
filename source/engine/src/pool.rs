@@ -1,5 +1,10 @@
 //! One limit for all processor work of this program, whatever number of photos is in progress. It can change at any time.
-use std::sync::{Condvar, Mutex};
+use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError};
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread::Scope;
 
 static STATE: Mutex<(usize, usize)> = Mutex::new((usize::MAX, 0)); // allowed, working now
 /// Large files stop in the middle when this is set.
@@ -73,4 +78,44 @@ pub fn parallel<T: Send, F: FnOnce() -> T + Send>(tasks: Vec<F>) -> Vec<T> {
         let all: Vec<_> = tasks.into_iter().map(|f| s.spawn(move || work(f))).collect();
         all.into_iter().map(|h| h.join().unwrap()).collect()
     })
+}
+
+thread_local! { static METER: RefCell<Option<Arc<AtomicU64>>> = const { RefCell::new(None) }; }
+
+/// Work on a piece says that it is `n` bytes further.
+pub fn tick(n: usize) { METER.with_borrow(|m| if let Some(m) = m { m.fetch_add(n as u64, Relaxed); }) }
+
+/// A piece of a large file, in progress on a thread of its own.
+pub struct Piece<T> { size: u64, rounds: u64, meter: Arc<AtomicU64>, result: Receiver<T> }
+
+impl<T> Piece<T> {
+    fn now(&self) -> u64 { (self.meter.load(Relaxed) / self.rounds).min(self.size) }
+}
+
+/// Begins with a piece of `size` bytes. `rounds`: how many times the work goes over all of its bytes.
+pub fn begin<'s, T: Send + 's>(s: &'s Scope<'s, '_>, size: usize, rounds: u64, f: impl FnOnce() -> T + Send + 's) -> Piece<T> {
+    let (size, meter, (tell, result)) = (size as u64, Arc::new(AtomicU64::new(0)), channel());
+    let own = meter.clone();
+    s.spawn(move || {
+        METER.set(Some(own.clone()));
+        let r = work(f);
+        own.store(size * rounds, Relaxed);
+        let _ = tell.send(r);
+    });
+    Piece { size, rounds, meter, result }
+}
+
+/// Bytes that are done in all these pieces.
+pub fn ahead<T>(busy: &VecDeque<Piece<T>>) -> u64 { busy.iter().map(Piece::now).sum() }
+
+/// The result of the first piece. `step` hears how far all of them are while this waits. None if the work failed.
+pub fn first<T>(busy: &mut VecDeque<Piece<T>>, done: u64, step: &dyn Fn(u64) -> bool) -> Option<T> {
+    let mut told = 0;
+    loop {
+        match busy.front()?.result.recv_timeout(std::time::Duration::from_millis(250)) {
+            Ok(r) => { busy.pop_front(); return Some(r) }
+            Err(RecvTimeoutError::Disconnected) => return None,
+            Err(RecvTimeoutError::Timeout) => { let n = done + ahead(busy); if n > told { told = n; step(n); } } // when it stops, the pieces notice that themselves
+        }
+    }
 }
