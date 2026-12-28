@@ -1,0 +1,185 @@
+//! Videos and all other files: large blocks, each made smaller by LZMS, the strongest method that is part of Windows.
+//! Video that is already packed (R3D) has its own method, in smaller blocks: bits.rs.
+//! Works from disk to disk, so that the size of a file doesn't matter.
+use crate::{bits, video, coder::Tables, format::Kind, pool::{limit, stopped, work, STOPPED}, sha256::Sha256};
+use std::collections::VecDeque;
+use std::ffi::c_void;
+use std::io::{Read, Seek, SeekFrom, Write};
+
+pub const BLOCK: usize = 32 << 20;
+pub const BITS_BLOCK: usize = 8 << 20;
+const STORED: u32 = 1 << 31;
+const LZMS: u32 = 5 | 1 << 29; // without a frame of its own
+pub const NO_GAIN: &str = "It can't be made smaller.";
+pub(crate) const DAMAGED: &str = "This file is incomplete or damaged.";
+
+#[link(name = "cabinet", kind = "raw-dylib")]
+extern "system" {
+    fn CreateCompressor(kind: u32, memory: *const c_void, handle: *mut isize) -> i32;
+    fn SetCompressorInformation(handle: isize, what: i32, value: *const u32, size: usize) -> i32;
+    fn Compress(handle: isize, from: *const u8, size: usize, to: *mut u8, room: usize, used: *mut usize) -> i32;
+    fn CloseCompressor(handle: isize) -> i32;
+    fn CreateDecompressor(kind: u32, memory: *const c_void, handle: *mut isize) -> i32;
+    fn Decompress(handle: isize, from: *const u8, size: usize, to: *mut u8, room: usize, used: *mut usize) -> i32;
+    fn CloseDecompressor(handle: isize) -> i32;
+}
+#[link(name = "kernel32")]
+extern "system" {
+    fn GlobalMemoryStatusEx(info: *mut [u64; 8]) -> i32;
+}
+
+/// None if it doesn't get smaller.
+pub fn squeeze(d: &[u8]) -> Option<Vec<u8>> {
+    let (mut h, mut n) = (0isize, 0usize);
+    let mut out = vec![0u8; d.len()];
+    // SAFETY: all sizes are those of our own buffers.
+    unsafe {
+        if CreateCompressor(LZMS, std::ptr::null(), &mut h) == 0 { return None }
+        let size = BLOCK as u32;
+        SetCompressorInformation(h, 1, &size, 4);
+        let ok = Compress(h, d.as_ptr(), d.len(), out.as_mut_ptr(), out.len(), &mut n) != 0;
+        CloseCompressor(h);
+        if !ok || n + n / 64 >= d.len() { return None }
+    }
+    out.truncate(n);
+    out.shrink_to_fit();
+    Some(out)
+}
+
+pub(crate) fn expand(z: &[u8], size: usize) -> Option<Vec<u8>> {
+    let (mut h, mut n) = (0isize, 0usize);
+    let mut out = vec![0u8; size];
+    // SAFETY: all sizes are those of our own buffers.
+    unsafe {
+        if CreateDecompressor(LZMS, std::ptr::null(), &mut h) == 0 { return None }
+        let ok = Decompress(h, z.as_ptr(), z.len(), out.as_mut_ptr(), size, &mut n) != 0;
+        CloseDecompressor(h);
+        (ok && n == size).then_some(out)
+    }
+}
+
+/// One block with the method of this kind of file.
+fn smaller(t: &Tables, kind: Kind, d: &[u8]) -> Option<Vec<u8>> {
+    if kind == Kind::Bits { bits::pack(t, d) } else { squeeze(d) }
+}
+
+fn larger(t: &Tables, kind: Kind, z: &[u8], size: usize) -> Option<Vec<u8>> {
+    if kind == Kind::Bits { Some(bits::unpack(t, z, size)) } else { expand(z, size) }
+}
+
+fn block(kind: Kind) -> usize { if kind == Kind::Bits { BITS_BLOCK } else { BLOCK } }
+
+/// Blocks in progress: enough for all threads, but never more than half of the free memory.
+pub(crate) fn window(block: usize) -> usize {
+    let mut m = [0u64; 8];
+    m[0] = 64;
+    let free = if unsafe { GlobalMemoryStatusEx(&mut m) } != 0 { m[2] } else { 4 << 30 };
+    (limit() + 2).min((free / 2 / (16 * block as u64)) as usize).max(2)
+}
+
+pub(crate) fn full(from: &mut impl Read, size: usize) -> std::io::Result<Vec<u8>> {
+    let mut d = vec![0u8; size];
+    from.read_exact(&mut d).map(|_| d)
+}
+
+/// Compresses a few samples: most videos can't be made smaller, and this shows it in a moment. It also finds the best method.
+fn best(t: &Tables, from: &mut (impl Read + Seek), size: u64, repeats: bool) -> std::io::Result<Option<Kind>> {
+    const PART: u64 = 1 << 20;
+    if size < 4 * PART { return Ok(Some(Kind::Blocks)) }
+    let mut parts = Vec::new();
+    for k in 0..8 {
+        from.seek(SeekFrom::Start((size - PART) / 8 * k + (size - PART) / 16))?;
+        parts.push(full(from, PART as usize)?);
+    }
+    from.seek(SeekFrom::Start(0))?;
+    let left = crate::pool::parallel(parts.iter().flat_map(|p| [Kind::Blocks, Kind::Bits].map(|k| move || smaller(t, k, p).map_or(p.len(), |z| z.len()))).collect());
+    let (a, b) = (left.iter().step_by(2).sum::<usize>() as u64, left.iter().skip(1).step_by(2).sum::<usize>() as u64);
+    // The second method is slower, so it must be clearly better.
+    let (n, kind) = if (a - a.min(b)) * 100 > 8 * PART * 3 { (b, Kind::Bits) } else { (a, Kind::Blocks) };
+    if n * 100 < 8 * PART * 97 { return Ok(Some(kind)) }
+    // Large pictures may repeat, but further apart than a sample is long.
+    const LONG: u64 = 16 << 20;
+    if !repeats || size < 3 * LONG { return Ok(None) }
+    let mut parts = Vec::new();
+    for k in 1..3 {
+        from.seek(SeekFrom::Start((size - LONG) / 3 * k))?;
+        parts.push(full(from, LONG as usize)?);
+    }
+    from.seek(SeekFrom::Start(0))?;
+    let left: usize = crate::pool::parallel(parts.iter().map(|p| move || squeeze(p).map_or(p.len(), |z| z.len())).collect()).iter().sum();
+    Ok((left as u64 * 100 < 2 * LONG * 97).then_some(Kind::Blocks))
+}
+
+/// Writes all blocks and returns the checksum of the original, the bytes written, the kind and a note for the header. `step` hears how far it is and may stop it.
+pub fn pack(t: &Tables, from: &mut (impl Read + Seek), size: u64, to: &mut impl Write, step: &dyn Fn(u64) -> bool) -> Result<([u8; 32], u64, Kind, usize), String> {
+    let (cant_read, cant_write) = (|e: std::io::Error| format!("Can't read this file: {e}"), |e: std::io::Error| format!("Can't write: {e}"));
+    let index = video::index(from, size);
+    if let Some(i) = index.as_ref().filter(|i| video::fits(i, from)) {
+        let (hash, n) = video::pack(t, i, from, size, to, step)?;
+        return Ok((hash, n, Kind::Video, video::note(i)));
+    }
+    from.seek(SeekFrom::Start(0)).map_err(cant_read)?;
+    let kind = best(t, from, size, index.is_some_and(|i| !i.tight())).map_err(cant_read)?;
+    if stopped() { return Err(STOPPED.into()) }
+    let kind = kind.ok_or(NO_GAIN)?;
+    let (mut hash, mut written) = (Sha256::new(), 0u64);
+    std::thread::scope(|s| {
+        let mut busy = VecDeque::new();
+        let (mut left, mut done) = (size, 0u64);
+        let most = window(block(kind));
+        while left > 0 || !busy.is_empty() {
+            if left > 0 && busy.len() < most {
+                let d = full(from, left.min(block(kind) as u64) as usize).map_err(cant_read)?;
+                left -= d.len() as u64;
+                hash.update(&d);
+                busy.push_back(s.spawn(move || work(|| {
+                    if stopped() { return Err(()) }
+                    let Some(z) = smaller(t, kind, &d) else { return Ok((d.len(), true, d)) };
+                    if larger(t, kind, &z, d.len()).as_ref() != Some(&d) { return Err(()) }
+                    Ok((d.len(), false, z))
+                })));
+                continue;
+            }
+            let Some(b) = busy.pop_front() else { break };
+            let (n, stored, z) = b.join().unwrap_or(Err(())).map_err(|_| if stopped() { STOPPED } else { "The check failed, so nothing was saved." })?;
+            to.write_all(&(z.len() as u32 | if stored { STORED } else { 0 }).to_le_bytes()).and_then(|_| to.write_all(&z)).map_err(cant_write)?;
+            written += 4 + z.len() as u64;
+            done += n as u64;
+            if !step(done) { return Err(STOPPED.to_string()) }
+        }
+        Ok(())
+    })?;
+    Ok((hash.finish(), written, kind, block(kind)))
+}
+
+/// Restores the blocks after the header. The caller compares the checksum that is returned.
+pub fn unpack(t: &Tables, kind: Kind, from: &mut impl Read, size: u64, to: &mut impl Write, step: &dyn Fn(u64) -> bool) -> Result<[u8; 32], String> {
+    if kind == Kind::Video { return video::unpack(t, from, size, to, step) }
+    let mut hash = Sha256::new();
+    std::thread::scope(|s| {
+        let mut busy = VecDeque::new();
+        let (mut left, mut done) = (size, 0u64);
+        let most = window(block(kind));
+        while left > 0 || !busy.is_empty() {
+            if left > 0 && busy.len() < most {
+                let n = left.min(block(kind) as u64) as usize;
+                let head = full(from, 4).map_err(|_| DAMAGED)?;
+                let head = u32::from_le_bytes([head[0], head[1], head[2], head[3]]);
+                let (stored, bytes) = (head & STORED != 0, (head & !STORED) as usize);
+                if bytes > n || (stored && bytes != n) { return Err(DAMAGED.to_string()) }
+                let z = full(from, bytes).map_err(|_| DAMAGED)?;
+                left -= n as u64;
+                busy.push_back(s.spawn(move || work(|| if stopped() { None } else if stored { Some(z) } else { larger(t, kind, &z, n) })));
+                continue;
+            }
+            let Some(b) = busy.pop_front() else { break };
+            let d = b.join().ok().flatten().ok_or(if stopped() { STOPPED } else { DAMAGED })?;
+            hash.update(&d);
+            to.write_all(&d).map_err(|e| format!("Can't write: {e}"))?;
+            done += d.len() as u64;
+            if !step(done) { return Err(STOPPED.to_string()) }
+        }
+        Ok(())
+    })?;
+    Ok(hash.finish())
+}

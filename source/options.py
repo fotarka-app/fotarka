@@ -1,0 +1,342 @@
+"""The options: saved as name=value lines, which fotarka-open.exe reads too."""
+import os, shutil, subprocess, tkinter as tk, winreg
+from tkinter import filedialog, messagebox, ttk
+
+PACKED = (".fka", ".arwz")  # ours, and that of versions before 1.0 (ARW Packer). Only the name is different.
+
+
+def packed(path):
+    return path.lower().endswith(PACKED)
+
+
+def plain(path):
+    """photo.arw.fka and photo.arw.arwz become photo.arw."""
+    return os.path.splitext(path)[0] if packed(path) else path
+
+
+def found(path):
+    """The packed file of a photo, if there is one."""
+    return next((path + e for e in PACKED if os.path.exists(path + e)), None)
+
+
+def own_folder():
+    """Our settings. The first time they begin as those of ARW Packer, which keeps its own."""
+    base = os.environ.get("APPDATA", os.path.expanduser("~"))
+    ours, old, new = os.path.join(base, "Fotarka"), os.path.join(base, "ARW Packer"), os.path.join(base, f"Fotarka.{os.getpid()}.tmp")
+    if not os.path.exists(ours) and os.path.isdir(old):
+        try:
+            os.mkdir(new)
+            for f in os.listdir(old):
+                if os.path.isfile(os.path.join(old, f)) and not f.startswith("job_"):
+                    shutil.copy2(os.path.join(old, f), new)
+            os.rename(new, ours)
+        except OSError:
+            shutil.rmtree(new, ignore_errors=True)
+    return ours
+
+
+FOLDER = os.environ.get("FOTARKA_SETTINGS") or own_folder()
+FILE = os.path.join(FOLDER, "settings.txt")
+COMMAND = r"Software\Classes\Fotarka.File\shell\open\command"
+SERVER = r"Software\Classes\CLSID\{B1E6C2A4-7D3F-4C58-9A21-5F0E8D6C3B72}\InprocServer32"
+CACHE = "Fotarka cache"  # the folder next to packed files with restored copies
+CACHE_NAMES = (CACHE.lower(), "arwz cache")  # the second one before 1.0: where it exists it stays in use
+RUN = r"Software\Microsoft\Windows\CurrentVersion\Run"
+PROGRAMS = "lightroom.exe; lightroomcc.exe; photoshop.exe; bridge.exe; resolve.exe; adobe premiere pro.exe; afterfx.exe; captureone.exe; darktable.exe; dxo photolab.exe; affinity photo 2.exe"
+DEFAULTS = dict(viewer="", program="", quick="0", folder="1", ahead="1", behind="0", view_threads="0", threads="", low="1", space_gb="3",
+                thumbnails="", pack_low="1", skip="1", remember="1", out="", list_size="0", watch="0",
+                drag_out="", cache="beside", explorer_drag="1", startup="0", drag_programs=PROGRAMS, take_jpeg="1", take_other="1", take_video="1", repair="1", offer_free="0", menu="1")
+RAWS = (".arw", ".arq", ".sr2", ".srf", ".dng", ".nef", ".nrw", ".cr2", ".cr3", ".crw", ".raf", ".orf", ".rw2",
+        ".rwl", ".raw", ".pef", ".srw", ".3fr", ".fff", ".iiq", ".mos", ".mef", ".mrw", ".erf", ".kdc", ".dcr",
+        ".k25", ".gpr", ".x3f")
+KINDS = {"take_jpeg": (".jpg", ".jpeg", ".jpe", ".jfif", ".jif", ".mpo", ".insp"),
+         "take_other": (".png", ".apng", ".gif", ".tif", ".tiff", ".bmp", ".dib", ".tga", ".psd", ".psb", ".webp", ".heic", ".heif",
+                        ".hif", ".avif", ".jxl", ".jp2", ".j2k", ".jpf", ".jpx", ".ppm", ".pgm", ".pbm", ".pnm", ".pam", ".pfm",
+                        ".dpx", ".cin", ".exr", ".hdr", ".ico", ".dds", ".qoi", ".pcx", ".sgi"),
+         "take_video": (".r3d", ".nev", ".braw", ".crm", ".ari", ".arx", ".mlv", ".mov", ".qt", ".mp4", ".m4v", ".avi", ".mkv",
+                        ".webm", ".mts", ".m2ts", ".mxf", ".mpg", ".mpeg", ".m2v", ".m2t", ".vob", ".tod", ".wmv", ".asf", ".flv",
+                        ".f4v", ".3gp", ".3g2", ".ogv", ".dv", ".dif", ".y4m", ".yuv", ".insv", ".lrv", ".360", ".rm", ".rmvb",
+                        ".ts", ".h264", ".264", ".avc", ".h265", ".265", ".hevc")}
+THREADS = max(1, os.cpu_count() or 8)
+VIEWERS = {"imageglass": "ImageGlass", "default": "The Windows default program", "program": "Another program:", "off": "Nothing (not set up)"}
+CACHES = {"beside": "In a folder named \"Fotarka cache\" next to the packed files", "same": "In the same folder as the packed files", "folder": "In one folder for everything:"}
+LIST = {"0": "Off", "48": "Small", "96": "Large"}
+
+
+def ours(key, program, name=None):
+    """Is this copy of the program the one that Windows uses?"""
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as k:
+            return os.path.normcase(program) in os.path.normcase(winreg.QueryValueEx(k, name)[0])
+    except OSError:
+        return False
+
+
+def count(value):
+    """Threads for a saved value: 0 means all, also on a computer with more of them."""
+    n = int(value) if str(value).isdigit() else 0
+    return THREADS if n == 0 else min(n, THREADS)
+
+
+class Threads(ttk.Frame):
+    """A slider for the number of processor threads. Calls `changed` with the value to save."""
+    def __init__(self, parent, text, value, changed, length=200, width=None):
+        super().__init__(parent)
+        self.changed, self.value = changed, count(value)
+        ttk.Label(self, text=text, width=width).pack(side="left")
+        self.scale = ttk.Scale(self, from_=1, to=max(2, THREADS), length=length, command=self.move)
+        self.label = ttk.Label(self, width=16)
+        self.scale.pack(side="left", padx=6)
+        self.label.pack(side="left")
+        self.set(value)
+
+    def set(self, value):
+        self.value = count(value)
+        self.scale.set(self.value)
+        self.show()
+
+    def show(self):
+        self.label.configure(text=f"all {THREADS}" if self.value == THREADS else f"{self.value} of {THREADS}")
+
+    def move(self, position):
+        n = min(THREADS, round(float(position)))
+        if n != self.value:
+            self.value = n
+            self.show()
+            self.changed("0" if n == THREADS else str(n))
+
+
+def load(opener):
+    values, old = dict(DEFAULTS), {}
+    try:
+        with open(FILE, encoding="utf-8") as f:
+            for line in f:
+                name, sign, value = line.strip().partition("=")
+                old[name] = value
+                if sign and name in values:
+                    values[name] = value
+    except (OSError, UnicodeDecodeError):
+        pass
+    if values["viewer"] not in ("", "imageglass", "default", "off"):
+        values["program"], values["viewer"] = values["viewer"], "program"
+    if "threads" not in old:  # options of v0.5 and before
+        values["threads"] = {"low": "2", "medium": "8"}.get(old.get("pack"), "0")
+        values["view_threads"] = "0" if values["view_threads"] == "8" else values["view_threads"]
+    if "cache" not in old and values["drag_out"]:  # chosen in v0.11
+        values["cache"] = "folder"
+    values["startup"] = "1" if ours(RUN, dragger(opener), "Fotarka drag") else "0"
+    # Show what is really set up in Windows.
+    if not ours(COMMAND, opener):
+        values["viewer"] = "off"
+    elif values["viewer"] in ("", "off"):
+        values["viewer"] = "imageglass"
+    values["thumbnails"] = "1" if ours(SERVER, os.path.join(os.path.dirname(opener), "fotarka_thumbs.dll")) else "0"
+    return values
+
+
+def dragger(opener):
+    return os.path.join(os.path.dirname(opener), "fotarka-drag.exe")
+
+
+def cache(v):
+    """Where files are restored for other programs, for fka.exe."""
+    return v["drag_out"] if v["cache"] == "folder" and v["drag_out"] else "same" if v["cache"] == "same" else "beside"
+
+
+def drag_helper(values, opener):
+    """Dragging from Explorer needs a small program that waits in the background, also when the window is closed."""
+    try:
+        subprocess.Popen([dragger(opener)] + ([] if values["explorer_drag"] == "1" else ["--stop-all"]), cwd=os.path.dirname(opener), creationflags=subprocess.CREATE_NO_WINDOW)
+    except OSError:
+        pass  # everything else works without it
+
+
+def save(values):
+    os.makedirs(FOLDER, exist_ok=True)
+    out = dict(values, viewer=values["program"] if values["viewer"] == "program" else values["viewer"])
+    with open(FILE + ".tmp", "w", encoding="utf-8", newline="\n") as f:
+        f.writelines(f"{k}={str(v).strip()}\n" for k, v in out.items())
+    os.replace(FILE + ".tmp", FILE)
+
+
+def is_text(path):
+    """Files that end in .ts are mostly program text. Videos have the same mark at the start of every packet."""
+    if not path.lower().endswith(".ts"):
+        return False
+    try:
+        with open(path, "rb") as f:
+            b = f.read(377)
+        return len(b) < 377 or any(b[k] != 0x47 for k in (0, 188, 376))
+    except OSError:
+        return True
+
+
+def kinds(v):
+    """Endings of the files to take from folders."""
+    return (*RAWS, *PACKED, *(e for k, ends in KINDS.items() if v[k] == "1" for e in ends))
+
+
+def pack_arguments(v):
+    return ["--threads", str(count(v["threads"]))] + (["--low"] if v["pack_low"] == "1" else []) + (["--skip"] if v["skip"] == "1" else []) + ([] if v["repair"] == "1" else ["--no-repair"])
+
+
+class Options(tk.Toplevel):
+    def __init__(self, root, values, opener, changed):
+        super().__init__(root)
+        self.values, self.opener, self.changed, self.vars = values, opener, changed, {}
+        self.title("Options")
+        self.resizable(False, False)
+        self.transient(root)
+        book = ttk.Notebook(self)
+        book.pack(padx=10, pady=10, fill="both")
+
+        page = self.page(book, "Viewing")
+        self.choice(page, "viewer", "Double-clicking a .fka opens it in", VIEWERS)
+        row = ttk.Frame(page)
+        row.pack(fill="x", pady=2)
+        self.program = ttk.Entry(row, textvariable=self.var("program"), width=46)
+        self.program.pack(side="left", padx=(20, 6))
+        self.browse = ttk.Button(row, text="Choose...", command=self.choose)
+        self.browse.pack(side="left")
+        self.check(page, "quick", "Open the quick preview instead of the RAW photo",
+                   "Shows the camera's own JPEG: opens at once and hardly uses the processor. Right-click a file for the other kind.")
+        self.check(page, "folder", "Show the whole folder, so the arrow keys work",
+                   "Off: only the photo you open is restored, and nothing else.")
+        self.check(page, "prepare", "Prepare other photos in advance", "Makes the arrow keys instant, but keeps the processor busier.")
+        self.row = ttk.Frame(page)
+        self.row.pack(fill="x", padx=20)
+        for name, text, low in (("ahead", "next photos", 0), ("behind", "previous photos", 0)):
+            ttk.Spinbox(self.row, textvariable=self.var(name), from_=low, to=5, width=3, state="readonly").pack(side="left")
+            ttk.Label(self.row, text=text).pack(side="left", padx=(4, 14))
+        self.check(page, "thumbnails", "Show thumbnails of .fka files in Explorer", "Made from the camera's JPEG, without unpacking the RAW photo. Not for videos.")
+
+        self.check(page, "menu", "Right-click menu in Explorer", "Compress photos, videos and folders; check and repair .fka files. In Windows 11 it is under \"Show more options\".")
+
+        page = self.page(book, "Processor and disk")
+        ttk.Label(page, text="Processor threads to use").pack(anchor="w")
+        for name, text in (("threads", "Compressing, restoring, checking"), ("view_threads", "Opening files")):
+            Threads(page, text, self.values[name], self.var(name).set, width=32).pack(anchor="w", padx=20, pady=2)
+        self.check(page, "low", "Give way to other programs when opening photos")
+        self.check(page, "pack_low", "Give way to other programs when compressing")
+        row = ttk.Frame(page)
+        row.pack(fill="x", pady=(10, 0))
+        ttk.Label(row, text="Temporary space for opened photos (GB):").pack(side="left")
+        ttk.Spinbox(row, textvariable=self.var("space_gb"), from_=1, to=1000, width=6).pack(side="left", padx=6)
+        self.clean = ttk.Button(page, text="Delete temporary photos now", command=self.clean_up)
+        self.clean.pack(anchor="w", pady=8)
+
+        page = self.page(book, "Compressing")
+        ttk.Label(page, text="From folders, take the RAW photos of all cameras and:").pack(anchor="w")
+        row = ttk.Frame(page)
+        row.pack(fill="x", padx=16)
+        for name, text in (("take_jpeg", "JPEG"), ("take_other", "PNG, TIFF, GIF, BMP and other pictures"), ("take_video", "Videos")):
+            ttk.Checkbutton(row, text=text, variable=self.var(name), onvalue="1", offvalue="0").pack(side="left", padx=4)
+        ttk.Label(page, foreground="#666", wraplength=430, justify="left", text="JPEG gets 10 to 20% smaller. Videos from phones and cameras (H.264, H.265) get 5 to 15% "
+                  "smaller, but take long; R3D gets 16 to 20% smaller, PNG and HAP often half, and ProRes 20% to much more.").pack(anchor="w", padx=20)
+        self.check(page, "skip", "Leave out files that are already done", "Off: they are reported as failed. Existing files are never overwritten either way.")
+        self.check(page, "repair", "Add repair data", "Small damage by a bad disk or copy can then be put right completely. Takes about 1.8% of the .fka file. Versions before 0.13 can't open these files.")
+        self.check(page, "offer_free", "Afterwards, offer to move the originals to the Recycle Bin", "Every packed file is tested once more first, and you are asked before anything is removed.")
+        self.check(page, "remember", "Remember the \"Save in\" folder")
+        self.check(page, "watch", "Open the prediction view when work starts", "Shows how photos and videos are predicted while they are compressed. Takes a little processor time.")
+        self.choice(page, "list_size", "Thumbnails in this program's list", LIST)
+        ttk.Label(page, foreground="#666", wraplength=430, justify="left",
+                  text="Every file is always unpacked again and compared with the original while it is compressed. That can't be turned off.").pack(anchor="w", pady=10)
+
+        page = self.page(book, "Other programs")
+        self.check(page, "explorer_drag", "Drag .fka files from Explorer to other programs",
+                   "Drop them on Lightroom, for example: they are restored first, and the program gets the restored files. A small helper waits in the background for this.")
+        self.check(page, "startup", "Start this helper with Windows", "Off: it starts when you open Fotarka, and stays until you sign out.")
+        ttk.Label(page, text="Programs that get restored files:").pack(anchor="w", pady=(8, 2))
+        ttk.Entry(page, textvariable=self.var("drag_programs"), width=64).pack(anchor="w", padx=20)
+        self.choice(page, "cache", "Restored files are kept", CACHES)
+        row = ttk.Frame(page)
+        row.pack(fill="x", padx=20)
+        self.cache = ttk.Entry(row, textvariable=self.var("drag_out"), width=46)
+        self.cache.pack(side="left", padx=(20, 6))
+        self.cache_button = ttk.Button(row, text="Choose...", command=lambda: self.choose_folder("drag_out"))
+        self.cache_button.pack(side="left")
+        ttk.Label(page, foreground="#666", wraplength=430, justify="left", text="They are restored only once, and take the full size on the disk. Lightroom and others go on using them there. If you delete them, "
+                  "drag the packed files again: they come back in the same place, and the program finds them.").pack(anchor="w", padx=20, pady=(4, 0))
+
+        row = ttk.Frame(self, padding=(10, 0, 10, 10))
+        row.pack(fill="x")
+        ttk.Button(row, text="Cancel", command=self.destroy).pack(side="right")
+        ttk.Button(row, text="Save", command=self.apply).pack(side="right", padx=6)
+        self.vars["prepare"].set("1" if int(values["ahead"]) + int(values["behind"]) else "0")
+        for name in ("viewer", "prepare", "folder", "cache"):
+            self.vars[name].trace_add("write", lambda *_: self.refresh())
+        self.refresh()
+        self.grab_set()
+
+    def var(self, name):
+        return self.vars.setdefault(name, tk.StringVar(self, self.values.get(name, "0")))
+
+    def page(self, book, title):
+        f = ttk.Frame(book, padding=12)
+        book.add(f, text=title)
+        return f
+
+    def check(self, page, name, text, note=""):
+        ttk.Checkbutton(page, text=text, variable=self.var(name), onvalue="1", offvalue="0").pack(anchor="w", pady=(8, 0))
+        if note:
+            ttk.Label(page, text=note, foreground="#666", wraplength=430, justify="left").pack(anchor="w", padx=20)
+
+    def choice(self, page, name, title, options):
+        ttk.Label(page, text=title).pack(anchor="w", pady=(6, 2))
+        for value, text in options.items():
+            ttk.Radiobutton(page, text=text, value=value, variable=self.var(name)).pack(anchor="w", padx=20)
+
+    def choose_folder(self, name):
+        if d := filedialog.askdirectory(parent=self, initialdir=self.vars[name].get() or None):
+            self.vars[name].set(os.path.normpath(d))
+
+    def refresh(self):
+        custom = "normal" if self.vars["viewer"].get() == "program" else "disabled"
+        self.program.configure(state=custom)
+        self.browse.configure(state=custom)
+        for w in (self.cache, self.cache_button):
+            w.configure(state="normal" if self.vars["cache"].get() == "folder" else "disabled")
+        on = self.vars["prepare"].get() == "1" and self.vars["folder"].get() == "1"
+        if on and self.vars["ahead"].get() == "0" and self.vars["behind"].get() == "0":
+            self.vars["ahead"].set("1")
+        for w in self.row.winfo_children():
+            w.configure(state=("readonly" if isinstance(w, ttk.Spinbox) else "normal") if on else "disabled")
+
+    def choose(self):
+        if p := filedialog.askopenfilename(parent=self, filetypes=[("Programs", "*.exe")]):
+            self.vars["program"].set(os.path.normpath(p))
+
+    def clean_up(self):
+        subprocess.run([self.opener, "--clean"], creationflags=subprocess.CREATE_NO_WINDOW)
+        self.clean.configure(text="Deleted (photos that are open now stay)")
+
+    def apply(self):
+        new = {k: v.get() for k, v in self.vars.items()}
+        if new["viewer"] == "program" and not os.path.isfile(new["program"]):
+            messagebox.showwarning("Options", "Choose the program that should open the photos.", parent=self)
+            return
+        if not new["space_gb"].strip().isdigit() or not 1 <= int(new["space_gb"]) <= 1000:
+            messagebox.showwarning("Options", "The temporary space must be a number from 1 to 1000.", parent=self)
+            return
+        if new["cache"] == "folder" and not os.path.isdir(new["drag_out"]):
+            messagebox.showwarning("Options", "Choose the folder for restored files.", parent=self)
+            return
+        if new.pop("prepare") == "0":
+            new["ahead"] = new["behind"] = "0"
+        before = {k: self.values[k] for k in ("viewer", "program", "thumbnails", "menu")}
+        starts = self.values["startup"]
+        self.values.update(new)
+        try:
+            save(self.values)
+        except OSError as e:
+            messagebox.showerror("Options", f"The options can't be saved: {e}", parent=self)
+            return
+        if before != {k: self.values[k] for k in before}:
+            r = subprocess.run([self.opener, "--register"], creationflags=subprocess.CREATE_NO_WINDOW)
+            if r.returncode:
+                messagebox.showerror("Options", "Windows refused the change for .fka files.", parent=self)
+        if starts != new["startup"] and subprocess.run([dragger(self.opener), "--startup", "on" if new["startup"] == "1" else "off"], creationflags=subprocess.CREATE_NO_WINDOW).returncode:
+            messagebox.showerror("Options", "Windows refused to start the helper by itself.", parent=self)
+        drag_helper(self.values, self.opener)
+        self.destroy()
+        self.changed()

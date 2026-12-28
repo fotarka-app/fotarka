@@ -1,0 +1,284 @@
+"""Work that Windows starts by itself: checking archives, and packing new photos of watched folders.
+Windows' Task Scheduler runs "Fotarka.exe --job ID". Nothing stays in memory in between."""
+import datetime, hashlib, json, os, shutil, subprocess, sys, tempfile, time, uuid
+from xml.sax.saxutils import escape
+import options
+
+HIDE = subprocess.CREATE_NO_WINDOW
+FILE = os.path.join(options.FOLDER, "jobs.json")
+REPORTS = os.path.join(options.FOLDER, "reports")
+KEPT = os.path.join(options.FOLDER, "kept.tsv")  # files that can't be made smaller: not tried again every time
+GROUP = os.environ.get("FOTARKA_TASKS") or "Fotarka"
+OLD_GROUP = os.environ.get("FOTARKA_TASKS_OLD") or "ARW Packer"
+KINDS = {"check": "Check the integrity of .fka files", "pack": "Compress new photos and videos"}
+EVERY = {"hour": "every hour", "day": "every day", "week": "every week", "month": "every month"}
+DAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+
+
+def load():
+    try:
+        with open(FILE, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return []
+
+
+def save(jobs):
+    os.makedirs(options.FOLDER, exist_ok=True)
+    with open(FILE + ".tmp", "w", encoding="utf-8") as f:
+        json.dump(jobs, f, indent=1, ensure_ascii=False)
+    os.replace(FILE + ".tmp", FILE)
+
+
+def new(kind):
+    return dict(home="Fotarka", id=uuid.uuid4().hex[:8], kind=kind, folders=[], every="month" if kind == "check" else "day", time="02:00", day=1,
+                full=0, repair=1, out="", copy="", last="", bad=0)
+
+
+def command():
+    """This program: the .exe, or Python with the script."""
+    if getattr(sys, "frozen", False):
+        return sys.executable, ""
+    w = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
+    return w, f'"{os.path.join(os.path.dirname(os.path.abspath(__file__)), "app.pyw")}" '
+
+
+def when(job):
+    """The part of the task that says when, for Windows."""
+    start = f"2026-01-01T{job['time']}:00"
+    if job["every"] == "hour":
+        return f"<TimeTrigger><Repetition><Interval>PT1H</Interval></Repetition><StartBoundary>{start}</StartBoundary></TimeTrigger>"
+    how = {"day": "<ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay>",
+           "week": f"<ScheduleByWeek><WeeksInterval>1</WeeksInterval><DaysOfWeek><{DAYS[(int(job['day']) - 1) % 7]}/></DaysOfWeek></ScheduleByWeek>",
+           "month": f"<ScheduleByMonth><DaysOfMonth><Day>{min(28, int(job['day']))}</Day></DaysOfMonth><Months>" + "".join(f"<{m}/>" for m in (
+               "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December")) + "</Months></ScheduleByMonth>"}[job["every"]]
+    return f"<CalendarTrigger><StartBoundary>{start}</StartBoundary>{how}</CalendarTrigger>"
+
+
+def schtasks(*args):
+    r = subprocess.run(["schtasks", *args], capture_output=True, encoding="oem", errors="replace", creationflags=HIDE)
+    return "" if r.returncode == 0 else (r.stderr or r.stdout).strip() or "Windows refused this."
+
+
+def schedule(job):
+    """Creates or changes the task in Windows. Returns an error text, or nothing."""
+    exe, script = command()
+    xml = (f'<?xml version="1.0" encoding="UTF-16"?><Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">'
+           f"<RegistrationInfo><Description>Fotarka: {escape(KINDS[job['kind']])}</Description></RegistrationInfo><Triggers>{when(job)}</Triggers>"
+           "<Principals><Principal id=\"Author\"><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>"
+           "<Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><DisallowStartIfOnBatteries>true</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>"
+           "<StartWhenAvailable>true</StartWhenAvailable><ExecutionTimeLimit>PT0S</ExecutionTimeLimit><Priority>7</Priority></Settings>"
+           f"<Actions Context=\"Author\"><Exec><Command>{escape(exe)}</Command><Arguments>{escape(script)}--job {job['id']}</Arguments></Exec></Actions></Task>")
+    fd, name = tempfile.mkstemp(suffix=".xml", prefix="fotarka_")
+    try:
+        with open(fd, "w", encoding="utf-16") as f:
+            f.write(xml)
+        return schtasks("/Create", "/F", "/TN", f"{GROUP}\\{job['id']}", "/XML", name)
+    finally:
+        os.unlink(name)
+
+
+def unschedule(job):
+    return schtasks("/Delete", "/F", "/TN", f"{GROUP}\\{job['id']}")
+
+
+def take_over():
+    """Planned work of ARW Packer, which came with its settings, is done by this program from now on."""
+    all = load()
+    old = [j for j in all if j.get("home") != "Fotarka"]
+    for j in old:
+        if not schedule(j):
+            j["home"] = "Fotarka"
+            schtasks("/Delete", "/F", "/TN", f"{OLD_GROUP}\\{j['id']}")
+    if old:
+        save(all)
+
+
+def remove_tasks():
+    """For the uninstaller: only tasks that start this copy of the program."""
+    exe = command()[0].lower()
+    for job in load():
+        r = subprocess.run(["schtasks", "/Query", "/TN", f"{GROUP}\\{job['id']}", "/XML"], capture_output=True, encoding="oem", errors="replace", creationflags=HIDE)
+        if r.returncode == 0 and escape(exe) in r.stdout.lower():
+            unschedule(job)
+
+
+def text(job):
+    where = f" at {job['time']}" + {"week": f", {DAYS[(int(job['day']) - 1) % 7]}", "month": f", day {job['day']}"}.get(job["every"], "")
+    return f"{KINDS[job['kind']]}, {EVERY[job['every']]}" + ("" if job["every"] == "hour" else where)
+
+
+# -- doing the work, without a window
+class Run:
+    def __init__(self, exe, job):
+        self.exe, self.job, self.lines, self.problems, self.proc, self.values = exe, job, [], [], None, options.load(os.path.join(os.path.dirname(exe), "fotarka-open.exe"))
+
+    def say(self, text, problem=False):
+        self.lines.append(text)
+        if problem:
+            self.problems.append(text)
+
+    def pack(self, *args, files=None):
+        """Runs fka.exe and gives its lines."""
+        name = None
+        if files is not None:
+            fd, name = tempfile.mkstemp(suffix=".txt", prefix="fotarka_")
+            with open(fd, "w", encoding="utf-8", newline="\n") as f:
+                f.writelines(f"{a}\t{b}\n" for a, b in files)
+            args = (*args, "--list", name)
+        # An open input that says nothing: closing it would stop the work.
+        p = subprocess.Popen([self.exe, args[0], "--lines", "--low", "--threads", str(options.count(self.values["threads"])), *args[1:]],
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, encoding="utf-8", errors="replace", creationflags=HIDE)
+        self.proc = p
+        try:
+            for line in p.stdout:
+                yield line.rstrip("\n").split("\t")
+            p.wait()
+        finally:
+            self.stop()
+            if name:
+                os.unlink(name)
+
+    def stop(self):
+        """Files that were begun are given up, nothing half done stays."""
+        if self.proc and not self.proc.stdin.closed:
+            try:
+                self.proc.stdin.close()
+            except OSError:
+                pass
+
+    def reachable(self):
+        good = []
+        for f in self.job["folders"]:
+            if os.path.isdir(f):
+                good.append(f)
+            else:
+                self.say(f"This folder can't be reached: {f}", True)
+        return good
+
+    def check(self):
+        folders, good, mend = self.reachable(), 0, []
+        if folders:
+            for e in self.pack("check", *([] if self.job["full"] else ["--quick"]), *folders):
+                if e[0] == "ok":
+                    good += 1
+                elif e[0] == "mend":
+                    mend.append(e[1])
+                    self.say(f"{e[1]}: {e[2]}", not self.job["repair"])
+                elif e[0] == "fail":
+                    self.say(f"{e[1]}: {e[2]}", True)
+        fixed = 0
+        if mend and self.job["repair"]:
+            for e in self.pack("repair", files=[(p, p) for p in mend]):
+                if e[0] == "ok":
+                    fixed += 1
+                    self.say(f"{e[1]}: repaired completely.")
+                elif e[0] in ("fail", "mend"):
+                    self.say(f"{e[1]}: {e[2]}", True)
+        return f"{good} file(s) are good" + (f", {fixed} repaired" if fixed else "")
+
+    def compress(self):
+        wanted, todo, packed = tuple(k for k in options.kinds(self.values) if k not in options.PACKED), [], []
+        try:
+            with open(KEPT, encoding="utf-8") as f:
+                kept = set(f.read().splitlines())
+        except OSError:
+            kept = set()
+        out = self.job["out"]
+        for top in self.reachable():
+            for folder, dirs, files in os.walk(top):
+                dirs[:] = [d for d in dirs if d.lower() not in options.CACHE_NAMES and not (out and os.path.normcase(os.path.join(folder, d)) == os.path.normcase(out))]
+                for f in files:
+                    p = os.path.join(folder, f)
+                    place = os.path.join(os.path.basename(top) or top[:1], os.path.relpath(p, top))
+                    if options.packed(f) and not out:
+                        packed.append((p, place))
+                    if not f.lower().endswith(wanted) or options.is_text(p):
+                        continue
+                    to = options.found(os.path.join(out, place) if out else p)
+                    try:
+                        s = os.stat(p)
+                    except OSError:
+                        continue
+                    if out and to:
+                        packed.append((to, place + to[-(5 if to.lower().endswith(".arwz") else 4):]))
+                    # Files that were just written may still be growing. They get their turn next time.
+                    if not to and s.st_size and time.time() - s.st_mtime > 120 and time.time() - s.st_ctime > 120 and f"{p}\t{s.st_size}\t{s.st_mtime_ns}" not in kept:
+                        todo.append((p, place))
+        good = before = after = 0
+        if todo:
+            for e in self.pack("pack", *([] if self.values["repair"] == "1" else ["--no-repair"]), *(["-o", out] if out else []), files=todo):
+                if e[0] == "ok":
+                    good, before, after = good + 1, before + int(e[2]), after + int(e[3])
+                    packed.append((e[5], next(b for a, b in todo if a == e[1]) + options.PACKED[0]))
+                elif e[0] == "keep":
+                    s = os.stat(e[1])
+                    with open(KEPT, "a", encoding="utf-8") as f:
+                        f.write(f"{e[1]}\t{s.st_size}\t{s.st_mtime_ns}\n")
+                elif e[0] == "fail":
+                    self.say(f"{e[1]}: {e[2]}", True)
+        text = f"{good} new file(s) compressed" + (f", {(before - after) / 1e6:.0f} MB less" if good else "")
+        if self.job["copy"]:
+            if os.path.isdir(self.job["copy"]):
+                text += f", {self.copy(packed)} copied"
+            else:
+                self.say(f"The folder for copies can't be reached: {self.job['copy']}", True)
+        return text
+
+    def copy(self, packed):
+        """Copies packed files that are not there yet, and reads every copy again to compare it."""
+        n = 0
+        for p, place in dict(packed).items():
+            to = os.path.join(self.job["copy"], place)
+            to = options.found(options.plain(to)) or to  # a copy from before 1.0 is the same file with another name
+            try:
+                if not os.path.exists(p):
+                    continue
+                if os.path.exists(to):
+                    # Repair data may have been added, or the photo packed again: the two are then not the same file.
+                    if os.path.getsize(to) != os.path.getsize(p):
+                        self.say(f"Another file with this name is there already, so it was not copied: {to}", True)
+                    continue
+                os.makedirs(os.path.dirname(to), exist_ok=True)
+                shutil.copyfile(p, to + ".tmp")
+                with open(p, "rb") as a, open(to + ".tmp", "rb") as b:
+                    same = hashlib.file_digest(a, "sha256").digest() == hashlib.file_digest(b, "sha256").digest()
+                if not same:
+                    os.unlink(to + ".tmp")
+                    self.say(f"The copy was not the same, so it was deleted: {to}", True)
+                    continue
+                shutil.copystat(p, to + ".tmp")
+                os.rename(to + ".tmp", to)
+                n += 1
+            except OSError as e:
+                self.say(f"Can't copy {p}: {e}", True)
+        return n
+
+
+def run(exe, ident):
+    """One job. The result is kept as a report, and shown only if something is wrong."""
+    job = next((j for j in load() if j["id"] == ident), None)
+    if not job:
+        return None
+    r, began = Run(exe, job), datetime.datetime.now()
+    try:
+        result = r.check() if job["kind"] == "check" else r.compress()
+    except Exception as e:
+        result = "it could not finish"
+        r.say(f"{type(e).__name__}: {e}", True)
+    if r.problems:
+        result += f", {len(r.problems)} problem(s)"
+    stamp = began.strftime("%Y-%m-%d %H:%M")
+    os.makedirs(REPORTS, exist_ok=True)
+    name = os.path.join(REPORTS, f"{began.strftime('%Y-%m-%d %H%M%S')} {job['kind']}.txt")
+    with open(name, "w", encoding="utf-8") as f:
+        f.write("\n".join([f"{stamp}  {text(job)}", *job["folders"], "", f"Result: {result}", ""] + r.lines) + "\n")
+    old = sorted(os.listdir(REPORTS))[:-200]
+    for o in old:
+        os.unlink(os.path.join(REPORTS, o))
+    jobs = load()  # it may have been changed while we worked
+    for j in jobs:
+        if j["id"] == ident:
+            j["last"], j["bad"], j["report"] = f"{stamp}: {result}", len(r.problems), name
+    save(jobs)
+    return result, r.problems, name

@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="linear-gradient-1" x1="300" y1="24" x2="724" y2="1000" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ff8a4a"/>
+      <stop offset="1" stop-color="#e63f33"/>
+    </linearGradient>
+  </defs>
+  <title>Fotarka logo</title>
+  <g id="Tile">
+    <path id="Tile-2" data-name="Tile" d="M244 24 L780 24 C901.503 24 1000 122.497 1000 244 L1000 780 C1000 901.503 901.503 1000 780 1000 L244 1000 C122.497 1000 24 901.503 24 780 L24 244 C24 122.497 122.497 24 244 24 Z" fill="url(#linear-gradient-1)"/>
+  </g>
+  <g id="Sun">
+    <path id="Sun-2" data-name="Sun" d="M644 252 C644 214.445 674.445 184 712 184 C749.555 184 780 214.445 780 252 C780 289.555 749.555 320 712 320 C674.445 320 644 289.555 644 252 Z" fill="#ffd967"/>
+  </g>
+  <g id="Mountains">
+    <path id="Tall_mountain" data-name="Tall mountain" d="M397.34 257.84 C409.8 236.41 440.26 235.09 454.53 255.36 L677.81 572.49 C687.14 585.74 677.66 604 661.46 604 L241.2 604 C221.15 604 208.64 582.26 218.73 564.93 Z" fill="#ffd0ae"/>
+    <path id="Front_mountain" data-name="Front mountain" d="M596.58 400.63 C610.1 385.4 633.9 385.4 647.42 400.63 L789.59 560.74 C804.48 577.51 792.57 604 770.14 604 L460.5 604 C443.25 604 434.1 583.62 445.55 570.72 Z" fill="#fff7e8"/>
+  </g>
+  <g id="Ark">
+    <path id="Hull" d="M190 644 L834 644 C853 644 867 661 862 680 C838 782 752 846 644 846 L380 846 C272 846 186 782 162 680 C157 661 171 644 190 644 Z" fill="#fff7e8"/>
+    <path id="Archive_box_handle" data-name="Archive box handle" d="M451 722 L573 722 C583.493 722 592 730.507 592 741 L592 741 C592 751.493 583.493 760 573 760 L451 760 C440.507 760 432 751.493 432 741 L432 741 C432 730.507 440.507 722 451 722 Z" fill="#ec4a36"/>
+  </g>
+</svg>

@@ -1,0 +1,20 @@
+# Made by build.ps1
+/build/
+/dist/
+/setup/*.exe
+/source/*.exe
+/source/*.dll
+target/
+__pycache__/
+*.pyc
+
+# Photos and videos don't belong here
+*.fka
+*.arwz
+*.[aA][rR][wW]
+*.[dD][nN][gG]
+*.[nN][eE][fF]
+*.[cC][rR][23]
+*.[rR][3][dD]
+*.[mM][oO][vV]
+*.[mM][pP]4
