@@ -85,6 +85,36 @@ def videos():
     check("compare gives its progress in bytes of the original", parts and parts[-1] > size * .9 and parts[-1] <= size, parts[-3:])
 
 
+def short_video():
+    """A short ProRes video is cut into enough groups for several threads, and is the same with any number of threads."""
+    if not FFMPEG:
+        return
+    folder = os.path.join(WORK, "short")
+    os.makedirs(folder)
+    p = os.path.join(folder, "short.mov")
+    video(p, *PRORES, size="1920x1080", noise=14, seconds=2)
+    size, made = os.path.getsize(p), []
+    for n in ("1", "3", "0"):
+        out = os.path.join(folder, n)
+        fka("pack", "--threads", n, "--no-repair", "-o", out, p)
+        made.append(sha(os.path.join(out, "short.mov.fka")))
+    check("a video becomes the same file with any number of threads", len(set(made)) == 1)
+    z = open(os.path.join(folder, "0", "short.mov.fka"), "rb").read()
+    groups, total, best = 0, 0, 0
+    for start in range(8, 400):  # the pieces: method, size, packed size
+        at, k, total = start, 0, 0
+        while at + 9 <= len(z) and total < size:
+            kind, a, b = struct.unpack_from("<BII", z, at)
+            if kind > 8 or not 0 < a <= size or b > a:
+                break
+            at, total, k = at + 9 + b, total + a, k + (kind == 3)
+        if total == size:
+            best = max(best, k)
+    check("a short video has work for several threads", best >= min(4, size // (12 << 20)) and best > 1, (best, size))
+    fka("unpack", "-o", os.path.join(folder, "back"), os.path.join(folder, "0"))
+    check("a short video is restored exactly", sha(os.path.join(folder, "back", "0", "short.mov")) == sha(p))
+
+
 def left_alone():
     """The window was killed: nobody listens any more. The engine stops by itself, and nothing half done stays."""
     if not FFMPEG:
@@ -137,5 +167,5 @@ def hasselblad():
     check("and comes back exactly, much smaller", sha(os.path.join(folder, "back", "photo.3FR")) == before and size < .7 * os.path.getsize(photo), size)
 
 
-gains(), exact(), larger(), videos(), hasselblad(), left_alone()
+gains(), exact(), larger(), videos(), short_video(), hasselblad(), left_alone()
 done()

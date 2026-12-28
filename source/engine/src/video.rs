@@ -54,6 +54,11 @@ impl Index {
         // Slow to model: short videos are cut into more groups, so that every thread has work.
         let all: u64 = self.frames.iter().map(|f| f.1 as u64).sum();
         ((all / 16) as usize).clamp(4 << 20, 16 << 20)
+    } Some(PRORES) => {
+        // The same for ProRes. Each group learns from its own frames only, so it needs a few of them.
+        let all: u64 = self.frames.iter().map(|f| f.1 as u64).sum();
+        let few = 4 * (all / self.frames.len().max(1) as u64) as usize + (1 << 20);
+        ((all / 32) as usize).max(few).clamp(8 << 20, GROUP)
     } _ => GROUP } }
     /// Already packed by looking at other frames: nothing repeats any more.
     pub fn tight(&self) -> bool { matches!(&self.codec, b"avc1" | b"avc3" | b"hvc1" | b"hev1" | b"av01" | b"vp09" | b"mp4v" | b"H264" | b"h264" | b"XVID" | b"DIVX" | b"DX50" | b"FMP4") }
@@ -606,8 +611,8 @@ pub fn pack(t: &Tables, i: &Index, from: &mut (impl Read + Seek), size: u64, to:
     let name = &watch::name();
     std::thread::scope(|s| {
         let mut busy = VecDeque::new();
-        let most = window(GROUP);
         let mut pieces = cut(i, size);
+        let most = window(pieces.iter().map(|p| p.size).max().unwrap_or(GROUP));
         if watch::once() {
             // Only for the window: a part from the middle, not the start that is often black.
             let enough = pieces.iter().map(|p| p.frames.len()).max().unwrap_or(0).min(4);
@@ -653,7 +658,7 @@ pub fn unpack(t: &Tables, from: &mut impl Read, size: u64, to: &mut impl Write, 
     std::thread::scope(|s| {
         let mut busy = VecDeque::new();
         let (mut left, mut done) = (size, 0u64);
-        let most = window(GROUP);
+        let (mut most, mut largest) = (2, 0);
         while left > 0 || !busy.is_empty() {
             if left > 0 && busy.len() < most {
                 let h = full(from, HEAD).map_err(|_| DAMAGED)?;
@@ -661,6 +666,7 @@ pub fn unpack(t: &Tables, from: &mut impl Read, size: u64, to: &mut impl Write, 
                 let (kind, n, bytes) = (h[0], word(1), word(5));
                 if n == 0 || n as u64 > left || n > GROUP * 4 + GAP as usize || bytes > n || kind > HEVC || kind == STORED && bytes != n { return Err(DAMAGED.to_string()) }
                 let z = full(from, bytes).map_err(|_| DAMAGED)?;
+                if n > largest { (most, largest) = (window(n), n) }
                 left -= n as u64;
                 busy.push_back(begin(s, n, 1, move || { watch::set_name(name); if stopped() { None } else if kind == STORED { Some(z) } else { larger(t, kind, &z, n) } }));
                 continue;
