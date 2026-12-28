@@ -26,7 +26,7 @@
 
 ## Why Fotarka?
 
-RAW photos are large, and general programs such as ZIP and 7-Zip hardly understand what is in them. Fotarka has its own methods for RAW photos, JPEG, PNG, TIFF, H.264, ProRes and more.
+RAW photos are large, and general programs such as WinRAR and 7-Zip hardly understand what is in them. Fotarka has its own methods for RAW photos, JPEG, PNG, TIFF, H.264, ProRes and more.
 Every photo or video becomes one `.fka` file, and restoring gives back **exactly the same file, byte for byte**: not only the same picture.
 
 <picture>
