@@ -183,8 +183,8 @@ pub fn protect_file(f: &File) -> std::io::Result<bool> {
     Ok(true)
 }
 
-/// What is wrong with a file, and the right bytes for it.
-pub struct Report { pub blocks: u64, pub bad: u64, pub lost: u64, pub patches: BTreeMap<u64, Vec<u8>> }
+/// What is wrong with a file, and the right bytes for it. `total` is how long it must be: the end may be lost, or have grown.
+pub struct Report { pub total: u64, pub blocks: u64, pub bad: u64, pub lost: u64, pub patches: BTreeMap<u64, Vec<u8>> }
 
 /// The size of the file itself, from the size with repair data.
 fn sizes(total: u64) -> Vec<u64> {
@@ -200,10 +200,34 @@ fn sizes(total: u64) -> Vec<u64> {
     out
 }
 
+/// The size of the file itself, when the length of the whole is wrong: from a foot near the end that is still good.
+fn feet(total: u64, get: Get) -> Vec<u64> {
+    const PART: u64 = 1 << 20;
+    let (mut out, mut end) = (Vec::new(), total);
+    let last = total.saturating_sub(total / 32 + PART);
+    while end > last {
+        let from = end.saturating_sub(PART);
+        let mut b = vec![0u8; ((end + FOOT).min(total) - from) as usize];
+        if get(from, &mut b) {
+            for w in b.windows(FOOT as usize).rev().filter(|w| w.starts_with(MARK) && sha256(&w[..48])[..16] == w[48..]) {
+                let size = u64::from_le_bytes(w[8..16].try_into().unwrap());
+                if size > 0 && size < total && !out.contains(&size) { out.push(size) }
+            }
+        }
+        end = from;
+    }
+    out
+}
+
 /// Checks every block and computes the damaged ones again. None: this file has no repair data (any more).
+/// `get` says false for what lies behind the end.
 pub fn examine(total: u64, get: Get) -> Option<Report> {
+    examine_as(sizes(total), total, get).or_else(|| { let f = feet(total, get); examine_as(f, total, get) })
+}
+
+fn examine_as(sizes: Vec<u64>, total: u64, get: Get) -> Option<Report> {
     let mut found = None;
-    for size in sizes(total) {
+    for size in sizes {
         let p = Plan::new(size);
         let (n, at) = (p.sums() as usize, p.sums_at());
         let copies: Vec<Vec<u8>> = (0..2).map(|k| { let mut b = vec![0u8; n + FOOT as usize]; if !get(at[k], &mut b) { b.fill(0) } b }).collect();
@@ -212,7 +236,7 @@ pub fn examine(total: u64, get: Get) -> Option<Report> {
         if let Some(g) = good { found = Some((p, copies, g)); break }
     }
     let (p, copies, good) = found?;
-    let mut r = Report { blocks: p.blocks + p.parity, bad: 0, lost: 0, patches: BTreeMap::new() };
+    let mut r = Report { total: p.total(), blocks: p.blocks + p.parity, bad: (p.total() < total) as u64, lost: 0, patches: BTreeMap::new() };
     for (k, c) in copies.iter().enumerate() {
         if *c != good { r.bad += 1; r.patches.insert(p.sums_at()[k], good.clone()); }
     }
@@ -285,6 +309,7 @@ pub fn examine_file(f: &File) -> Option<Report> {
 /// Puts the right bytes in place. Only blocks that are known to be wrong are written.
 pub fn apply(f: &File, r: &Report) -> std::io::Result<()> {
     for (at, d) in &r.patches { if !write_at(f, *at, d) { return Err(std::io::Error::other("the disk can't be written")) } }
+    if f.metadata()?.len() != r.total { f.set_len(r.total)? }
     f.sync_all()
 }
 
@@ -302,7 +327,7 @@ pub fn unpack(t: &Tables, path: &Path) -> Result<(Vec<u8>, bool), String> {
 pub fn healed(path: &Path, z: Option<Vec<u8>>) -> Option<Vec<u8>> {
     let f = File::open(path).ok()?;
     let r = examine_file(&f)?;
-    if r.lost > 0 || r.patches.is_empty() { return None }
+    if r.lost > 0 || r.bad == 0 { return None }
     let mut z = match z {
         Some(z) => z,
         None => {
@@ -313,6 +338,7 @@ pub fn healed(path: &Path, z: Option<Vec<u8>>) -> Option<Vec<u8>> {
             z
         }
     };
+    z.resize(r.total as usize, 0);
     for (at, d) in &r.patches { z.get_mut(*at as usize..*at as usize + d.len())?.copy_from_slice(d) }
     Some(z)
 }
@@ -328,14 +354,15 @@ impl Healed {
     }
     /// Looks for damage. True if there was some, and all of it can be put right.
     pub fn heal(&mut self) -> bool {
-        match examine_file(&self.file) { Some(r) if r.lost == 0 && r.bad > 0 => { self.patches = r.patches; true } _ => false }
+        match examine_file(&self.file) { Some(r) if r.lost == 0 && r.bad > 0 => { (self.patches, self.size) = (r.patches, r.total); true } _ => false }
     }
     pub fn size(&self) -> u64 { self.size }
 }
 
 impl Read for Healed {
     fn read(&mut self, b: &mut [u8]) -> std::io::Result<usize> {
-        let mut n = b.len();
+        let mut n = b.len().min(self.size.saturating_sub(self.at) as usize);
+        if n == 0 { return Ok(0) }
         if let Some((at, d)) = self.patches.range(..=self.at).next_back() {
             if self.at < at + d.len() as u64 {
                 let from = (self.at - at) as usize;
@@ -372,7 +399,7 @@ mod tests {
         z
     }
 
-    fn look(z: &[u8]) -> Option<Report> { examine(z.len() as u64, &mut |at, b| { b.copy_from_slice(&z[at as usize..at as usize + b.len()]); true }) }
+    fn look(z: &[u8]) -> Option<Report> { examine(z.len() as u64, &mut |at, b| z.get(at as usize..at as usize + b.len()).map(|d| b.copy_from_slice(d)).is_some()) }
 
     #[test]
     fn sizes_are_found_again() {
@@ -410,5 +437,28 @@ mod tests {
         assert!(look(&x).unwrap().lost > 0);
         x.truncate(90_000);
         assert!(look(&x).is_none());
+    }
+
+    #[test]
+    fn a_wrong_length_is_repaired() {
+        for (k, n) in [1usize, 300, 5000, 65537, 700_001, 3_000_000].into_iter().enumerate() {
+            let z = whole(&noise(n, 7 + k as u64));
+            let p = Plan::new(n as u64);
+            for less in [1, 63, 64, 65, 1000, z.len() - n - (p.sums() + FOOT) as usize] {
+                let mut x = z.clone();
+                x.truncate(z.len().saturating_sub(less).max(n + (p.sums() + FOOT) as usize));
+                let r = look(&x).unwrap_or_else(|| panic!("{n} -{less}"));
+                assert!(r.bad > 0 && r.lost == 0 && r.total == z.len() as u64, "{n} -{less}");
+                x.resize(r.total as usize, 0);
+                for (at, d) in &r.patches { x[*at as usize..*at as usize + d.len()].copy_from_slice(d) }
+                assert!(x == z, "{n} -{less}");
+            }
+            for more in [1usize, 7, 64, 5000, 900_000] {
+                let mut x = z.clone();
+                x.extend(noise(more, 3));
+                let r = look(&x).unwrap_or_else(|| panic!("{n} +{more}"));
+                assert!(r.bad == 1 && r.lost == 0 && r.total == z.len() as u64 && r.patches.is_empty(), "{n} +{more}");
+            }
+        }
     }
 }

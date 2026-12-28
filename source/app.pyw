@@ -1,25 +1,25 @@
 """Fotarka: a window for fka.exe."""
-import glob, io, json, os, queue, subprocess, sys, tempfile, threading, time, tkinter as tk, traceback
+import glob, io, json, os, queue, re, subprocess, sys, tempfile, threading, time, tkinter as tk, traceback
 from tkinter import filedialog, font, messagebox, ttk
 from PIL import Image, ImageOps, ImageTk
-import dnd, jobs, options, plugin, tools, watch
+import dnd, jobs, options, plugin, style, tools, watch
 
 HERE = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
 EXE = os.path.join(HERE, "fka.exe")
 DRAGGER = os.path.join(HERE, "fotarka-drag.exe")
 OPENER = os.path.join(HERE, "fotarka-open.exe")
 HIDE = subprocess.CREATE_NO_WINDOW
-TITLE = "Fotarka 1.0.2"
+TITLE = "Fotarka 1.1.0"
 PHOTOS = (*options.RAWS, *options.KINDS["take_jpeg"], *options.KINDS["take_other"])
 VIDEOS = options.KINDS["take_video"]
+WHOLE = (*options.RAWS, *options.KINDS["take_jpeg"])  # these are finished when the work is stopped
 
 
 def is_video(path):
     return options.plain(path).lower().endswith(VIDEOS)
 
 
-def size(n):
-    return f"{n / 1e9:.2f} GB" if n >= 1e9 else f"{n / 1e6:.1f} MB"
+size = style.size
 
 
 def clock(s):
@@ -108,9 +108,11 @@ class Tip:
         self.box = tk.Toplevel(self.tree)
         self.box.overrideredirect(True)
         self.box.attributes("-topmost", True)
-        tk.Label(self.box, text=text, justify="left", wraplength=560, background="#ffffe8", foreground="#222", relief="solid", borderwidth=1, padx=6, pady=4).pack()
+        tk.Label(self.box, text=text, justify="left", wraplength=560, background=style.C["tip"], foreground=style.C["tip_text"], relief="solid", borderwidth=1, padx=6, pady=4).pack()
         self.box.update_idletasks()
-        self.box.geometry(f"+{max(0, min(x, self.box.winfo_screenwidth() - self.box.winfo_reqwidth() - 8)) if x >= 0 else x}+{y}")
+        left, top, right, bottom = style.screen(x, y)
+        high = self.box.winfo_reqheight()
+        self.box.geometry(f"+{max(left, min(x, right - self.box.winfo_reqwidth() - 8))}+{y if y + high < bottom else max(top, y - high - 28)}")
 
     def hide(self, _=None):
         self.cell = None
@@ -138,6 +140,9 @@ class App:
         root.title(TITLE)
         root.iconbitmap(default=os.path.join(HERE, "app.ico"))
         root.protocol("WM_DELETE_WINDOW", self.close)
+        self.names, self.later, self.made, self.results, self.sorting, self.before_adding = {}, [], {}, {}, None, ""  # added during work; photo -> its .fka; row -> (after, share); (column, falling)
+        style.apply(root, self.set["theme"])
+        self.theme = self.set["theme"]
         bar = ttk.Frame(root, padding=8)
         bar.pack(fill="x")
         self.buttons, self.workers = [], {}  # workers: the buttons and menu entries whose text says how many files are chosen
@@ -173,7 +178,7 @@ class App:
         self.folder = tk.StringVar(value=self.set["out"] if self.set["remember"] == "1" else "")
         ttk.Entry(row, textvariable=self.folder).pack(side="left", fill="x", expand=True, padx=6)
         ttk.Button(row, text="Choose...", command=self.choose).pack(side="left")
-        ttk.Label(row, text="(empty = next to each file)", foreground="#666").pack(side="left", padx=6)
+        ttk.Label(row, text="(empty = next to each file)", style="Grey.TLabel").pack(side="left", padx=6)
         row = ttk.Frame(root, padding=(8, 0, 8, 6))
         row.pack(fill="x")
         ttk.Button(row, text="Options...", command=self.show_options).pack(side="left", padx=(0, 14))
@@ -185,20 +190,22 @@ class App:
         row.pack(fill="x")
         self.threads = options.Threads(row, "Processor threads:", self.set["threads"], self.change_threads, 260)
         self.threads.pack(side="left")
-        ttk.Label(row, text="(can be changed while it works)", foreground="#666").pack(side="left")
+        ttk.Label(row, text="(can be changed while it works)", style="Grey.TLabel").pack(side="left")
         middle = ttk.Frame(root, padding=(8, 0))
         middle.pack(fill="both", expand=True)
         self.tree = ttk.Treeview(middle, columns=("before", "after", "ratio", "state"), selectmode="extended")
         for c, text, w in (("#0", "File", 380), ("before", "Before", 80), ("after", "After", 80), ("ratio", "Size left", 70), ("state", "Result", 250)):
-            self.tree.heading(c, text=text, anchor="w")
-            self.tree.column(c, width=w, stretch=c in ("#0", "state"))
+            side = "w" if c in ("#0", "state") else "e"  # numbers stand under each other
+            self.tree.heading(c, text=text, anchor=side, command=lambda c=c: self.sort(c))
+            self.tree.column(c, width=w, stretch=side == "w", anchor=side)
         scroll = ttk.Scrollbar(middle, command=self.tree.yview)
         self.tree.configure(yscrollcommand=scroll.set)
         scroll.pack(side="right", fill="y")
         self.tree.pack(fill="both", expand=True)
-        self.tree.tag_configure("bad", foreground="#b00020")
-        self.tree.tag_configure("good", foreground="#14703a")
-        self.tree.tag_configure("warn", foreground="#8a5300")
+        self.colours()
+        self.tree.bind("<Button-3>", self.menu_at)
+        for key in ("<App>", "<Shift-F10>"):
+            self.tree.bind(key, self.menu_at)
         self.tree.bind("<ButtonPress-1>", self.pressed)
         self.tree.bind("<B1-Motion>", self.moved)
         self.tree.bind("<ButtonRelease-1>", self.released)
@@ -215,8 +222,8 @@ class App:
         root.update_idletasks()  # all buttons must fit, whatever the scale of the screen
         wide = bar.winfo_reqwidth()
         self.name_buttons()
-        root.geometry(f"{max(980, wide + 20)}x580")
         root.minsize(wide, 400)
+        self.place(max(980, wide + 20), 580)
         self.bar = ttk.Progressbar(bottom)
         self.bar.pack(fill="x")
         self.status = tk.StringVar(value="Drop photos, videos, .fka files or folders here. Double-click one to view it, or drag it to another program. Originals stay as they are.")
@@ -228,11 +235,41 @@ class App:
         options.drag_helper(self.set, OPENER)
         self.poll()
 
+    # -- the window itself
+    def place(self, wide, high):
+        """Where it was last time, if that is still on a screen."""
+        self.root.geometry(f"{wide}x{high}")
+        m = re.fullmatch(r"(\d+)x(\d+)\+(-?\d+)\+(-?\d+)( zoomed)?", self.set["window"])
+        if m:
+            a, b, x, y = map(int, m.groups()[:4])
+            if style.screen(x + a // 2, y + 10, False):  # the title bar can be reached
+                self.root.geometry(f"{max(a, wide - 20)}x{max(b, 400)}+{x}+{y}")
+                if m[5]:
+                    self.root.state("zoomed")
+
+    def leave(self):
+        """Closes the window, and remembers where it was."""
+        try:
+            now = options.load(OPENER)  # another window may have changed something
+            zoomed = self.root.state() == "zoomed"
+            old = self.set["window"].removesuffix(" zoomed")
+            now["window"] = (old or "1000x580+60+60") + " zoomed" if zoomed else self.root.geometry()
+            if self.root.state() in ("zoomed", "normal"):
+                options.save(now)
+        except (OSError, tk.TclError):
+            pass
+        self.root.destroy()
+
+    def colours(self):
+        for tag in ("good", "bad", "warn"):
+            self.tree.tag_configure(tag, foreground=style.C[tag])
+
     # -- list
     def add(self, paths):
         """Folders are read in the background: that can take minutes on a slow drive. Small ones are there at once."""
         if self.proc:
-            self.status.set("Wait until the current work is done, then add more.")
+            self.later += paths
+            self.status.set(f"{len(self.later)} file(s) or folder(s) will be added when the current work is done.")
             return
         self.waiting.append([os.path.abspath(p) for p in paths])
         if self.adding:
@@ -256,6 +293,11 @@ class App:
         def give(p, place):
             nonlocal batch, sent
             try:
+                try:
+                    p.encode()
+                except UnicodeEncodeError:  # Windows allows such names, but no list can hold them
+                    bad.append(f"its name has a broken letter: {p.encode(errors='replace').decode()}")
+                    return True
                 if not p.lower().endswith((*PHOTOS, *VIDEOS, *options.PACKED)) or options.is_text(p):
                     return False
                 batch.append((p, place, os.path.getsize(p)))
@@ -299,7 +341,8 @@ class App:
         self.waiting.clear()
         self.enable(True)
         self.name_buttons()
-        self.status.set(f"{len(self.items)} file(s), {size(sum(i[2] for i in self.items.values()))}" + (".  Stopped before all were found." if self.cancel else "")
+        before, self.before_adding = self.before_adding, ""
+        self.status.set(before + f"{len(self.items)} file(s), {size(sum(i[2] for i in self.items.values()))}" + (".  Stopped before all were found." if self.cancel else "")
                         + (f".  {others} other file(s) in these folders are left out (see Options, Compressing)." if others else "")
                         + (f".  {len(bad)} can't be read: {bad[0]}" if bad else ""))
         then, self.after_adding = self.after_adding, None
@@ -325,7 +368,7 @@ class App:
 
     def add_one(self, p, place, n):
         """`place` is the path inside the output folder."""
-        if p not in self.items:
+        if not self.known(p):
             folder, name = os.path.split(place)
             k = 1
             while place.lower() in self.places:  # photos of the same name from different folders, added one by one
@@ -333,13 +376,71 @@ class App:
                 place = os.path.join(folder, f"{os.path.basename(os.path.dirname(p)) or 'photos'}{f' ({k - 1})' if k > 2 else ''}", name)
             self.insert(p, place, n)
 
+    def known(self, p):
+        """Is it in the list already? Windows sees no difference between capitals and small letters, except in a few folders."""
+        q = self.names.get(os.path.normcase(p))
+        if p in self.items or q not in self.items:
+            return p in self.items
+        try:
+            return os.path.samefile(p, q)
+        except OSError:
+            return True
+
     def insert(self, p, place, n):
         row = self.tree.insert("", "end", text=place, values=(size(n), "", "", ""))
         self.order.append(row)
         self.items[p] = (row, place, n)
+        self.names[os.path.normcase(p)] = p
         self.places.add(place.lower())
         if self.only.get() == "1":
             self.tree.detach(row)
+        return row
+
+    def sort(self, column):
+        """A click on a heading: rising, falling, and the third time as the files were added."""
+        falling = self.sorting == (column, False)
+        self.sorting = None if self.sorting == (column, True) else (column, falling)
+        for c, text in (("#0", "File"), ("before", "Before"), ("after", "After"), ("ratio", "Size left"), ("state", "Result")):
+            self.tree.heading(c, text=text + ({False: "  \u25b2", True: "  \u25bc"}[falling] if self.sorting and c == column else ""))
+        sizes = {i[0]: i[2] for i in self.items.values()}
+        number = lambda row: int(row[1:], 16)
+        key = {"#0": lambda r: self.tree.item(r, "text").lower(), "before": lambda r: sizes.get(r, 0), "after": lambda r: self.results.get(r, (-1, -1))[0], "ratio": lambda r: self.results.get(r, (-1, -1))[1],
+               "state": lambda r: (0 if "bad" in self.tags(r) else 1 if "warn" in self.tags(r) else 2, self.tree.set(r, "state").split(" (")[0])}[column] if self.sorting else number
+        self.order.sort(key=number)
+        self.order.sort(key=key, reverse=bool(self.sorting and falling))
+        self.lay()
+
+    def menu_at(self, e):
+        """The menu of the chosen files. A click on another row chooses that one first."""
+        row = self.tree.identify_row(e.y) if e.num == 3 else self.tree.focus()
+        if not row or not self.path_of(row):
+            return
+        if row not in self.tree.selection():
+            self.tree.selection_set(row)
+            self.tree.focus(row)
+            self.name_buttons()
+        path, free = self.path_of(row), not self.proc and not self.adding
+        m = tk.Menu(self.tree, tearoff=False)
+        m.add_command(label="View", command=lambda: self.view(row))
+        m.add_command(label="Watch prediction", command=self.watch, state="normal" if free else "disabled")
+        m.add_separator()
+        for mode, text in (("pack", "Compress"), ("unpack", "Restore"), ("check", "Check integrity"), ("repair", "Repair"), ("compare", "Free up space: remove the original...")):
+            n = len([q for q in self.chosen(mode) if mode != "compare" or q in self.made or options.found(q)])
+            also = mode in ("unpack", "check") and not n and any(q in self.made for q in self.chosen("pack"))
+            if n or also:
+                m.add_command(label=text + (f" ({n})" if n > 1 else ""), command=lambda mode=mode: self.begin(mode), state="normal" if free else "disabled")
+        m.add_separator()
+        m.add_command(label="Show in Explorer", command=lambda: subprocess.Popen(f'explorer.exe /select,"{path}"'))
+        m.add_command(label="Copy the path", command=lambda: (self.root.clipboard_clear(), self.root.clipboard_append("\n".join(p for p, i in self.items.items() if i[0] in self.tree.selection()))))
+        m.add_separator()
+        m.add_command(label="Take out of the list", accelerator="Del", command=lambda: self.remove(None), state="normal" if free else "disabled")
+        style.paint(self.root)
+        box = self.tree.bbox(row)
+        x, y = (e.x_root, e.y_root) if e.num == 3 else (self.tree.winfo_rootx() + 60, self.tree.winfo_rooty() + (box[1] + box[3] if box else 40))
+        try:
+            m.tk_popup(x, y)
+        finally:
+            m.grab_release()
 
     def path_of(self, row):
         return next((p for p, i in self.items.items() if i[0] == row), None)
@@ -354,13 +455,17 @@ class App:
 
     def count_problems(self):
         n = len(self.problems)
-        self.only_box.configure(text=f"Show only problems ({n})" if n else "Show only problems", state="normal" if n else "disabled")
+        self.only_box.configure(text=f"Show only problems ({n})" if n else "Show only problems", state="normal" if n and not self.proc else "disabled")
         if not n and self.only.get() == "1" and not self.proc:
             self.only.set("0")
             self.filter()
 
     def filter(self):
-        """Shows all rows, or only those of files with a problem. The list itself stays the same."""
+        self.lay()
+        self.chosen_changed()
+
+    def lay(self):
+        """Shows all rows, or only those of files with a problem, in the order that was chosen. The list itself stays the same."""
         only = self.only.get() == "1"
         keep = {self.items[p][0] for p in self.problems if p in self.items}
         chosen = [r for r in self.tree.selection() if not only or r in keep]
@@ -370,7 +475,6 @@ class App:
             self.tree.move(row, "", k)
         self.tree.selection_set(*chosen)
         self.last = None
-        self.chosen_changed()
 
     def tags(self, row):
         return {"bad", "warn"} & set(self.tree.item(row, "tags"))
@@ -384,7 +488,7 @@ class App:
 
     def put(self, p, place):
         """A file of work that was not finished: its place is known."""
-        if p not in self.items and os.path.isfile(p):
+        if not self.known(p) and os.path.isfile(p):
             self.insert(p, place, os.path.getsize(p))
 
     def rename(self):
@@ -430,10 +534,12 @@ class App:
 
     def clear(self):
         self.tree.delete(*self.order)
-        for old in (self.items, self.pictures, self.tops, self.places, self.order, self.problems, self.looks):
+        for old in (self.items, self.names, self.pictures, self.tops, self.places, self.order, self.problems, self.looks, self.made, self.results):
             old.clear()
         self.only.set("0")
         self.last = None
+        self.bar.configure(value=0)
+        self.status.set("The list is empty. The files themselves are where they were.")
         self.count_problems()
         self.name_buttons()
 
@@ -487,6 +593,10 @@ class App:
                 messagebox.showinfo(TITLE, "Add a photo or video first, and select it in the list.")
 
     def options_changed(self):
+        if self.theme != self.set["theme"]:
+            self.theme = self.set["theme"]
+            style.apply(self.root, self.theme)
+            self.colours()
         self.threads.set(self.set["threads"])
         self.tell(f"threads {options.count(self.set['threads'])}")
         self.quick.set(self.set["quick"])
@@ -562,8 +672,23 @@ class App:
 
     def begin(self, mode):
         """A button or the menu: the chosen files, or all of them if nothing is chosen."""
-        if self.fits(mode):
+        if mode in ("check", "unpack", "repair", "protect") and not self.proc and not self.adding and (new := self.packed_ones(mode)):
+            self.start(mode, new)
+        elif self.fits(mode):
             self.start(mode, set(self.chosen(mode)) or None)
+
+    def packed_ones(self, mode):
+        """Photos were just compressed, and now their .fka files are meant: these are not in the list yet."""
+        rows = set(self.tree.selection() or (self.tree.get_children() if self.only.get() == "1" else ()))
+        if self.chosen(mode) or not rows and any(map(options.packed, self.items)):
+            return None
+        made = [(p, z) for p, z in self.made.items() if p in self.items and (not rows or self.items[p][0] in rows) and os.path.exists(z)]
+        what = {"check": "Check", "unpack": "Restore", "repair": "Repair", "protect": "Add repair data to"}[mode]
+        if not made or not messagebox.askyesno(TITLE, f"{what} the packed files of these {len(made)} photo(s) or video(s)?\n\nTheir .fka files are added to the list."):
+            return None
+        for p, z in made:
+            self.put(z, self.items[p][1] + os.path.splitext(z)[1])
+        return {z for _, z in made}
 
     def fits(self, mode):
         """Files are chosen, but not of the kind for this work: that must not mean the whole list."""
@@ -582,7 +707,7 @@ class App:
         if not todo:
             messagebox.showinfo(TITLE, "Add some photos or videos first." if photos else "Add some .fka files first.")
             return
-        folder = self.folder.get().strip()
+        folder = self.folder.get().strip().strip('"').strip()  # Explorer copies paths with quotation marks
         fd, self.list = tempfile.mkstemp(suffix=".txt", prefix="fotarka_")
         with open(fd, "w", encoding="utf-8", newline="\n") as f:
             f.writelines(f"{p}\t{i[1]}\n" for p, i in todo.items())
@@ -610,6 +735,7 @@ class App:
                 pass
         for p, i in todo.items():
             self.tree.item(i[0], values=(size(i[2]), "", "", "waiting"), tags=())
+            self.results.pop(i[0], None)
         self.mode, self.began, self.total = mode, time.time(), sum(i[2] for i in todo.values())
         self.done = self.before = self.after = self.bad = self.good = self.skipped = self.kept = 0
         self.parts, self.job, self.active = {}, set(todo), set()  # large files in progress: bytes done; all files in progress
@@ -627,7 +753,7 @@ class App:
         self.events.put(["finished", proc.wait()])
 
     def enable(self, on):
-        for b in self.buttons:
+        for b in self.buttons[2:]:  # adding files is always possible: they wait
             b.configure(state="normal" if on else "disabled")
         self.stop_button.configure(state="disabled" if on else "normal")
         self.only_box.configure(state="normal" if on and self.problems else "disabled")
@@ -684,11 +810,11 @@ class App:
             self.pause_button.configure(state="disabled")
             self.proc.stdin.close()   # the program stops after the photos it is working on; a large file stops at once
             self.stop_button.configure(state="disabled")
-            self.status.set("Stopping. Photos in progress are finished first" + (", large files stop at once..." if self.large() else "..."))
+            self.status.set("Stopping. Photos in progress are finished first" + (", others stop at once..." if self.large() else "..."))
 
     def large(self):
-        """Files in progress that stop at once and begin again from the start: videos, and whatever else tells its progress."""
-        return [p for p in self.active if p in self.parts or is_video(p)]
+        """Files in progress that stop at once and begin again from the start: all but camera photos and JPEG."""
+        return [p for p in self.active if p in self.parts or not options.plain(p).lower().endswith(WHOLE)]
 
     def trouble(self, *_):
         """An error that nobody expected. It is written down, and the window goes on."""
@@ -737,7 +863,7 @@ class App:
             text += f"   about {clock(spent * (self.total - done) / done)} left"
             if self.mode == "pack" and self.before:
                 text += f"   {size(self.before)} -> {size(self.after)} ({100 * self.after / self.before:.1f}%)"
-        self.status.set(text)
+        self.status.set(text + (f"   {len(self.later)} more to add afterwards" if self.later else ""))
 
     def handle(self, e):
         if e[0] == "picture":
@@ -780,16 +906,25 @@ class App:
                 self.good, self.before, self.after = self.good + 1, self.before + a, self.after + b
                 word = {"pack": "Compressed, checked", "unpack": "Restored exactly", "check": "OK, restores exactly", "repair": f"Repaired completely, {b} places",
                         "protect": "Repair data added", "compare": "Packed, restores exactly"}[self.mode]
+                if self.mode == "pack":
+                    self.made[e[1]] = e[5]
+                if self.mode in ("pack", "compare"):
+                    self.results[row] = (b, b / a)
+                elif self.mode != "check" and self.mode != "repair":
+                    self.results[row] = (b, -1)
                 if self.mode == "compare":
                     self.matches.append((e[1], a, b, self.states.get(e[1])))
                 self.tree.item(row, values=(size(a), size(b) if self.mode not in ("check", "repair") else "", f"{100 * b / a:.1f}%" if self.mode in ("pack", "compare") else "",
                                             f"{word} ({e[4]} s)" + (f", but {look}" if look else "")), tags=("warn" if look else "good",))
             elif e[0] == "skip":
                 self.skipped += 1
+                if self.mode == "pack":
+                    self.made[e[1]] = e[2].removesuffix(" already exists.")
                 self.tree.item(row, values=(size(n), "", "", {"repair": "not damaged", "protect": "has repair data already"}.get(self.mode, "already done") + (f", but {look}" if look else "")), tags=("warn",) if look else ())
             elif e[0] == "keep":
                 self.kept += 1
-                self.tree.item(row, values=(size(n), "", "", (f"{look[0].upper()}{look[1:]}" + ("" if "empty" in look else ". Left as it is") if look else ("original stays: " if self.mode == "compare" else "left as it is: ") + ("can't be made smaller" if self.mode == "pack" else e[2]))), tags=("warn",) if look else ())
+                still = old if self.mode == "compare" and not look else None  # it was not solved by looking
+                self.tree.item(row, values=(size(n), "", "", (f"{look[0].upper()}{look[1:]}" + ("" if "empty" in look else ". Left as it is") if look else ("original stays: " if self.mode == "compare" else "left as it is: ") + ("can't be made smaller" if self.mode == "pack" else e[2])) + (f"; before: {still[1]}" if still else "")), tags=("warn",) if look else (still[0],) if still else ())
             else:
                 self.bad += 1
                 if e[0] == "mend":
@@ -799,9 +934,9 @@ class App:
                 self.problem(e[1], "bad", e[2])
             elif look:
                 self.problem(e[1], "warn", look)
-            elif old:
+            elif old and not (e[0] == "keep" and self.mode == "compare"):
                 self.problem(e[1])
-            self.fresh += e[1] in self.problems
+            self.fresh += e[1] in self.problems and (self.mode != "compare" or e[0] != "keep")
             self.follow(row)
         elif e[0] == "drag":
             self.drag_ready(*e[1:])
@@ -812,7 +947,7 @@ class App:
             except OSError:
                 pass
             if self.closing:
-                self.root.destroy()  # what is left stays noted for next time
+                self.leave()  # what is left stays noted for next time
                 return
             self.forget()
             self.active = set()
@@ -828,7 +963,7 @@ class App:
             if self.mode == "pack" and self.before:
                 text += f".  {size(self.before)} -> {size(self.after)} ({100 * self.after / self.before:.1f}%), saved {size(self.before - self.after)}"
             warned = self.fresh - self.bad
-            self.status.set(text + (f".  {warned} need a look" if warned > 0 else "") + f"  in {clock(time.time() - self.began - self.rest)}")
+            self.status.set(text + (f".  {warned} need a look," if warned > 0 else "") + f"  in {clock(time.time() - self.began - self.rest)}")
             if self.only.get() == "1":
                 self.filter() if self.problems else self.count_problems()
                 self.status.set(text)
@@ -839,6 +974,13 @@ class App:
             self.root.after(50, self.finished)
 
     def finished(self):
+        self.follow_up()
+        if self.later and not self.proc:  # dropped while it worked
+            paths, self.later = self.later, []
+            self.before_adding = self.status.get() + ".  Now "
+            self.add(paths)
+
+    def follow_up(self):
         """What may follow on the work that was just done."""
         self.name_buttons()
         if self.mode == "compare":
@@ -865,7 +1007,7 @@ class App:
         if self.helper:
             self.helper.stdin.close()
         if not self.proc:
-            self.root.destroy()
+            self.leave()
         elif not self.closing and messagebox.askyesno(TITLE, self.close_text()):
             self.closing = True
             self.stop()
@@ -875,7 +1017,7 @@ class App:
         percent = lambda p: 100 * self.parts.get(p, 0) // max(self.items[p][2], 1)
         text = "Stop and close?\n\nPhotos in progress are finished first." if len(large) < len(self.active) or not large else "Stop and close?"
         if large:
-            text += f"\n\n{len(large)} large file(s) or video(s) in progress stop at once. What was done of them is lost, and they begin again from the start:\n"
+            text += f"\n\n{len(large)} file(s) in progress stop at once: large ones, videos, and pictures such as PNG. What was done of them is lost, and they begin again from the start:\n"
             text += "\n".join(f"  {os.path.basename(p)} ({percent(p)}%)" for p in large[:5]) + (f"\n  and {len(large) - 5} more" if len(large) > 5 else "")
         return text + ("\n\nThe program can go on with the rest next time." if self.mode in ("pack", "unpack") else "\n\nThe rest is not remembered: start this work again next time.")
 
@@ -1000,7 +1142,7 @@ class Viewer(tk.Toplevel):
         self.bind("<Right>", lambda e: self.move(1))
         self.bind("<Escape>", lambda e: self.destroy())
         self.label.bind("<Configure>", lambda e: self.draw())
-        self.focus_set()
+        style.near(self, root)
         self.load()
 
     def move(self, step):
@@ -1082,7 +1224,7 @@ def begin(args):
     if args[:1] == ["--do"] and len(args) >= 4:
         try:
             with open(args[3], encoding="utf-8") as f:
-                paths = list(dict.fromkeys(f.read().splitlines()))
+                paths = list(dict.fromkeys(filter(None, f.read().split("\n"))))
             os.unlink(args[3])
         except OSError:
             paths = []

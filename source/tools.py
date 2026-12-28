@@ -2,16 +2,12 @@
 import collections, ctypes, datetime, os, shutil, struct, subprocess, tempfile, threading, tkinter as tk
 from ctypes import wintypes as w
 from tkinter import filedialog, messagebox, ttk
-import jobs, options
+import jobs, options, style
 
 HIDE = subprocess.CREATE_NO_WINDOW
 HISTORY = os.path.join(options.FOLDER, "history.tsv")
 CACHED = os.path.join(options.FOLDER, "cached.tsv")
-GREY = "#666"
-
-
-def size(n):
-    return f"{n / 1e9:.2f} GB" if abs(n) >= 1e9 else f"{n / 1e6:.1f} MB"
+size = style.size
 
 
 def clock(s):
@@ -68,9 +64,10 @@ class Window(tk.Toplevel):
         self.transient(root)
         self.body = ttk.Frame(self, padding=12)
         self.body.pack(fill="both", expand=True)
+        style.near(self, root)
 
     def note(self, text, **how):
-        l = ttk.Label(self.body, text=text, foreground=GREY, justify="left", wraplength=700)
+        l = ttk.Label(self.body, text=text, style="Grey.TLabel", justify="left", wraplength=700)
         l.pack(anchor="w", fill="x", **how)
         l.bind("<Configure>", lambda e: l.configure(wraplength=max(200, e.width - 4)))
         return l
@@ -88,6 +85,8 @@ class Window(tk.Toplevel):
         t.configure(yscrollcommand=s.set)
         s.pack(side="right", fill="y")
         t.pack(fill="both", expand=True)
+        if mode == "extended":
+            t.bind("<Control-a>", lambda e: t.selection_set(t.get_children()))
         return t
 
     def row(self):
@@ -270,18 +269,39 @@ def history(more=()):
     return list(all.values())
 
 
-class Statistics(Window):
-    BAR = "#2a78d6"
+def forget(paths):
+    """Takes files out of the statistics. Returns how many were recorded. The list as it was stays in history.tsv.bak."""
+    gone, found = {p.lower() for p in paths}, set()
+    with open(HISTORY, "rb") as f:
+        old = f.read()
+    keep = []
+    for line in old.splitlines(keepends=True):
+        e = line.decode("utf-8", "replace").rstrip("\r\n").split("\t")
+        if len(e) > 5 and e[5].lower() in gone:
+            found.add(e[5].lower())
+        else:
+            keep.append(line)
+    if found:
+        shutil.copyfile(HISTORY, HISTORY + ".bak")
+        with open(HISTORY + ".new", "wb") as f:
+            f.write(b"".join(keep))
+        if os.path.getsize(HISTORY) != len(old):  # something was packed just now
+            os.unlink(HISTORY + ".new")
+            raise OSError("files are being packed. Try again when that is done.")
+        os.replace(HISTORY + ".new", HISTORY)
+    return len(found)
 
+
+class Statistics(Window):
     def __init__(self, root):
         super().__init__(root, "Statistics", "820x620")
         self.more = []
         self.big = ttk.Label(self.body, font=("Segoe UI", 22))
         self.big.pack(anchor="w")
-        self.small = ttk.Label(self.body, foreground=GREY)
+        self.small = ttk.Label(self.body, style="Grey.TLabel")
         self.small.pack(anchor="w", pady=(0, 8))
         ttk.Label(self.body, text="Space saved per month").pack(anchor="w")
-        self.chart = tk.Canvas(self.body, height=170, background="white", highlightthickness=0)
+        self.chart = tk.Canvas(self.body, height=170, background=style.C["field"], highlightthickness=0)
         self.chart.pack(fill="x", pady=4)
         self.chart.bind("<Configure>", lambda e: self.draw())
         book = ttk.Notebook(self.body)
@@ -291,9 +311,22 @@ class Statistics(Window):
             f = ttk.Frame(book)
             book.add(f, text=name)
             self.tables[name] = self.table(f, (("Files", 70), ("Before", 100), ("After", 100), ("Saved", 100), ("Size left", 80)), ("", 280), 7)
+        f = ttk.Frame(book)
+        book.add(f, text="Files")
+        r = ttk.Frame(f)
+        r.pack(fill="x", pady=(6, 0))
+        ttk.Label(r, text="Search:").pack(side="left")
+        self.word = tk.StringVar(self)
+        self.word.trace_add("write", lambda *_: self.files())
+        ttk.Entry(r, textvariable=self.word, width=30).pack(side="left", padx=6)
+        self.found = ttk.Label(r, style="Grey.TLabel")
+        self.found.pack(side="left", padx=6)
+        ttk.Button(r, text="Forget the chosen files...", command=self.forget).pack(side="right")
+        self.list = self.table(f, (("Packed on", 130), ("Before", 90), ("After", 90), ("Size left", 75)), ("File", 380), 6)
+        self.known, self.all = {}, []
         r = self.row()
         ttk.Button(r, text="Add a folder with .fka files...", command=self.search).pack(side="left")
-        ttk.Label(r, text="Files are recorded since v0.13. Older ones are read from their folder.", foreground=GREY).pack(side="left", padx=8)
+        ttk.Label(r, text="Files are recorded since v0.13. Older ones are read from their folder.", style="Grey.TLabel").pack(side="left", padx=8)
         ttk.Button(r, text="Close", command=self.destroy).pack(side="right")
         self.months = []
         self.show()
@@ -308,6 +341,8 @@ class Statistics(Window):
         self.later(lambda: history(self.more), self.fill)
 
     def fill(self, h):
+        self.all = sorted(h, reverse=True)
+        self.files()
         before, after = sum(x[1] for x in h), sum(x[2] for x in h)
         self.big.configure(text=f"{size(before - after)} saved" if h else "Nothing was compressed yet")
         self.small.configure(text=f"{len(h)} files: {size(before)} became {size(after)}, {100 * after / before:.1f}% of the size." if before else "")
@@ -327,6 +362,34 @@ class Statistics(Window):
                 self.months = [(k, v[1] - v[2]) for k, v in sorted(g.items())][-12:]
         self.draw()
 
+    MOST = 2000  # rows in the list: more would only make it slow
+
+    def files(self):
+        """The newest files first, and only those with the word in their path."""
+        word = self.word.get().strip().lower()
+        h = [x for x in self.all if word in x[5].lower()]
+        self.list.delete(*self.list.get_children())
+        self.known = {}
+        for x in h[:self.MOST]:
+            row = self.list.insert("", "end", text=x[5], values=(datetime.datetime.fromtimestamp(x[0]).strftime("%Y-%m-%d %H:%M"), size(x[1]), size(x[2]), f"{100 * x[2] / x[1]:.1f}%" if x[1] else ""))
+            self.known[row] = x[5]
+        self.found.configure(text=f"{len(h)} files" + (f", the newest {self.MOST} are shown" if len(h) > self.MOST else ""))
+
+    def forget(self):
+        paths = [self.known[r] for r in self.list.selection()]
+        if not paths:
+            messagebox.showinfo("Statistics", "Choose one or more files in the list first. Ctrl+A chooses all that are shown.", parent=self)
+        elif messagebox.askyesno("Statistics", f"Forget {len(paths)} file(s) in the statistics?\n\nOnly the statistics change. The photos and their .fka files stay as they are.", parent=self):
+            try:
+                n = forget(paths)
+            except OSError as e:
+                messagebox.showerror("Statistics", f"The statistics can't be changed now: {e}", parent=self)
+                return
+            if n < len(paths):
+                messagebox.showinfo("Statistics", f"{len(paths) - n} of them were not recorded, but read from a folder that you added. They come back when you add it again.", parent=self)
+                self.more = []
+            self.show()
+
     def draw(self):
         c, m = self.chart, self.months
         c.delete("all")
@@ -336,13 +399,13 @@ class Statistics(Window):
             return
         base, room = high - 24, high - 48
         step = min(90, (wide - 20) / len(m))
-        c.create_line(10, base, wide - 10, base, fill="#d0d0d0")
+        c.create_line(10, base, wide - 10, base, fill=style.C["line"])
         for k, (name, v) in enumerate(m):
             x, h = 10 + step * (k + .5), max(1, room * max(v, 0) / top)
             half = min(18, step / 2 - 3)
-            c.create_rectangle(x - half, base - h, x + half, base, fill=self.BAR, outline="")
-            c.create_text(x, base - h - 9, text=size(v), fill="#333", font=("Segoe UI", 8))
-            c.create_text(x, base + 11, text=name, fill=GREY, font=("Segoe UI", 8))
+            c.create_rectangle(x - half, base - h, x + half, base, fill=style.C["bar"], outline="")
+            c.create_text(x, base - h - 9, text=size(v), fill=style.C["text"], font=("Segoe UI", 8))
+            c.create_text(x, base + 11, text=name, fill=style.C["grey"], font=("Segoe UI", 8))
 
 
 # -- estimate
@@ -406,7 +469,7 @@ class Schedule(Window):
         super().__init__(root, "Schedule and watched folders", "980x470")
         self.values = values
         self.note("Windows starts this work by itself, also when this window is closed, as long as you are signed in. If the computer was off, it is done as soon as possible after. "
-                  "You are only told when something is wrong.")
+                  "You are only told when something is wrong. A laptop that runs on its battery waits, unless you allow it for that line.")
         self.tree = self.table(self.body, (("Last time", 300),), ("What", 640), 8, "browse")
         self.tree.bind("<Double-1>", lambda e: self.edit())
         r = self.row()
@@ -498,18 +561,20 @@ class Edit(tk.Toplevel):
         else:
             self.path(f, "out", "Save the .fka files in (empty = next to each photo):")
             self.path(f, "copy", "Also copy them to, for example your server (empty = no copy):")
-            ttk.Label(f, foreground=GREY, wraplength=520, justify="left", text="The originals stay. Files that are younger than two minutes wait for the next time. Every copy is read again and compared.").pack(anchor="w", pady=(8, 0))
+            ttk.Label(f, style="Grey.TLabel", wraplength=520, justify="left", text="The originals stay. Files that are younger than two minutes wait for the next time. Every copy is read again and compared.").pack(anchor="w", pady=(8, 0))
+        self.tick(f, "battery", "Also when a laptop runs on its battery", "Off: Windows waits until it is plugged in again.")
         r = ttk.Frame(f)
         r.pack(fill="x", pady=(12, 0))
         ttk.Button(r, text="Cancel", command=self.destroy).pack(side="right")
         ttk.Button(r, text="Save", command=self.apply).pack(side="right", padx=6)
+        style.near(self, parent)
         self.grab_set()
 
     def tick(self, f, name, text, note=""):
-        self.vars[name] = tk.IntVar(self, self.job[name])
+        self.vars[name] = tk.IntVar(self, self.job.get(name, 0))
         ttk.Checkbutton(f, text=text, variable=self.vars[name]).pack(anchor="w", pady=(6, 0))
         if note:
-            ttk.Label(f, text=note, foreground=GREY, wraplength=500, justify="left").pack(anchor="w", padx=20)
+            ttk.Label(f, text=note, style="Grey.TLabel", wraplength=500, justify="left").pack(anchor="w", padx=20)
 
     def path(self, f, name, text):
         self.vars[name] = tk.StringVar(self, self.job[name])

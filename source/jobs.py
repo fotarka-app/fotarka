@@ -32,7 +32,7 @@ def save(jobs):
 
 def new(kind):
     return dict(home="Fotarka", id=uuid.uuid4().hex[:8], kind=kind, folders=[], every="month" if kind == "check" else "day", time="02:00", day=1,
-                full=0, repair=1, out="", copy="", last="", bad=0)
+                full=0, repair=1, battery=0, out="", copy="", last="", bad=0)
 
 
 def command():
@@ -66,7 +66,7 @@ def schedule(job):
     xml = (f'<?xml version="1.0" encoding="UTF-16"?><Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">'
            f"<RegistrationInfo><Description>Fotarka: {escape(KINDS[job['kind']])}</Description></RegistrationInfo><Triggers>{when(job)}</Triggers>"
            "<Principals><Principal id=\"Author\"><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>"
-           "<Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><DisallowStartIfOnBatteries>true</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>"
+           f"<Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><DisallowStartIfOnBatteries>{'false' if job.get('battery') else 'true'}</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>"
            "<StartWhenAvailable>true</StartWhenAvailable><ExecutionTimeLimit>PT0S</ExecutionTimeLimit><Priority>7</Priority></Settings>"
            f"<Actions Context=\"Author\"><Exec><Command>{escape(exe)}</Command><Arguments>{escape(script)}--job {job['id']}</Arguments></Exec></Actions></Task>")
     fd, name = tempfile.mkstemp(suffix=".xml", prefix="fotarka_")
@@ -181,15 +181,20 @@ class Run:
         wanted, todo, packed = tuple(k for k in options.kinds(self.values) if k not in options.PACKED), [], []
         try:
             with open(KEPT, encoding="utf-8") as f:
-                kept = set(f.read().splitlines())
+                kept = set(f.read().split("\n"))
         except OSError:
             kept = set()
         out = self.job["out"]
         for top in self.reachable():
-            for folder, dirs, files in os.walk(top):
+            for folder, dirs, files in os.walk(top, onerror=lambda e: self.say(f"This folder can't be read: {e}", True)):
                 dirs[:] = [d for d in dirs if d.lower() not in options.CACHE_NAMES and not (out and os.path.normcase(os.path.join(folder, d)) == os.path.normcase(out))]
                 for f in files:
                     p = os.path.join(folder, f)
+                    try:
+                        p.encode()
+                    except UnicodeEncodeError:
+                        self.say(f"The name of this file has a broken letter, so it was left out: {p.encode(errors='replace').decode()}", True)
+                        continue
                     place = os.path.join(os.path.basename(top) or top[:1], os.path.relpath(p, top))
                     if options.packed(f) and not out:
                         packed.append((p, place))

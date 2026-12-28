@@ -10,7 +10,7 @@ use std::time::Instant;
 /// A line for whoever listens. If the window is gone, the work must end properly, not with a crash that leaves half a file.
 macro_rules! say { ($($a:tt)*) => {{ let _ = writeln!(std::io::stdout(), $($a)*); }} }
 
-const HELP: &str = "Fotarka 1.0.2 - packs photos and videos without losing anything
+const HELP: &str = "Fotarka 1.1.0 - packs photos and videos without losing anything
 
   fka pack    [-o folder] photos or folders...   makes photo.arw.fka files
   fka unpack  [-o folder] files or folders...    restores the exact files
@@ -43,6 +43,7 @@ Folders keep their name and their subfolders inside the output folder.
 Originals are never changed or deleted, and existing files are never overwritten.";
 
 const EXISTS: char = '\u{1}'; // marks the message for --skip
+const TAKEN: char = '\u{4}'; // another program just made this file: look again
 const MEND: char = '\u{3}'; // marks damage that can be put right
 /// A .fka must be at least 3% smaller than its original, also with its repair data.
 fn gains(packed: u64, original: u64) -> bool {
@@ -53,34 +54,34 @@ thread_local! { static SHOWN: std::cell::RefCell<Option<PathBuf>> = const { std:
 static PROTECT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 static BIN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false); // compare: only for drives with a Recycle Bin
 static QUICK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+const HEADLESS: [&str; 2] = ["yuv", "raw"]; // pixels from the first byte on, black ones too
 const KEEP: char = '\u{2}'; // marks a file that is left as it is
 
-/// Files to work on, with their path relative to the folder that was given.
-fn collect(p: &Path, base: &Path, take: &dyn Fn(&Path) -> bool, out: &mut Vec<(PathBuf, PathBuf)>) -> std::io::Result<()> {
-    if fs::metadata(p)?.is_dir() {
-        let mut items: Vec<_> = fs::read_dir(p)?.collect::<Result<_, _>>()?;
-        items.sort_by_key(|e| e.file_name());
-        for e in items {
-            let kind = e.file_type()?;
-            if kind.is_dir() && e.file_name().eq_ignore_ascii_case(settings::CACHE) { continue } // restored copies
-            if kind.is_dir() || (kind.is_file() && take(&e.path())) {
-                collect(&e.path(), base, take, out)?;
-            }
-        }
-    } else {
-        out.push((p.to_path_buf(), p.strip_prefix(base).unwrap_or(p).to_path_buf()));
+/// Files to work on, with their path relative to the folder that was given. What can't be read is named, and the rest goes on.
+fn collect(p: &Path, base: &Path, take: &dyn Fn(&Path) -> bool, out: &mut Vec<(PathBuf, PathBuf)>, failed: &mut usize) {
+    let no = |p: &Path, e: std::io::Error, failed: &mut usize| { say!("fail\t{}\tCan't read this: {e}", p.display()); *failed += 1 };
+    let folder = match fs::metadata(p) { Ok(m) => m.is_dir(), Err(e) => return no(p, e, failed) };
+    if !folder { return out.push((p.to_path_buf(), p.strip_prefix(base).unwrap_or(p).to_path_buf())) }
+    let mut items = Vec::new();
+    match fs::read_dir(p) { Ok(all) => for e in all { match e { Ok(e) => items.push(e), Err(e) => { no(p, e, failed); break } } }, Err(e) => return no(p, e, failed) }
+    items.sort_by_key(|e| e.file_name());
+    for e in items {
+        let kind = match e.file_type() { Ok(k) => k, Err(x) => { no(&e.path(), x, failed); continue } };
+        if kind.is_dir() && e.file_name().eq_ignore_ascii_case(settings::CACHE) { continue } // restored copies
+        if kind.is_dir() || (kind.is_file() && take(&e.path())) { collect(&e.path(), base, take, out, failed) }
     }
-    Ok(())
 }
 
-/// Is `place` really the finished result of `source`? Its name alone does not prove that.
-fn finished(mode: &str, source: &Path, place: &Path) -> bool {
+/// Is `place` really the finished result of `source`? Its name alone does not prove that. An error says that one can't be read.
+fn finished(mode: &str, source: &Path, place: &Path) -> Result<bool, String> {
     let (original, packed) = if mode != "unpack" { (source, place) } else { (place, source) };
     let mut start = Vec::new();
-    let Ok(total) = fs::metadata(packed).map(|m| m.len()) else { return false };
-    if fs::File::open(packed).and_then(|f| f.take(400).read_to_end(&mut start)).is_err() { return false }
-    let Ok(i) = format::info(&start, total) else { return false };
-    fs::metadata(original).is_ok_and(|m| m.len() == i.size) && checksum(original).is_ok_and(|h| h == i.hash)
+    let no = |p: &Path, e: std::io::Error| if p == source { format!("Can't read this file: {e}") } else { format!("Can't read {}: {e}", p.display()) };
+    let total = fs::metadata(packed).map_err(|e| no(packed, e))?.len();
+    fs::File::open(packed).and_then(|f| f.take(400).read_to_end(&mut start)).map_err(|e| no(packed, e))?;
+    let size = fs::metadata(original).map_err(|e| no(original, e))?.len();
+    let Ok(i) = format::info(&start, total) else { return Ok(false) };
+    Ok(size == i.size && checksum(original).map_err(|e| no(original, e))? == i.hash)
 }
 
 /// The checksum of a file on the disk, whatever its size.
@@ -104,18 +105,28 @@ fn cached(source: &Path, place: &Path) -> Option<bool> {
     Some(b > a && m.len() > 0).filter(|&later| later).map(|_| false)
 }
 
+/// A name for a file that is not finished: next to the final one, and never longer than Windows allows.
+fn unfinished(target: &Path) -> Result<PathBuf, String> {
+    use std::os::windows::ffi::OsStrExt;
+    static COUNT: AtomicUsize = AtomicUsize::new(0);
+    let long = |n: &std::ffi::OsStr| n.encode_wide().count();
+    let mut name = target.file_name().unwrap_or_default().to_owned();
+    if long(&name) > 255 { return Err(format!("This name is too long: with its new ending it would have {} characters, and Windows allows 255.", long(&name))) }
+    name.push(format!(".{}.tmp", std::process::id()));
+    if long(&name) > 255 { name = format!("fotarka {} {}.tmp", std::process::id(), COUNT.fetch_add(1, SeqCst)).into() }
+    Ok(target.with_file_name(name))
+}
+
 /// Writes next to the final name first, checks what is on the disk, then renames. Never overwrites.
 fn save(source: &Path, target: &Path, write: impl FnOnce(&mut fs::File) -> Result<(), String>, check: impl FnOnce(&Path) -> Result<bool, String>) -> Result<(), String> {
     let text = |e: std::io::Error| format!("Can't write {}: {e}", target.display());
     if target.exists() {
-        return Err(format!("{} already exists.", target.display()));
+        return Err(format!("{TAKEN}{} already exists.", target.display()));
     }
+    let tmp = unfinished(target)?;
     if let Some(d) = target.parent() {
         fs::create_dir_all(d).map_err(text)?;
     }
-    let mut name = target.as_os_str().to_owned();
-    name.push(format!(".{}.tmp", std::process::id()));
-    let tmp = PathBuf::from(name);
     let mut f = fs::OpenOptions::new().read(true).write(true).create_new(true).open(&tmp).map_err(text)?;
     let result = (|| {
         write(&mut f)?;
@@ -128,7 +139,9 @@ fn save(source: &Path, target: &Path, write: impl FnOnce(&mut fs::File) -> Resul
         f.sync_all().map_err(text)?;
         drop(f);
         if !check(&tmp)? { return Err(format!("Can't write {}: the disk returned different data", target.display())) }
-        fs::hard_link(&tmp, target).or_else(|_| if target.exists() { Err(std::io::Error::other("it already exists")) } else { fs::rename(&tmp, target) }).map_err(text)
+        if fs::hard_link(&tmp, target).is_ok() { return Ok(()) }
+        if target.exists() { return Err(format!("{TAKEN}{} already exists.", target.display())) }
+        fs::rename(&tmp, target).map_err(text)
     })();
     let _ = fs::remove_file(&tmp);
     result
@@ -288,9 +301,7 @@ fn protect_one(t: &Tables, source: &Path) -> Result<(usize, usize, PathBuf), Str
     if marked(source) == Some(true) { return Err(format!("{EXISTS}has repair data already")) }
     one(t, "check", source, source, None)?;
     let m = fs::metadata(source).map_err(no)?;
-    let mut name = source.as_os_str().to_owned();
-    name.push(format!(".{}.tmp", std::process::id()));
-    let tmp = PathBuf::from(name);
+    let tmp = unfinished(source)?;
     let done = (|| {
         let mut to = fs::OpenOptions::new().read(true).write(true).create_new(true).open(&tmp).map_err(no)?;
         std::io::copy(&mut fs::File::open(source).map_err(no)?, &mut to).map_err(no)?;
@@ -314,7 +325,7 @@ fn protect_one(t: &Tables, source: &Path) -> Result<(usize, usize, PathBuf), Str
 /// Deletes a restored copy that another program doesn't need any more: only if it is exact, and can be restored again.
 fn uncache_one(t: &Tables, copy: &Path, packed: &Path) -> Result<(usize, usize, PathBuf), String> {
     let no = |e: std::io::Error| format!("Can't delete this copy: {e}");
-    if !finished("unpack", packed, copy) { return Err(format!("{KEEP}changed since it was restored, or another file")) }
+    if !finished("unpack", packed, copy)? { return Err(format!("{KEEP}changed since it was restored, or another file")) }
     one(t, "check", packed, packed, None).map_err(|e| format!("Not deleted, because the packed file has a problem: {}", e.trim_start_matches(MEND)))?;
     let m = fs::metadata(copy).map_err(no)?;
     #[allow(clippy::permissions_set_readonly_false)]
@@ -393,7 +404,7 @@ fn one(t: &Tables, mode: &str, source: &Path, relative: &Path, folder: Option<&P
         if BIN.load(SeqCst) && !has_bin(source) { return Err(format!("{KEEP}this drive has no Recycle Bin")) }
         if BIN.load(SeqCst) && !place.is_file() { return Err(format!("{KEEP}not packed yet")) }
         if !place.is_file() { return Err(format!("Not packed yet: there is no {}", place.display())) }
-        if !finished(mode, source, &place) { return Err(format!("This is not what is in {}", place.display())) }
+        if !finished(mode, source, &place)? { return Err(format!("This is not what is in {}", place.display())) }
         let n = |p: &Path| fs::metadata(p).map_or(0, |m| m.len() as usize);
         // Version 1.0.0 made some small files larger. Nothing is won when such an original goes.
         if BIN.load(SeqCst) && n(&place) >= n(source) { return Err(format!("{KEEP}its packed file is not smaller")) }
@@ -405,7 +416,7 @@ fn one(t: &Tables, mode: &str, source: &Path, relative: &Path, folder: Option<&P
         return Ok((n(source), n(&place), place));
     }
     if mode != "check" && mode != "cache" && place.exists() {
-        let done = finished(mode, source, &place);
+        let done = finished(mode, source, &place)?;
         return Err(if done { format!("{EXISTS}{} already exists.", place.display()) } else { format!("A different or damaged file is in the way: {}", place.display()) });
     }
     if mode == "cache" {
@@ -420,12 +431,12 @@ fn one(t: &Tables, mode: &str, source: &Path, relative: &Path, folder: Option<&P
     let jpeg = jpeg_name(source);
     if mode == "pack" {
         if size == 0 { notice(source, Some("it is empty (0 bytes)")); return Err(format!("{KEEP}empty file")) }
-        notice(source, fs::File::open(source).ok().and_then(|mut f| look::other(&mut f, size, is_video(source))));
+        notice(source, fs::File::open(source).ok().and_then(|mut f| look::other(&mut f, size, is_video(source), HEADLESS.iter().any(|e| has_ext(source, e)))));
         if size > 1 << 30 || is_video(source) { return pack_blocks(t, source, &place) }
         if !(jpeg || is_raw(source)) { return pack_picture(t, source, &place) }
     } else {
         let no = |e: std::io::Error| format!("Can't read this file: {e}");
-        let begin = |z: &mut Healed| { let mut b = Vec::new(); z.seek(SeekFrom::Start(0)).and_then(|_| z.take(400).read_to_end(&mut b)).map_err(no)?; format::info(&b, size) };
+        let begin = |z: &mut Healed| { let mut b = Vec::new(); z.seek(SeekFrom::Start(0)).and_then(|_| z.take(400).read_to_end(&mut b)).map_err(no)?; format::info(&b, z.size()) };
         let mut z = Healed::open(source).map_err(no)?;
         let mut healed = false;
         let i = match begin(&mut z) { Err(e) => { healed = z.heal(); if healed { begin(&mut z)? } else { return Err(e) } } i => i? };
@@ -449,7 +460,7 @@ fn one(t: &Tables, mode: &str, source: &Path, relative: &Path, folder: Option<&P
     let read = fs::read(source).map_err(|e| format!("Can't read this file: {e}"));
     let data = if mode == "pack" { read? } else {
         // Damage is put right in memory. The file itself is only changed by "repair".
-        let good = |z: &Vec<u8>| repair::examine(z.len() as u64, &mut |at, b| { b.copy_from_slice(&z[at as usize..at as usize + b.len()]); true }).is_none_or(|r| r.bad == 0);
+        let good = |z: &Vec<u8>| repair::examine(z.len() as u64, &mut |at, b| { z.get(at as usize..at as usize + b.len()).map(|d| b.copy_from_slice(d)).is_some() }).is_none_or(|r| r.bad == 0);
         match read {
             Ok(z) if good(&z) => z,
             r => {
@@ -601,13 +612,13 @@ fn main() {
                 Some(t) => t.iter().any(|t| has_ext(p, t)),
                 None => (is_raw(p) || is_picture(p) || is_video(p)) && !is_text(p),
             };
-            if let Err(e) = collect(&p, &base, &take, &mut list) {
-                say!("fail\t{}\tCan't read this: {e}", p.display());
-                failed += 1;
-            }
+            collect(&p, &base, &take, &mut list, &mut failed);
         }
         i += 1;
     }
+    let mut seen = std::collections::HashSet::new();
+    list.retain(|i| seen.insert(i.clone())); // given twice
+    if list.is_empty() && failed == 0 { eprintln!("Nothing to do: there are no {} here.", if ["pack", "compare", "estimate"].contains(&mode.as_str()) { "photos or videos" } else { ".fka files" }) }
     if lines {
         std::thread::spawn(|| {
             for l in std::io::stdin().lines().map_while(Result::ok) {
@@ -657,8 +668,10 @@ fn main() {
                 let (p, rel) = item;
                 let began = Instant::now();
                 say!("begin\t{}", p.display());
-                let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| one(t, mode, p, rel, folder.as_deref())))
+                let work = || std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| one(t, mode, p, rel, folder.as_deref())))
                     .unwrap_or_else(|_| Err("Unexpected error (is there enough memory?).".into()));
+                let mut r = work();
+                if r.as_ref().is_err_and(|e| e.starts_with(TAKEN)) { r = work() } // is it the same photo?
                 *busy.lock().unwrap() -= load;
                 match r {
                     Ok((a, b, out)) => {
@@ -680,7 +693,7 @@ fn main() {
                         say!("mend\t{}\t{}", p.display(), &e[1..]);
                     }
                     Err(e) => {
-                        let e = e.trim_start_matches(EXISTS);
+                        let e = e.trim_start_matches([EXISTS, TAKEN]);
                         bad.fetch_add(1, SeqCst);
                         say!("fail\t{}\t{e}", p.display());
                     }

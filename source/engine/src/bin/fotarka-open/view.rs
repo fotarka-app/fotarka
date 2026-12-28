@@ -353,7 +353,7 @@ pub fn open(file: &Path, quick: bool, set: &Settings, test: Option<u64>) -> bool
 #[allow(clippy::too_many_arguments)]
 fn show(api: &Api, source: &Path, folder: &Path, target: &Path, quick: bool, set: &Settings, test: Option<u64>, event: *mut c_void) -> Result<(), String> {
     fs::create_dir_all(folder).map_err(|e| e.to_string())?;
-    let (path, name, version) = (wide(folder), wide("Fotarka"), wide("1.0.2"));
+    let (path, name, version) = (wide(folder), wide("Fotarka"), wide("1.1.0"));
     let r = Registration { size: std::mem::size_of::<Registration>() as u32, name: name.as_ptr(), version: version.as_ptr(), root_id: std::ptr::null(),
                            root_len: 0, file_id: std::ptr::null(), file_len: 0, provider: *b"Fotarka-view-001" };
     // Whole photos on demand; the list of photos is always complete.

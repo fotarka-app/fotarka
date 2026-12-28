@@ -1,6 +1,7 @@
 """The options: saved as name=value lines, which fotarka-open.exe reads too."""
 import os, shutil, subprocess, tkinter as tk, winreg
 from tkinter import filedialog, messagebox, ttk
+import style
 
 PACKED = (".fka", ".arwz")  # ours, and that of versions before 1.0 (ARW Packer). Only the name is different.
 
@@ -45,7 +46,7 @@ RUN = r"Software\Microsoft\Windows\CurrentVersion\Run"
 PROGRAMS = "lightroom.exe; lightroomcc.exe; photoshop.exe; bridge.exe; resolve.exe; adobe premiere pro.exe; afterfx.exe; captureone.exe; darktable.exe; dxo photolab.exe; affinity photo 2.exe"
 DEFAULTS = dict(viewer="", program="", quick="0", folder="1", ahead="1", behind="0", view_threads="0", threads="", low="1", space_gb="3",
                 thumbnails="", pack_low="1", skip="1", remember="1", out="", list_size="0", watch="0",
-                drag_out="", cache="beside", explorer_drag="1", startup="0", drag_programs=PROGRAMS, take_jpeg="1", take_other="1", take_video="1", repair="1", offer_free="0", menu="1")
+                drag_out="", cache="beside", explorer_drag="1", startup="0", drag_programs=PROGRAMS, take_jpeg="1", take_other="1", take_video="1", repair="1", offer_free="0", menu="1", theme="auto", window="")
 RAWS = (".arw", ".arq", ".sr2", ".srf", ".dng", ".nef", ".nrw", ".cr2", ".cr3", ".crw", ".raf", ".orf", ".rw2",
         ".rwl", ".raw", ".pef", ".srw", ".3fr", ".fff", ".iiq", ".mos", ".mef", ".mrw", ".erf", ".kdc", ".dcr",
         ".k25", ".gpr", ".x3f")
@@ -231,16 +232,19 @@ class Options(tk.Toplevel):
         row.pack(fill="x", padx=16)
         for name, text in (("take_jpeg", "JPEG"), ("take_other", "PNG, TIFF, GIF, BMP and other pictures"), ("take_video", "Videos")):
             ttk.Checkbutton(row, text=text, variable=self.var(name), onvalue="1", offvalue="0").pack(side="left", padx=4)
-        ttk.Label(page, foreground="#666", wraplength=430, justify="left", text="JPEG gets 10 to 20% smaller. Videos from phones and cameras (H.264, H.265) get 5 to 15% "
+        ttk.Label(page, style="Grey.TLabel", wraplength=430, justify="left", text="JPEG gets 10 to 20% smaller. Videos from phones and cameras (H.264, H.265) get 5 to 15% "
                   "smaller, but take long; R3D gets 16 to 20% smaller, PNG and HAP often half, and ProRes 20% to much more.").pack(anchor="w", padx=20)
         self.check(page, "skip", "Leave out files that are already done", "Off: they are reported as failed. Existing files are never overwritten either way.")
         self.check(page, "repair", "Add repair data", "Small damage by a bad disk or copy can then be put right completely. Takes about 1.8% of the .fka file. Versions before 0.13 can't open these files.")
         self.check(page, "offer_free", "Afterwards, offer to move the originals to the Recycle Bin", "Every packed file is tested once more first, and you are asked before anything is removed.")
         self.check(page, "remember", "Remember the \"Save in\" folder")
         self.check(page, "watch", "Open the prediction view when work starts", "Shows how photos and videos are predicted while they are compressed. Takes a little processor time.")
-        self.choice(page, "list_size", "Thumbnails in this program's list", LIST)
-        ttk.Label(page, foreground="#666", wraplength=430, justify="left",
+        ttk.Label(page, style="Grey.TLabel", wraplength=430, justify="left",
                   text="Every file is always unpacked again and compared with the original while it is compressed. That can't be turned off.").pack(anchor="w", pady=10)
+
+        page = self.page(book, "Appearance")
+        self.choice(page, "theme", "Colours", style.MODES)
+        self.choice(page, "list_size", "Thumbnails in this program's list", LIST)
 
         page = self.page(book, "Other programs")
         self.check(page, "explorer_drag", "Drag .fka files from Explorer to other programs",
@@ -255,7 +259,7 @@ class Options(tk.Toplevel):
         self.cache.pack(side="left", padx=(20, 6))
         self.cache_button = ttk.Button(row, text="Choose...", command=lambda: self.choose_folder("drag_out"))
         self.cache_button.pack(side="left")
-        ttk.Label(page, foreground="#666", wraplength=430, justify="left", text="They are restored only once, and take the full size on the disk. Lightroom and others go on using them there. If you delete them, "
+        ttk.Label(page, style="Grey.TLabel", wraplength=430, justify="left", text="They are restored only once, and take the full size on the disk. Lightroom and others go on using them there. If you delete them, "
                   "drag the packed files again: they come back in the same place, and the program finds them.").pack(anchor="w", padx=20, pady=(4, 0))
 
         row = ttk.Frame(self, padding=(10, 0, 10, 10))
@@ -266,6 +270,7 @@ class Options(tk.Toplevel):
         for name in ("viewer", "prepare", "folder", "cache"):
             self.vars[name].trace_add("write", lambda *_: self.refresh())
         self.refresh()
+        style.near(self, root)
         self.grab_set()
 
     def var(self, name):
@@ -279,7 +284,7 @@ class Options(tk.Toplevel):
     def check(self, page, name, text, note=""):
         ttk.Checkbutton(page, text=text, variable=self.var(name), onvalue="1", offvalue="0").pack(anchor="w", pady=(8, 0))
         if note:
-            ttk.Label(page, text=note, foreground="#666", wraplength=430, justify="left").pack(anchor="w", padx=20)
+            ttk.Label(page, text=note, style="Grey.TLabel", wraplength=430, justify="left").pack(anchor="w", padx=20)
 
     def choice(self, page, name, title, options):
         ttk.Label(page, text=title).pack(anchor="w", pady=(6, 2))

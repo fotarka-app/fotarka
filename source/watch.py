@@ -128,6 +128,7 @@ class Watch(tk.Toplevel):
         self.screen.pack(fill="both", expand=True, padx=10, pady=10)
         self.bind("<space>", lambda e: self.pause())
         self.bind("<Escape>", lambda e: self.destroy())
+        self.focus_set()  # so that the space bar and Esc work at once
         self.tick()
 
     def destroy(self):
@@ -210,7 +211,7 @@ class Watch(tk.Toplevel):
                 self.at += min(0.2, now - self.last) * 2 ** self.speed.get()
                 self.draw()
                 if self.at >= self.rec.length:
-                    self.button.configure(text="Again")
+                    self.button.configure(text="Play")
             elif self.sized != (self.screen.winfo_width(), self.screen.winfo_height()):
                 self.draw()
         self.last = now

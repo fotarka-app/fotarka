@@ -12,7 +12,7 @@ Lossless archive for photos and videos on Windows. Files get smaller, and restor
 
 Needs 64-bit Windows 10 or 11.
 
-1. Download `Fotarka-Setup-1.0.2.exe` from [Releases](../../releases).
+1. Download `Fotarka-Setup-1.1.0.exe` from [Releases](../../releases).
 2. Run it. The setup is not signed, so Windows may warn about an unknown publisher: choose "More info", then "Run anyway".
 3. Choose what you want: opening `.fka` files with a double-click, dragging them into other programs, a desktop icon,
    and `fka` on the command line.
@@ -51,7 +51,7 @@ Needs 64-bit Windows 10 or 11.
    Add `-NoSetup` to leave out the setup.
 
 The program is then in `dist\Fotarka` (start `Fotarka.exe`), and the setup in `setup`. The engine uses no other Rust packages.
-The tests are `python tests/test_engine.py`, `test_damage.py`, `test_window.py` and `test_problems.py`. They make their own pictures, and videos if `ffmpeg` is there.
+The tests are `python tests/test_engine.py`, `test_damage.py`, `test_window.py`, `test_problems.py`, `test_comfort.py` and `test_corners.py`. They make their own pictures, and videos if `ffmpeg` is there.
 `source/logo` has the logo as an editable vector file.
 
 ![The Fotarka window](docs/window.png)
@@ -90,6 +90,8 @@ The tests are `python tests/test_engine.py`, `test_damage.py`, `test_window.py` 
 - `Fotarka.exe`: the window. Drop photos or folders, then Compress, Restore or Check integrity. Double-click to view. The rest is under Tools.
   If files are chosen in the list, only those are worked on, and the button says so: "Compress selected (3)". Esc chooses none.
   Files with a problem are counted until they are fine; "Show only problems" lists just those. Point at a result to read all of it.
+  Click a heading to sort, and right-click files for everything that can be done with them. Files that you drop during work are added afterwards.
+  Light or dark colours follow Windows, or your choice under Options, Appearance.
 - `fka.exe`: the same for the command line. Run it without arguments for help.
 - Options (in the window) apply to double-clicking a `.fka` in Explorer as well: the viewer, quick previews instead of
   RAW, the whole folder or one photo, how many photos to prepare in advance, thumbnails, processor use, disk space.
@@ -117,8 +119,9 @@ The tests are `python tests/test_engine.py`, `test_damage.py`, `test_window.py` 
 - **Repair data** (on by default, Options > Compressing): every new `.fka` gets about 1.8% extra, with which small damage by a bad
   disk or copy is put right completely. Damaged files still open and restore; "Tools > Repair damaged .fka files" also mends the file
   itself. It covers a damaged stretch of roughly half a percent of the file; more than that is refused, never guessed.
+  A `.fka` that lost a little of its end, or got something extra behind it, is repaired in the same way.
   "Tools > Add repair data to older .fka files" does so for files of earlier versions, after testing each one.
-- **Check integrity**: the button, the right-click menu, or by itself every day, week or month (Tools > Schedule and watched folders).
+- **Check integrity**: the button, the right-click menu, or by itself every day, week or month (Tools > Schedule and watched folders). On a laptop, planned work waits until it is plugged in, unless you allow the battery.
   Planned checks can repair files at once. You only see a message when something is wrong; every run leaves a report in
   `%APPDATA%\Fotarka\reports`.
 - **Watched folders** (same window): new photos are packed every hour, day, week or month, and copied to a second place such as a
@@ -131,7 +134,7 @@ The tests are `python tests/test_engine.py`, `test_damage.py`, `test_window.py` 
   delete those yourself if you don't want both. Tested in Lightroom Classic with JPEG, TIFF and PNG, not yet with RAW.
 - **Right-click** photos, videos or folders in Explorer: "Compress with Fotarka". In Windows 11 it is under "Show more options".
 - **Cache manager** (Tools): how much the restored copies take, and deletes the ones you choose. Copies that were changed are kept.
-- **Statistics** and **Estimate the savings** (Tools): what was saved per camera, kind and month; and what a folder would give, before packing it.
+- **Statistics** and **Estimate the savings** (Tools): what was saved per camera, kind and month, and for every file, where entries can also be taken out; and what a folder would give, before packing it.
 - **Pause** holds the work; closing the window or restarting the computer is fine too: the program asks to go on with the rest.
 - Import whole folders: with a "Save in" folder, each imported folder keeps its name and all its subfolders there.
   Restoring works the same way. Options (Compressing) set which kinds are taken from folders.

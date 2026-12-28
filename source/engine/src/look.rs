@@ -34,12 +34,13 @@ pub fn jpeg(d: &[u8]) -> Option<&'static str> {
 }
 
 /// Every other kind: PNG, TIFF and the camera formats made from it, MP4 and MOV.
-pub fn other(f: &mut (impl Read + Seek), size: u64, video: bool) -> Option<&'static str> {
+pub fn other(f: &mut (impl Read + Seek), size: u64, video: bool, headless: bool) -> Option<&'static str> {
     let start = read(f, 0, 4096)?;
-    if start.len() >= 512 && start.iter().all(|&b| b == 0) { return Some(NIL) }
+    if !headless && start.len() >= 512 && start.iter().all(|&b| b == 0) { return Some(NIL) }
     if start.starts_with(b"\x89PNG\r\n\x1a\n") { return png(f, size) }
     if start.starts_with(b"II*\0") || start.starts_with(b"MM\0*") { return tiff(f, size, start[0] == b'I') }
-    if start.get(4..8) == Some(b"ftyp") { return boxes(f, size, video) }
+    // Older MOV files begin with something else.
+    if start.get(4..8).is_some_and(|k| k == b"ftyp" || video && [b"moov", b"mdat", b"wide", b"free", b"skip", b"pnot"].iter().any(|o| k == *o)) { return boxes(f, size, video) }
     None
 }
 
@@ -71,10 +72,11 @@ fn boxes(f: &mut (impl Read + Seek), size: u64, video: bool) -> Option<&'static 
         let mut n = u32::from_be_bytes([h[0], h[1], h[2], h[3]]) as u64;
         if n == 1 && h.len() == 16 { n = u64::from_be_bytes(h[8..16].try_into().unwrap()) }
         index |= &h[4..8] == b"moov";
+        if h[..8] == [0; 8] { break } // nothing was written here
         if n == 0 { return None } // until the end, wherever that is
         if n < 8 { return None }
         at = at.saturating_add(n);
-        if at > size && matches!(&h[4..8], b"mdat" | b"moov") { return Some(CUT) }
+        if at > size && matches!(&h[4..8], b"mdat" | b"moov" | b"moof" | b"mfra" | b"meta") { return Some(CUT) }
     }
     (video && !index).then_some("its index is missing, as after a recording that was broken off")
 }
@@ -84,31 +86,41 @@ fn tiff(f: &mut (impl Read + Seek), size: u64, little: bool) -> Option<&'static 
     let four = |b: &[u8]| if little { u32::from_le_bytes([b[0], b[1], b[2], b[3]]) } else { u32::from_be_bytes([b[0], b[1], b[2], b[3]]) } as u64;
     let first = read(f, 4, 4)?;
     if first.len() < 4 { return Some(CUT) }
-    let mut todo = vec![four(&first)];
+    let mut todo = vec![(four(&first), false)];
     let mut seen = 0;
-    while let Some(at) = todo.pop() {
+    while let Some((at, next)) = todo.pop() {
         if at == 0 { continue }
         seen += 1;
         if seen > 64 { break }
-        if at >= size { return Some(CUT) }
+        // Some programs leave nonsense where the place of a next page belongs.
+        if at >= size { if next && at / 4 >= size { continue } return Some(CUT) }
         let n = read(f, at, 2)?;
         if n.len() < 2 { return Some(CUT) }
         let n = two(&n);
         let d = read(f, at + 2, n * 12 + 4)?;
         if (d.len() as u64) < n * 12 { return Some(CUT) }
-        if d.len() as u64 == n * 12 + 4 { todo.push(four(&d[d.len() - 4..])) }
+        if d.len() as u64 == n * 12 + 4 { todo.push((four(&d[d.len() - 4..]), true)) }
+        let mut short = false;
         let mut list = |tag: u64| -> Vec<u64> {
             let Some(e) = d.chunks_exact(12).find(|e| two(e) == tag) else { return vec![] };
             let (wide, count) = (match two(&e[2..]) { 3 => 2, 4 | 13 => 4, _ => return vec![] }, four(&e[4..]).min(1 << 20));
             let b = if wide * count <= 4 { e[8..].to_vec() } else { read(f, four(&e[8..]), wide * count).unwrap_or_default() };
+            short |= (b.len() as u64) < wide * count;
             b.chunks_exact(wide as usize).take(count as usize).map(|v| if wide == 2 { two(v) } else { four(v) }).collect()
         };
         // Strips, tiles, and the camera's own preview: all of them must begin and end inside the file.
+        // Some programs name a length that is too large. Without compression we know what a strip really needs.
+        let one = |l: Vec<u64>| l.first().copied();
+        let (wide, high, colours, kind) = (one(list(256)), one(list(257)), one(list(277)).unwrap_or(1), one(list(259)).unwrap_or(1));
+        let (bits, rows) = (one(list(258)).filter(|b| [8, 16, 32].contains(b)), one(list(278)).or(high));
+        let need = |k: usize| if let (Some(w), Some(h), Some(r), Some(bits), 1) = (wide, high, rows, bits, kind) { Some((w.saturating_mul(colours * bits)).div_ceil(8).saturating_mul(r.min(h.saturating_sub(k as u64 * r)))) } else { None };
         for (start, length) in [(273, 279), (324, 325), (513, 514)] {
-            let (a, b) = (list(start), list(length));
+            let (a, mut b) = (list(start), list(length));
+            if start == 273 { for (k, b) in b.iter_mut().enumerate() { if let Some(n) = need(k).filter(|&n| n > 0) { *b = n.min(*b) } } }
             if a.len() == b.len() && a.iter().zip(&b).any(|(a, b)| a + b > size) { return Some(CUT) }
         }
-        todo.extend(list(330));
+        todo.extend(list(330).into_iter().map(|at| (at, false)));
+        if short { return Some(CUT) }
     }
     None
 }

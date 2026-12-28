@@ -143,7 +143,7 @@ fn restore(source: &Path, quick: bool, set: &Settings) -> Result<PathBuf, String
     Read::by_ref(&mut from).take(400).read_to_end(&mut start).map_err(unread)?;
     let info = match format::info(&start, total) {
         Err(e) if !from.heal() => return Err(e),
-        Err(_) => { start.clear(); from.seek(SeekFrom::Start(0)).and_then(|_| Read::by_ref(&mut from).take(400).read_to_end(&mut start)).map_err(unread)?; format::info(&start, total)? }
+        Err(_) => { start.clear(); from.seek(SeekFrom::Start(0)).and_then(|_| Read::by_ref(&mut from).take(400).read_to_end(&mut start)).map_err(unread)?; format::info(&start, from.size())? }
         i => i?,
     };
     let (size, hash) = (info.size, info.hash);
@@ -163,7 +163,7 @@ fn restore(source: &Path, quick: bool, set: &Settings) -> Result<PathBuf, String
     let data = if large { Vec::new() } else {
         if quick {
             let z = fs::read(source).map_err(unread)?;
-            format::preview(&t, &z, total).or_else(|e| format::preview(&t, &fotarka::repair::healed(source, Some(z)).ok_or(e)?, total))?
+            format::preview(&t, &z, total).or_else(|e| { let z = fotarka::repair::healed(source, Some(z)).ok_or(e)?; format::preview(&t, &z, z.len() as u64) })?
         } else { fotarka::repair::unpack(&t, source)?.0 }
     };
     let failed = |e: std::io::Error| format!("The photo can't be written to the temporary folder: {e}");

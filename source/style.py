@@ -1,0 +1,174 @@
+"""How the windows look and where they open: light or dark colours, and always near the window they belong to."""
+import ctypes, tkinter as tk, winreg
+from ctypes import wintypes as w
+from tkinter import messagebox, ttk
+
+LIGHT = dict(back="#f0f0f0", field="#ffffff", text="#000000", grey="#666666", good="#14703a", bad="#b00020", warn="#8a5300", line="#d0d0d0", button="#e6e6e6", over="#dcecfa",
+             choice="#0078d7", bar="#2a78d6", tip="#ffffe8", tip_text="#222222")
+DARK = dict(back="#202124", field="#2a2b2f", text="#e8e8ea", grey="#a4a7ae", good="#6fd08c", bad="#ff8a8a", warn="#f0b45a", line="#4a4c52", button="#34363b", over="#43464d",
+            choice="#2f62a0", bar="#5a9be8", tip="#3a3c42", tip_text="#f2f2f2")
+MODES = {"auto": "As Windows", "light": "Light", "dark": "Dark"}
+C = dict(LIGHT)
+_first = {}  # the theme that ttk begins with
+
+
+def dark(mode):
+    if mode != "auto":
+        return mode == "dark"
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize") as k:
+            return winreg.QueryValueEx(k, "AppsUseLightTheme")[0] == 0
+    except OSError:
+        return False
+
+
+def apply(root, mode):
+    """Colours for all windows that are open or will be opened."""
+    is_dark = dark(mode)
+    C.update(DARK if is_dark else LIGHT)
+    s = ttk.Style(root)
+    _first.setdefault("theme", s.theme_use())
+    # Windows draws its own buttons, and only in light colours. The dark ones are drawn by Tk.
+    s.theme_use("clam" if is_dark else _first["theme"])
+    if is_dark:
+        s.configure(".", background=C["back"], foreground=C["text"], fieldbackground=C["field"], bordercolor=C["line"], lightcolor=C["back"], darkcolor=C["back"], troughcolor=C["field"],
+                    insertcolor=C["text"], selectbackground=C["choice"], selectforeground="#ffffff", arrowcolor=C["text"], focuscolor=C["grey"])
+        s.map(".", foreground=[("disabled", "#74777e")])
+        for name in ("TButton", "TMenubutton"):
+            s.configure(name, background=C["button"], padding=(3, 3), relief="flat", borderwidth=1)
+            s.map(name, background=[("disabled", C["back"]), ("active", C["over"])], foreground=[("disabled", "#74777e")])
+        for name in ("TCheckbutton", "TRadiobutton"):
+            s.configure(name, indicatorbackground=C["field"], indicatorforeground="#ffffff", indicatormargin=(2, 2, 6, 2))
+            s.map(name, background=[("active", C["back"])], indicatorbackground=[("selected", C["choice"])], foreground=[("disabled", "#74777e")])
+        for name in ("TEntry", "TCombobox", "TSpinbox"):
+            s.map(name, fieldbackground=[("disabled", C["back"]), ("readonly", C["field"])], foreground=[("disabled", "#74777e"), ("readonly", C["text"])], selectbackground=[("readonly", C["field"])],
+                  selectforeground=[("readonly", C["text"])])
+            s.configure(name, background=C["button"])
+        s.configure("Treeview", background=C["field"], fieldbackground=C["field"], foreground=C["text"], borderwidth=0)
+        s.map("Treeview", background=[("selected", C["choice"])], foreground=[("selected", "#ffffff")])
+        s.configure("Treeview.Heading", background=C["button"], relief="flat", padding=(4, 3))
+        s.map("Treeview.Heading", background=[("active", C["over"])])
+        s.configure("TNotebook", background=C["back"])
+        s.configure("TNotebook.Tab", background=C["back"], padding=(10, 4), bordercolor=C["line"], lightcolor=C["line"])
+        s.map("TNotebook.Tab", background=[("selected", C["button"])], lightcolor=[("selected", C["line"])])
+        s.configure("TProgressbar", background="#3fa45b", troughcolor=C["field"])
+        s.configure("Horizontal.TScale", background="#6b9fe0", troughcolor=C["field"])
+        s.configure("Vertical.TScrollbar", background=C["button"], troughcolor=C["field"])
+        s.map("Vertical.TScrollbar", background=[("disabled", C["field"]), ("active", C["over"])], arrowcolor=[("disabled", C["field"])])
+    s.configure("Grey.TLabel", foreground=C["grey"])
+    for name, colour in (("background", C["field"]), ("foreground", C["text"]), ("selectBackground", C["choice"]), ("selectForeground", "#ffffff")):
+        root.option_add(f"*TCombobox*Listbox.{name}", colour)
+        root.option_add(f"*Listbox.{name}", colour)
+    for name, colour in (("background", C["back"] if is_dark else "SystemMenu"), ("foreground", C["text"] if is_dark else "SystemMenuText"), ("activeBackground", C["choice"] if is_dark else "SystemHighlight"),
+                         ("activeForeground", "#ffffff" if is_dark else "SystemHighlightText")):
+        root.option_add(f"*Menu.{name}", colour)
+    paint(root)
+
+
+def paint(window):
+    """The parts of a window that ttk doesn't draw: its ground, its title bar, its menus."""
+    is_dark = C["back"] == DARK["back"]
+    window.configure(background=C["back"] if is_dark else "SystemButtonFace")
+    window.update_idletasks()
+    on = ctypes.c_int(is_dark)
+    ctypes.windll.dwmapi.DwmSetWindowAttribute(w.HWND(int(window.wm_frame(), 16)), 20, ctypes.byref(on), 4)
+    todo = list(window.winfo_children())
+    while todo:
+        c = todo.pop()
+        if isinstance(c, tk.Menu):
+            c.configure(background=C["back"] if is_dark else "SystemMenu", foreground=C["text"] if is_dark else "SystemMenuText", activebackground=C["choice"] if is_dark else "SystemHighlight",
+                        activeforeground="#ffffff" if is_dark else "SystemHighlightText", disabledforeground="#74777e" if is_dark else "SystemDisabledText")
+        if not isinstance(c, tk.Toplevel):
+            todo += c.winfo_children()
+
+
+# -- places
+class Info(ctypes.Structure):
+    _fields_ = [("size", w.DWORD), ("all", w.RECT), ("work", w.RECT), ("flags", w.DWORD)]
+
+
+user = ctypes.WinDLL("user32")
+user.MonitorFromPoint.argtypes, user.MonitorFromPoint.restype = [w.POINT, w.DWORD], w.HANDLE
+user.GetMonitorInfoW.argtypes = [w.HANDLE, ctypes.c_void_p]
+
+
+def screen(x, y, near=True):
+    """The usable part of the screen at this point: (left, top, right, bottom). None if there is no screen, and `near` is off."""
+    m = user.MonitorFromPoint(w.POINT(int(x), int(y)), 2 if near else 0)
+    i = Info(ctypes.sizeof(Info))
+    if not m or not user.GetMonitorInfoW(m, ctypes.byref(i)):
+        return None
+    return i.work.left, i.work.top, i.work.right, i.work.bottom
+
+
+def middle(area, wide, high):
+    """Where a window of this size begins, so that it is in the middle of `area` = (x, y, width, height), and all of it on the screen."""
+    x, y = area[0] + (area[2] - wide) // 2, area[1] + (area[3] - high) // 2
+    left, top, right, bottom = screen(area[0] + area[2] // 2, area[1] + area[3] // 2) or (0, 0, 10 ** 5, 10 ** 5)
+    return max(left, min(x, right - wide)), max(top, min(y, bottom - high))
+
+
+def near(window, parent):
+    """Puts a new window over the middle of the one it belongs to."""
+    window.withdraw()  # so that it doesn't jump
+    paint(window)
+    window.bind("<Escape>", lambda e: window.destroy())
+    parent = parent.winfo_toplevel()
+    if parent.winfo_viewable():
+        wide, high = (max(a, b) for a, b in ((window.winfo_reqwidth(), 0), (window.winfo_reqheight(), 0)))
+        size = window.geometry().split("+")[0].split("x")
+        if int(size[0]) > 1:  # a size was asked for
+            wide, high = int(size[0]), int(size[1])
+        x, y = middle((parent.winfo_rootx(), parent.winfo_rooty(), parent.winfo_width(), parent.winfo_height()), wide, high + 32)
+        window.geometry(f"+{x}+{y}")
+    window.deiconify()
+    window.focus_set()
+
+
+HOOK = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, ctypes.c_int, w.WPARAM, w.LPARAM)
+user.SetWindowsHookExW.argtypes, user.SetWindowsHookExW.restype = [ctypes.c_int, HOOK, w.HINSTANCE, w.DWORD], ctypes.c_void_p
+user.UnhookWindowsHookEx.argtypes = [ctypes.c_void_p]
+user.CallNextHookEx.argtypes, user.CallNextHookEx.restype = [ctypes.c_void_p, ctypes.c_int, w.WPARAM, w.LPARAM], ctypes.c_ssize_t
+user.SetWindowPos.argtypes = [w.HWND, w.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, w.UINT]
+user.GetWindowRect.argtypes = [w.HWND, ctypes.c_void_p]
+user.GetClassNameW.argtypes = [w.HWND, w.LPWSTR, ctypes.c_int]
+_show = messagebox.Message.show
+
+
+def _show_near(self, **options):
+    """Windows puts its messages in the middle of the screen, which can be far away. This puts them over our window."""
+    parent = {**self.options, **options}.get("parent") or self.master or tk._get_default_root()
+    parent = parent and parent.winfo_toplevel()
+    if not parent or not parent.winfo_viewable():
+        return _show(self, **options)
+    area = parent.winfo_rootx(), parent.winfo_rooty(), parent.winfo_width(), parent.winfo_height()
+    moved = []
+
+    def activate(code, wp, lp):
+        name = ctypes.create_unicode_buffer(16)
+        if code == 5 and not moved and user.GetClassNameW(wp, name, 16) and name.value == "#32770":
+            r = w.RECT()
+            user.GetWindowRect(wp, ctypes.byref(r))
+            moved.append(middle(area, r.right - r.left, r.bottom - r.top))
+            user.SetWindowPos(wp, None, *moved[0], 0, 0, 0x15)  # keep its size and order, don't activate
+        return user.CallNextHookEx(None, code, wp, lp)
+    call = HOOK(activate)
+    hook = user.SetWindowsHookExW(5, call, None, ctypes.windll.kernel32.GetCurrentThreadId())
+    try:
+        return _show(self, **options)
+    finally:
+        if hook:
+            user.UnhookWindowsHookEx(hook)
+
+
+messagebox.Message.show = _show_near
+
+
+# -- numbers
+def size(n):
+    if abs(n) < 1000:
+        return f"{n:.0f} bytes"
+    for unit in ("KB", "MB", "GB"):
+        n /= 1000
+        if abs(n) < 999.95 or unit == "GB":
+            return f"{n:.2f} GB" if unit == "GB" else f"{n:.1f} {unit}"

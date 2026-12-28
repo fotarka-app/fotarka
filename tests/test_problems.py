@@ -126,7 +126,7 @@ app_module.preview = real
 # -- closing while something is in progress
 app.mode, app.parts, app.active = "pack", {p(1): app.items[p(1)][2] // 2}, {p(1), p(2)}
 text = app.close_text()
-check("closing tells what is lost", "Photos in progress are finished first" in text and "1 large file" in text and "01.jpg (4" in text or "01.jpg (50%)" in text, text)
+check("closing tells what is lost", "Photos in progress are finished first" in text and "1 file(s) in progress stop at once" in text and "01.jpg (4" in text or "01.jpg (50%)" in text, text)
 app.parts, app.active = {}, {p(2)}
 check("and only when something is", "lost" not in app.close_text() and "next time" in app.close_text(), app.close_text())
 app.mode = "check"
