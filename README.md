@@ -31,7 +31,7 @@ Every photo or video becomes one `.fka` file, and restoring gives back **exactly
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/savings-dark.svg">
-  <img src="docs/savings-light.svg" width="820" alt="Typical size left: DNG of drones and action cameras 38%, Sony ARW 45%, Fujifilm RAF 52%, Nikon NEF 56%, Leica DNG 64%, compressed Sony ARW 72%, lossless Nikon NEF 76%, JPEG 78%, Canon CR2 81%, phone videos 93%">
+  <img src="docs/savings-light.svg" width="820" alt="Typical size left: Sony ARW 45%, Fujifilm RAF 52%, Nikon NEF 56%, Leica DNG 64%, compressed Sony ARW 72%, lossless Nikon NEF 76%, JPEG 78%, Canon CR2 81%, phone videos 93%">
 </picture>
 
 Some files hardly get smaller because the camera compressed them well already: Canon CR3, compressed Fujifilm RAF, Panasonic RW2, OM System ORF, HEIC and AV1. Fotarka leaves those as they are.

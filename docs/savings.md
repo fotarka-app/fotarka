@@ -27,10 +27,10 @@ Measured in December 2026 with version 1.2.0 on about 1,300 files: 380 RAW photo
 | Samsung SRW | 73 to 100% | 100% | 11 |
 | Hasselblad, Phase One, Leaf (3FR, FFF, IIQ, MOS) | 81 to 100%: most are left as they are | 100% | 19 |
 | DNG of phones | 25 to 87%: uncompressed ones about 35%, others about 85% | 40% | 26 |
-| DNG of drones and action cameras | 31 to 76% | 38% | 15 |
+| DNG of drones, action, 360° and cinema cameras | 31 to 76% | 38% | 15 |
 | DNG of Leica | 47 to 85% | 64% | 15 |
 | DNG of Pentax and Ricoh | 47 to 81% | 77% | 12 |
-| DNG that is already compressed (one person's photos) | 89 to 92% | 90% | 30 |
+| DNG made by Lightroom Classic (one person's Sony photos), already compressed | 89 to 92% | 90% | 30 |
 
 ## Pictures and videos
 
