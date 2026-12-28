@@ -183,8 +183,8 @@ pub fn protect_file(f: &File) -> std::io::Result<bool> {
     Ok(true)
 }
 
-/// What is wrong with a file, and the right bytes for it. `total` is how long it must be: the end may be lost, or have grown.
-pub struct Report { pub total: u64, pub blocks: u64, pub bad: u64, pub lost: u64, pub patches: BTreeMap<u64, Vec<u8>> }
+/// What is wrong with a file, and the right bytes for it. `total` is how long it must be: the end may be lost, or have grown by `more` bytes.
+pub struct Report { pub total: u64, pub more: u64, pub blocks: u64, pub bad: u64, pub lost: u64, pub patches: BTreeMap<u64, Vec<u8>> }
 
 /// The size of the file itself, from the size with repair data.
 fn sizes(total: u64) -> Vec<u64> {
@@ -236,7 +236,7 @@ fn examine_as(sizes: Vec<u64>, total: u64, get: Get) -> Option<Report> {
         if let Some(g) = good { found = Some((p, copies, g)); break }
     }
     let (p, copies, good) = found?;
-    let mut r = Report { total: p.total(), blocks: p.blocks + p.parity, bad: (p.total() < total) as u64, lost: 0, patches: BTreeMap::new() };
+    let mut r = Report { total: p.total(), more: total.saturating_sub(p.total()), blocks: p.blocks + p.parity, bad: (p.total() < total) as u64, lost: 0, patches: BTreeMap::new() };
     for (k, c) in copies.iter().enumerate() {
         if *c != good { r.bad += 1; r.patches.insert(p.sums_at()[k], good.clone()); }
     }

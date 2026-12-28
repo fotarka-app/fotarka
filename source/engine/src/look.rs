@@ -113,7 +113,9 @@ fn tiff(f: &mut (impl Read + Seek), size: u64, little: bool) -> Option<&'static 
         let one = |l: Vec<u64>| l.first().copied();
         let (wide, high, colours, kind) = (one(list(256)), one(list(257)), one(list(277)).unwrap_or(1), one(list(259)).unwrap_or(1));
         let (bits, rows) = (one(list(258)).filter(|b| [8, 16, 32].contains(b)), one(list(278)).or(high));
-        let need = |k: usize| if let (Some(w), Some(h), Some(r), Some(bits), 1) = (wide, high, rows, bits, kind) { Some((w.saturating_mul(colours * bits)).div_ceil(8).saturating_mul(r.min(h.saturating_sub(k as u64 * r)))) } else { None };
+        // Colours may be stored one after the other.
+        let apart = one(list(284)) == Some(2);
+        let need = |k: usize| if let (Some(w), Some(h), Some(r), Some(bits), 1) = (wide, high, rows, bits, kind) { let k = if apart { k as u64 % h.div_ceil(r.max(1)).max(1) } else { k as u64 }; Some((w.saturating_mul(if apart { 1 } else { colours } * bits)).div_ceil(8).saturating_mul(r.min(h.saturating_sub(k * r)))) } else { None };
         for (start, length) in [(273, 279), (324, 325), (513, 514)] {
             let (a, mut b) = (list(start), list(length));
             if start == 273 { for (k, b) in b.iter_mut().enumerate() { if let Some(n) = need(k).filter(|&n| n > 0) { *b = n.min(*b) } } }

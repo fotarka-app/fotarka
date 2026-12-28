@@ -12,7 +12,7 @@ Lossless archive for photos and videos on Windows. Files get smaller, and restor
 
 Needs 64-bit Windows 10 or 11.
 
-1. Download `Fotarka-Setup-1.1.0.exe` from [Releases](../../releases).
+1. Download `Fotarka-Setup-1.1.1.exe` from [Releases](../../releases).
 2. Run it. The setup is not signed, so Windows may warn about an unknown publisher: choose "More info", then "Run anyway".
 3. Choose what you want: opening `.fka` files with a double-click, dragging them into other programs, a desktop icon,
    and `fka` on the command line.
@@ -51,7 +51,7 @@ Needs 64-bit Windows 10 or 11.
    Add `-NoSetup` to leave out the setup.
 
 The program is then in `dist\Fotarka` (start `Fotarka.exe`), and the setup in `setup`. The engine uses no other Rust packages.
-The tests are `python tests/test_engine.py`, `test_damage.py`, `test_window.py`, `test_problems.py`, `test_comfort.py` and `test_corners.py`. They make their own pictures, and videos if `ffmpeg` is there.
+The tests are `python tests/test_engine.py`, `test_damage.py`, `test_window.py`, `test_problems.py`, `test_comfort.py`, `test_corners.py` and `test_second.py`. They make their own pictures, and videos if `ffmpeg` is there.
 `source/logo` has the logo as an editable vector file.
 
 ![The Fotarka window](docs/window.png)
@@ -119,7 +119,7 @@ The tests are `python tests/test_engine.py`, `test_damage.py`, `test_window.py`,
 - **Repair data** (on by default, Options > Compressing): every new `.fka` gets about 1.8% extra, with which small damage by a bad
   disk or copy is put right completely. Damaged files still open and restore; "Tools > Repair damaged .fka files" also mends the file
   itself. It covers a damaged stretch of roughly half a percent of the file; more than that is refused, never guessed.
-  A `.fka` that lost a little of its end, or got something extra behind it, is repaired in the same way.
+  A `.fka` that lost a little of its end, or got something extra behind it, is repaired in the same way. What was behind it is kept in a `.rest` file.
   "Tools > Add repair data to older .fka files" does so for files of earlier versions, after testing each one.
 - **Check integrity**: the button, the right-click menu, or by itself every day, week or month (Tools > Schedule and watched folders). On a laptop, planned work waits until it is plugged in, unless you allow the battery.
   Planned checks can repair files at once. You only see a message when something is wrong; every run leaves a report in

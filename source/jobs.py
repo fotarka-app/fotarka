@@ -172,6 +172,9 @@ class Run:
             for e in self.pack("repair", files=[(p, p) for p in mend]):
                 if e[0] == "ok":
                     fixed += 1
+                elif e[0] == "look":
+                    self.say(f"{e[1]}: {e[2]}", True)
+                if e[0] == "ok":
                     self.say(f"{e[1]}: repaired completely.")
                 elif e[0] in ("fail", "mend"):
                     self.say(f"{e[1]}: {e[2]}", True)

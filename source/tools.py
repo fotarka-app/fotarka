@@ -1,5 +1,5 @@
 """The windows of the Tools menu: free up space, cache, statistics, estimate, schedule and Lightroom."""
-import collections, ctypes, datetime, os, shutil, struct, subprocess, tempfile, threading, tkinter as tk
+import collections, ctypes, datetime, os, shutil, struct, subprocess, tempfile, threading, time, tkinter as tk
 from ctypes import wintypes as w
 from tkinter import filedialog, messagebox, ttk
 import jobs, options, style
@@ -271,24 +271,27 @@ def history(more=()):
 
 def forget(paths):
     """Takes files out of the statistics. Returns how many were recorded. The list as it was stays in history.tsv.bak."""
-    gone, found = {p.lower() for p in paths}, set()
-    with open(HISTORY, "rb") as f:
+    gone, found, keep = {p.lower() for p in paths}, set(), []
+    if not any(len(e) > 5 and e[5].lower() in gone for e in lines(HISTORY)):
+        return 0
+    # The list is taken away first. What is packed meanwhile begins a new one, and what is kept is put behind that.
+    os.replace(HISTORY, HISTORY + ".bak")
+    time.sleep(.1)  # a line that was being written
+    with open(HISTORY + ".bak", "rb") as f:
         old = f.read()
-    keep = []
     for line in old.splitlines(keepends=True):
         e = line.decode("utf-8", "replace").rstrip("\r\n").split("\t")
         if len(e) > 5 and e[5].lower() in gone:
             found.add(e[5].lower())
         else:
             keep.append(line)
-    if found:
-        shutil.copyfile(HISTORY, HISTORY + ".bak")
-        with open(HISTORY + ".new", "wb") as f:
+    try:
+        with open(HISTORY, "ab", buffering=0) as f:
             f.write(b"".join(keep))
-        if os.path.getsize(HISTORY) != len(old):  # something was packed just now
-            os.unlink(HISTORY + ".new")
-            raise OSError("files are being packed. Try again when that is done.")
-        os.replace(HISTORY + ".new", HISTORY)
+    except OSError:
+        if not os.path.exists(HISTORY) or not os.path.getsize(HISTORY):
+            os.replace(HISTORY + ".bak", HISTORY)
+        raise
     return len(found)
 
 
@@ -385,10 +388,16 @@ class Statistics(Window):
             except OSError as e:
                 messagebox.showerror("Statistics", f"The statistics can't be changed now: {e}", parent=self)
                 return
-            if n < len(paths):
-                messagebox.showinfo("Statistics", f"{len(paths) - n} of them were not recorded, but read from a folder that you added. They come back when you add it again.", parent=self)
+            inside = lambda p: any(os.path.normcase(p).startswith(os.path.normcase(os.path.join(m, ""))) for m in self.more)
+            again = sum(map(inside, paths))
+            if again:
+                messagebox.showinfo("Statistics", f"{again} of them are also in a folder that you added here. That folder is left out now; they come back when you add it again.", parent=self)
                 self.more = []
             self.show()
+
+    def recolour(self):
+        self.chart.configure(background=style.C["field"])
+        self.draw()
 
     def draw(self):
         c, m = self.chart, self.months

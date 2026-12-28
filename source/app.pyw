@@ -9,7 +9,7 @@ EXE = os.path.join(HERE, "fka.exe")
 DRAGGER = os.path.join(HERE, "fotarka-drag.exe")
 OPENER = os.path.join(HERE, "fotarka-open.exe")
 HIDE = subprocess.CREATE_NO_WINDOW
-TITLE = "Fotarka 1.1.0"
+TITLE = "Fotarka 1.1.1"
 PHOTOS = (*options.RAWS, *options.KINDS["take_jpeg"], *options.KINDS["take_other"])
 VIDEOS = options.KINDS["take_video"]
 WHOLE = (*options.RAWS, *options.KINDS["take_jpeg"])  # these are finished when the work is stopped
@@ -140,7 +140,7 @@ class App:
         root.title(TITLE)
         root.iconbitmap(default=os.path.join(HERE, "app.ico"))
         root.protocol("WM_DELETE_WINDOW", self.close)
-        self.names, self.later, self.made, self.results, self.sorting, self.before_adding = {}, [], {}, {}, None, ""  # added during work; photo -> its .fka; row -> (after, share); (column, falling)
+        self.names, self.later, self.made, self.results, self.sorting, self.before_adding, self.work = {}, [], {}, {}, None, "", None  # added during work; photo -> its .fka; row -> (after, share); (column, falling)
         style.apply(root, self.set["theme"])
         self.theme = self.set["theme"]
         bar = ttk.Frame(root, padding=8)
@@ -249,6 +249,9 @@ class App:
 
     def leave(self):
         """Closes the window, and remembers where it was."""
+        if self.saving:  # the slider was moved just now
+            self.root.after_cancel(self.saving)
+            self.keep()
         try:
             now = options.load(OPENER)  # another window may have changed something
             zoomed = self.root.state() == "zoomed"
@@ -268,7 +271,8 @@ class App:
     def add(self, paths):
         """Folders are read in the background: that can take minutes on a slow drive. Small ones are there at once."""
         if self.proc:
-            self.later += paths
+            self.later += [os.path.abspath(p) for p in paths]
+            self.note_work()
             self.status.set(f"{len(self.later)} file(s) or folder(s) will be added when the current work is done.")
             return
         self.waiting.append([os.path.abspath(p) for p in paths])
@@ -345,6 +349,8 @@ class App:
         self.status.set(before + f"{len(self.items)} file(s), {size(sum(i[2] for i in self.items.values()))}" + (".  Stopped before all were found." if self.cancel else "")
                         + (f".  {others} other file(s) in these folders are left out (see Options, Compressing)." if others else "")
                         + (f".  {len(bad)} can't be read: {bad[0]}" if bad else ""))
+        if self.sorting:
+            self.arrange()
         then, self.after_adding = self.after_adding, None
         if then and not self.cancel:
             then()
@@ -402,12 +408,17 @@ class App:
         self.sorting = None if self.sorting == (column, True) else (column, falling)
         for c, text in (("#0", "File"), ("before", "Before"), ("after", "After"), ("ratio", "Size left"), ("state", "Result")):
             self.tree.heading(c, text=text + ({False: "  \u25b2", True: "  \u25bc"}[falling] if self.sorting and c == column else ""))
+        self.arrange()
+
+    def arrange(self):
+        """Puts the rows in the order that was chosen, also after work and when files were added."""
+        column, falling = self.sorting or ("", False)
         sizes = {i[0]: i[2] for i in self.items.values()}
         number = lambda row: int(row[1:], 16)
         key = {"#0": lambda r: self.tree.item(r, "text").lower(), "before": lambda r: sizes.get(r, 0), "after": lambda r: self.results.get(r, (-1, -1))[0], "ratio": lambda r: self.results.get(r, (-1, -1))[1],
                "state": lambda r: (0 if "bad" in self.tags(r) else 1 if "warn" in self.tags(r) else 2, self.tree.set(r, "state").split(" (")[0])}[column] if self.sorting else number
         self.order.sort(key=number)
-        self.order.sort(key=key, reverse=bool(self.sorting and falling))
+        self.order.sort(key=key, reverse=falling)
         self.lay()
 
     def menu_at(self, e):
@@ -506,10 +517,14 @@ class App:
             place = options.plain(place) + ".fka"
             self.places.add(place.lower())
             self.items[new] = (row, place, n)
+            self.names[os.path.normcase(new)] = new
+            self.made = {a: new if b == p else b for a, b in self.made.items()}
             self.restored.pop(p, None)
             if p in self.problems:
                 self.problems[new] = self.problems.pop(p)
             self.tree.item(row, text=place)
+        if self.sorting:
+            self.arrange()
         self.status.set(f"{len(done)} file(s) renamed." + (f" {len(failed)} kept their name: {failed[0]}" if failed else ""))
 
     def estimate(self):
@@ -619,6 +634,7 @@ class App:
         self.keep()
 
     def keep(self):
+        self.saving = None
         try:
             options.save(self.set)
         except OSError as e:
@@ -672,23 +688,29 @@ class App:
 
     def begin(self, mode):
         """A button or the menu: the chosen files, or all of them if nothing is chosen."""
-        if mode in ("check", "unpack", "repair", "protect") and not self.proc and not self.adding and (new := self.packed_ones(mode)):
-            self.start(mode, new)
+        new = self.packed_ones(mode) if mode in ("check", "unpack", "repair", "protect") and not self.proc and not self.adding else None
+        if new is not None:
+            if new:
+                self.start(mode, new)
         elif self.fits(mode):
             self.start(mode, set(self.chosen(mode)) or None)
 
     def packed_ones(self, mode):
-        """Photos were just compressed, and now their .fka files are meant: these are not in the list yet."""
+        """Photos were just compressed, and now their .fka files are meant: these are not in the list yet. None: there are none."""
         rows = set(self.tree.selection() or (self.tree.get_children() if self.only.get() == "1" else ()))
-        if self.chosen(mode) or not rows and any(map(options.packed, self.items)):
+        if self.chosen(mode):
             return None
-        made = [(p, z) for p, z in self.made.items() if p in self.items and (not rows or self.items[p][0] in rows) and os.path.exists(z)]
+        made = [(p, z) for p, z in self.made.items() if p in self.items and (self.items[p][0] in rows if rows else not self.known(z)) and os.path.exists(z)]
+        listed = set() if rows else {p for p in self.items if options.packed(p)}
         what = {"check": "Check", "unpack": "Restore", "repair": "Repair", "protect": "Add repair data to"}[mode]
-        if not made or not messagebox.askyesno(TITLE, f"{what} the packed files of these {len(made)} photo(s) or video(s)?\n\nTheir .fka files are added to the list."):
+        if not made:
             return None
+        if not messagebox.askyesno(TITLE, f"{what} {'also ' if listed else ''}the packed files of {'the' if listed else 'these'} {len(made)} photo(s) or video(s){' that were just compressed' if listed else ''}?\n\nTheir .fka files are added to the list."
+                                   + (f" With No, only the {len(listed)} in the list are taken." if listed else "")):
+            return listed
         for p, z in made:
             self.put(z, self.items[p][1] + os.path.splitext(z)[1])
-        return {z for _, z in made}
+        return listed | {self.names.get(os.path.normcase(z), z) for _, z in made}
 
     def fits(self, mode):
         """Files are chosen, but not of the kind for this work: that must not mean the whole list."""
@@ -729,8 +751,8 @@ class App:
         if mode in ("pack", "unpack"):  # to go on after the program or the computer was closed
             try:
                 os.makedirs(options.FOLDER, exist_ok=True)
-                with open(self.unfinished, "w", encoding="utf-8") as f:
-                    json.dump(dict(mode=mode, folder=os.path.abspath(folder) if folder else "", files=[(p, i[1]) for p, i in todo.items()]), f)
+                self.work = dict(mode=mode, folder=os.path.abspath(folder) if folder else "", files=[(p, i[1]) for p, i in todo.items()])
+                self.note_work()
             except OSError:
                 pass
         for p, i in todo.items():
@@ -774,7 +796,18 @@ class App:
             self.rest += time.time() - self.since
             self.since = None
 
+    def note_work(self):
+        """What to go on with, also what waits to be added."""
+        if self.work and self.proc:
+            try:
+                with open(self.unfinished + ".tmp", "w", encoding="utf-8") as f:
+                    json.dump(dict(self.work, later=self.later), f)
+                os.replace(self.unfinished + ".tmp", self.unfinished)
+            except (OSError, ValueError):
+                pass
+
     def forget(self):
+        self.work = None
         try:
             os.unlink(self.unfinished)
         except OSError:
@@ -794,11 +827,19 @@ class App:
                 continue
             done = lambda p: options.found(p) if job["mode"] == "pack" else os.path.exists(options.plain(p))
             left = [(p, place) for p, place in job["files"] if os.path.isfile(p) and not done(os.path.join(job["folder"], place) if job["folder"] else p)]
-            if left and messagebox.askyesno(TITLE, f"{'Compressing' if job['mode'] == 'pack' else 'Restoring'} was not finished last time: {len(left)} of {len(job['files'])} file(s) are left.\n\nContinue now?"):
+            later = [p for p in job.get("later", []) if os.path.exists(p)]
+            wait = f"{len(later)} file(s) or folder(s) that you dropped meanwhile were not added yet."
+            if not left:
+                if later and messagebox.askyesno(TITLE, wait + "\n\nAdd them now?"):
+                    self.add(later)
+                    return
+            elif messagebox.askyesno(TITLE, f"{'Compressing' if job['mode'] == 'pack' else 'Restoring'} was not finished last time: {len(left)} of {len(job['files'])} file(s) are left." + (f"\n{wait}" if later else "") + "\n\nContinue now?"):
                 self.folder.set(job["folder"])
                 for p, place in left:
                     self.put(p, place)
                 self.start(job["mode"], {p for p, _ in left})
+                if later:
+                    self.add(later)
                 return
 
     def stop(self):
@@ -881,7 +922,7 @@ class App:
         elif e[0] in ("begin", "part", "healed", "look", "ok", "fail", "skip", "keep", "mend") and e[1] not in self.job:
             pass  # not a file of this work
         elif e[0] == "look":
-            self.looks[e[1]] = "this file is empty (0 bytes)" if "empty" in e[2] else f"this {'video' if is_video(e[1]) else 'photo'} looks damaged: {e[2]}"
+            self.looks[e[1]] = e[2] if self.mode == "repair" else "this file is empty (0 bytes)" if "empty" in e[2] else f"this {'video' if is_video(e[1]) else 'photo'} looks damaged: {e[2]}"
         elif e[0] == "begin":
             self.active.add(e[1])
             self.tree.set(self.items[e[1]][0], "state", "working...")
@@ -963,7 +1004,9 @@ class App:
             if self.mode == "pack" and self.before:
                 text += f".  {size(self.before)} -> {size(self.after)} ({100 * self.after / self.before:.1f}%), saved {size(self.before - self.after)}"
             warned = self.fresh - self.bad
-            self.status.set(text + (f".  {warned} need a look," if warned > 0 else "") + f"  in {clock(time.time() - self.began - self.rest)}")
+            self.status.set(text + (f".  {warned} need{'s' if warned == 1 else ''} a look," if warned > 0 else "") + f"  in {clock(time.time() - self.began - self.rest)}")
+            if self.sorting:
+                self.arrange()
             if self.only.get() == "1":
                 self.filter() if self.problems else self.count_problems()
                 self.status.set(text)
@@ -1019,7 +1062,8 @@ class App:
         if large:
             text += f"\n\n{len(large)} file(s) in progress stop at once: large ones, videos, and pictures such as PNG. What was done of them is lost, and they begin again from the start:\n"
             text += "\n".join(f"  {os.path.basename(p)} ({percent(p)}%)" for p in large[:5]) + (f"\n  and {len(large) - 5} more" if len(large) > 5 else "")
-        return text + ("\n\nThe program can go on with the rest next time." if self.mode in ("pack", "unpack") else "\n\nThe rest is not remembered: start this work again next time.")
+        text += "\n\nThe program can go on with the rest next time." if self.mode in ("pack", "unpack") else "\n\nThe rest is not remembered: start this work again next time."
+        return text + (f"\n\n{len(self.later)} file(s) or folder(s) that you dropped are not added yet" + (", but remembered too." if self.work else ". Add them again next time.") if self.later else "")
 
     # -- dragging files to other programs
     def pressed(self, e):

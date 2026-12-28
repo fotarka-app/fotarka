@@ -62,7 +62,14 @@ def apply(root, mode):
     for name, colour in (("background", C["back"] if is_dark else "SystemMenu"), ("foreground", C["text"] if is_dark else "SystemMenuText"), ("activeBackground", C["choice"] if is_dark else "SystemHighlight"),
                          ("activeForeground", "#ffffff" if is_dark else "SystemHighlightText")):
         root.option_add(f"*Menu.{name}", colour)
-    paint(root)
+    todo = [root]
+    while todo:
+        c = todo.pop()
+        todo += c.winfo_children()
+        if c is root or isinstance(c, tk.Toplevel) and c.winfo_class() != "Menu" and not c.overrideredirect():
+            paint(c)
+        if hasattr(c, "recolour"):
+            c.recolour()
 
 
 def paint(window):
@@ -78,6 +85,8 @@ def paint(window):
         if isinstance(c, tk.Menu):
             c.configure(background=C["back"] if is_dark else "SystemMenu", foreground=C["text"] if is_dark else "SystemMenuText", activebackground=C["choice"] if is_dark else "SystemHighlight",
                         activeforeground="#ffffff" if is_dark else "SystemHighlightText", disabledforeground="#74777e" if is_dark else "SystemDisabledText")
+        if isinstance(c, tk.Listbox):
+            c.configure(background=C["field"], foreground=C["text"])
         if not isinstance(c, tk.Toplevel):
             todo += c.winfo_children()
 

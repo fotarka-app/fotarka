@@ -10,7 +10,7 @@ use std::time::Instant;
 /// A line for whoever listens. If the window is gone, the work must end properly, not with a crash that leaves half a file.
 macro_rules! say { ($($a:tt)*) => {{ let _ = writeln!(std::io::stdout(), $($a)*); }} }
 
-const HELP: &str = "Fotarka 1.1.0 - packs photos and videos without losing anything
+const HELP: &str = "Fotarka 1.1.1 - packs photos and videos without losing anything
 
   fka pack    [-o folder] photos or folders...   makes photo.arw.fka files
   fka unpack  [-o folder] files or folders...    restores the exact files
@@ -256,6 +256,7 @@ fn damage(source: &Path) -> Result<bool, String> {
     let r = fs::File::open(source).ok().and_then(|f| repair::examine_file(&f)).ok_or("This file is damaged, and so is its repair data.")?;
     if r.bad == 0 { return Ok(true) }
     if r.lost > 0 { return Err(format!("This file is damaged in {} of {} places. That is too much for its repair data.", r.bad, r.blocks)) }
+    if r.more > 0 && r.bad == 1 { return Err(format!("{MEND}{} bytes that don't belong to it are behind the end of this file. Repairing moves them to a file of their own.", r.more)) }
     Err(format!("{MEND}Damaged in {} of {} places, but it can be repaired completely.", r.bad, r.blocks))
 }
 
@@ -278,6 +279,16 @@ fn repair_one(t: &Tables, source: &Path) -> Result<(usize, usize, PathBuf), Stri
     let r = fs::File::open(source).ok().and_then(|f| repair::examine_file(&f)).ok_or("This file is damaged, and it has no repair data that can be used.")?;
     if r.bad == 0 { return Err(format!("{EXISTS}not damaged")) }
     if r.lost > 0 { return damage(source).map(|_| (0, 0, PathBuf::new())) }
+    // Whatever is behind the end may be of use to somebody: it is never thrown away.
+    if r.more > 0 {
+        let place = (1..).map(|k| { let mut n = source.as_os_str().to_owned(); n.push(if k > 1 { format!(".rest {k}") } else { ".rest".into() }); PathBuf::from(n) }).find(|p| !p.exists()).unwrap();
+        let mut from = fs::File::open(source).map_err(no)?;
+        from.seek(SeekFrom::Start(r.total)).map_err(no)?;
+        let mut sum = [0; 32];
+        save(source, &place, |f| { let mut to = Summed(f, Sha256::new()); let n = std::io::copy(&mut from.take(r.more), &mut to).map_err(no)?; sum = to.1.finish(); if n == r.more { Ok(()) } else { Err("Can't repair this file: its end can't be read.".into()) } }, |_| Ok(true))?;
+        if !checksum(&place).is_ok_and(|h| h == sum) { let _ = fs::remove_file(&place); return Err("Can't repair this file: the disk returned different data.".into()) }
+        say!("look\t{}\t{} bytes that were behind its end are now in {}", source.display(), r.more, place.display());
+    }
     let m = fs::metadata(source).map_err(no)?;
     let (locked, date) = (m.permissions(), m.modified());
     let open = |on: bool| if locked.readonly() { let mut p = locked.clone(); #[allow(clippy::permissions_set_readonly_false)] p.set_readonly(!on); let _ = fs::set_permissions(source, p); };
