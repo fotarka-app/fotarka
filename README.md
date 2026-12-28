@@ -78,7 +78,8 @@ Needs 64-bit Windows 10 or 11.
   Recycle Bin. The space is free when you empty it. Drives without a Recycle Bin (network, memory cards) are left alone.
 - **Lightroom plug-in** (Tools > Lightroom plug-in, Lightroom Classic): archive chosen photos, and bring them back, while ratings, keywords and
   edits stay in the catalog. Archived photos are in the collection "Archived (Fotarka)". Lightroom calls them missing: don't let
-  "Synchronize Folder" remove missing photos from the catalog, or their edits are lost.
+  "Synchronize Folder" remove missing photos from the catalog, or their edits are lost. Bringing photos back keeps their `.fka` files;
+  delete those yourself if you don't want both. Tested in Lightroom Classic with JPEG, TIFF and PNG, not yet with RAW.
 - **Right-click** photos, videos or folders in Explorer: "Compress with Fotarka". In Windows 11 it is under "Show more options".
 - **Cache manager** (Tools): how much the restored copies take, and deletes the ones you choose. Copies that were changed are kept.
 - **Statistics** and **Estimate the savings** (Tools): what was saved per camera, kind and month; and what a folder would give, before packing it.
