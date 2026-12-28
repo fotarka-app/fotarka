@@ -4,10 +4,52 @@
 
 Lossless archive for photos and videos on Windows. Files get smaller, and restored files are identical to the original, byte for byte.
 
-![The Fotarka window](docs/window.png)
+## Install
 
-**Install:** download the setup from [Releases](../../releases). It is not signed, so Windows may warn about an unknown publisher.
 Needs 64-bit Windows 10 or 11.
+
+1. Download `Fotarka-Setup-1.0.0.exe` from [Releases](../../releases).
+2. Run it. The setup is not signed, so Windows may warn about an unknown publisher: choose "More info", then "Run anyway".
+3. Choose what you want: opening `.fka` files with a double-click, dragging them into other programs, a desktop icon,
+   and `fka` on the command line.
+4. Start Fotarka, drop photos or folders on the window, and click Compress.
+
+## Build from source
+
+1. Install the tools, in PowerShell. Skip what you have already.
+
+   ```powershell
+   winget install -e --id Git.Git
+   winget install -e --id Python.Python.3.14
+   winget install -e --id Rustlang.Rustup
+   winget install -e --id Microsoft.VisualStudio.2022.BuildTools --override "--wait --passive --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
+   winget install -e --id JRSoftware.InnoSetup
+   ```
+
+   The Visual Studio Build Tools have the linker that Rust needs. Inno Setup 6 is only for making the setup.
+2. Open a new PowerShell window, and get the source:
+
+   ```powershell
+   git clone https://github.com/fotarka-app/fotarka.git
+   cd fotarka
+   ```
+3. Install the Python packages:
+
+   ```powershell
+   python -m pip install pillow pyinstaller
+   ```
+4. Build:
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File build.ps1
+   ```
+
+   Add `-NoSetup` to leave out the setup.
+
+The program is then in `dist\Fotarka` (start `Fotarka.exe`), and the setup in `setup`. The engine uses no other Rust packages.
+`source/logo` has the logo as an editable vector file.
+
+![The Fotarka window](docs/window.png)
 
 ## What it saves
 
@@ -117,15 +159,6 @@ Fotarka is new: keep your originals, or another backup of them, until you have u
 - The first time, Fotarka begins with the options, statistics and planned work of ARW Packer. Planned work, the drag helper and the
   right-click menu move to Fotarka. ARW Packer itself stays installed until you remove it.
 - An existing `ARWZ cache` folder stays in use, because Lightroom knows the photos by their place in it. New ones are named `Fotarka cache`.
-
-## Building it
-
-Needs 64-bit Windows, Rust, Python 3.14 with Pillow and PyInstaller, and Inno Setup 6 for the setup. In PowerShell:
-
-    ./build.ps1
-
-This compiles the engine (it uses no other packages), makes the window program in `dist`, and then the setup in `setup`.
-`source/logo` has the logo as an editable vector file.
 
 ## License
 
