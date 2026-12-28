@@ -1,187 +1,170 @@
-<img src="docs/logo.svg" width="96" alt="">
+<div align="center">
+
+<img src="docs/logo.svg" width="112" alt="">
 
 # Fotarka
 
-Lossless archive for photos and videos on Windows. Files get smaller, and restored files are identical to the original, byte for byte.
+**Make your photo and video archive smaller, without losing a single bit.**
+
+[![Latest release](https://img.shields.io/github/v/release/fotarka-app/fotarka?label=release&color=e8590c)](https://github.com/fotarka-app/fotarka/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/fotarka-app/fotarka/total?color=2a78d6)](https://github.com/fotarka-app/fotarka/releases)
+[![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-2a78d6)](LICENSE)
+![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%7C%2011-2a78d6)
+
+[Download](https://github.com/fotarka-app/fotarka/releases/latest) · [Guide](docs/guide.md) · [What it saves](docs/savings.md) · [Build from source](docs/building.md) · [Report a problem](https://github.com/fotarka-app/fotarka/issues)
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/window-dark.png">
+  <img src="docs/window-light.png" width="820" alt="The Fotarka window with a list of packed photos, their size before and after, and the result of the check">
+</picture>
+
+</div>
 
 > [!NOTE]
-> **This project is vibe-coded.** The code, the tests and this text were written by an AI (Claude), directed by a person. Don't assume that
-> an expert has reviewed the code. Every file is unpacked and compared with the original before it is saved, but keep a backup of your originals.
+> **This project is vibe-coded.** The code, the tests and this text were written by an AI (Claude), directed by a person. Don't assume that an expert has reviewed the code.
+> Every file is unpacked and compared with the original before it is saved, but keep a backup of your originals.
+
+## Why Fotarka?
+
+RAW photos are large, and general programs such as ZIP and 7-Zip hardly understand what is in them. Fotarka has its own methods for RAW photos, JPEG, PNG, TIFF, H.264, ProRes and more.
+Every photo or video becomes one `.fka` file, and restoring gives back **exactly the same file, byte for byte**: not only the same picture.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/savings-dark.svg">
+  <img src="docs/savings-light.svg" width="820" alt="Typical size left: DNG of drones and action cameras 38%, Sony ARW 45%, Fujifilm RAF 52%, Nikon NEF 56%, Leica DNG 64%, compressed Sony ARW 72%, lossless Nikon NEF 76%, JPEG 78%, Canon CR2 81%, phone videos 93%">
+</picture>
+
+Some files hardly get smaller because the camera compressed them well already: Canon CR3, compressed Fujifilm RAF, Panasonic RW2, OM System ORF, HEIC and AV1. Fotarka leaves those as they are.
+[All measurements](docs/savings.md), from about 1,300 files and 289 RAW cameras.
+
+## Features
+
+- 📦 **Lossless:** every file is tested before it is saved, and originals are never changed or overwritten.
+- 🖼️ **Opens like a photo:** double-click a `.fka` to view it, with thumbnails in Explorer and the arrow keys for the whole folder.
+- 🎞️ **Works with other programs:** drag packed files onto Lightroom, Photoshop and others. There is a plug-in for Lightroom Classic.
+- 🩹 **Repairs itself:** small damage by a bad disk or copy can be put right with the repair data in every file.
+- 💾 **Careful backups:** copy your archive to a server or drive. Every copy is read back and compared, and nothing is deleted.
+- 🧹 **Frees up space:** moves originals to the Recycle Bin, but only after testing that they restore exactly.
+- 📊 **Shows what you save:** per camera, kind and month, and what in a folder is not packed yet.
+- ⌨️ **Command line:** `fka` does the same for scripts.
+- 🔒 **Private:** no account, no ads, no telemetry. Fotarka never goes online.
 
 ## Install
 
-Needs 64-bit Windows 10 or 11.
+You need 64-bit Windows 10 or 11.
 
-1. Download `Fotarka-Setup-1.1.2.exe` from [Releases](../../releases).
+1. Download `Fotarka-Setup-1.2.0.exe` from the [latest release](https://github.com/fotarka-app/fotarka/releases/latest).
 2. Run it. The setup is not signed, so Windows may warn about an unknown publisher: choose "More info", then "Run anyway".
-3. Choose what you want: opening `.fka` files with a double-click, dragging them into other programs, a desktop icon,
-   and `fka` on the command line.
-4. Start Fotarka, drop photos or folders on the window, and click Compress.
+3. Choose what you want: opening `.fka` files with a double-click, dragging them into other programs, a desktop icon, and `fka` on the command line.
 
-## Build from source
+The SHA-256 of the setup is in the release notes. To update, run the new setup over the old version.
 
-1. Install the tools, in PowerShell. Skip what you have already.
+> [!WARNING]
+> **Scheduled work can set off your antivirus program.** On one computer Microsoft Defender moved `Fotarka.exe` to its quarantine right after a planned task was made.
+> Photos and `.fka` files were not touched. This is not solved yet, but everything else works without planned tasks. [More about it](docs/guide.md#scheduled-work)
 
-   ```powershell
-   winget install -e --id Git.Git
-   winget install -e --id Python.Python.3.14
-   winget install -e --id Rustlang.Rustup
-   winget install -e --id Microsoft.VisualStudio.2022.BuildTools --override "--wait --passive --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
-   winget install -e --id JRSoftware.InnoSetup
-   ```
+## Quick start
 
-   The Visual Studio Build Tools have the linker that Rust needs. Inno Setup 6 is only for making the setup.
-2. Open a new PowerShell window, and get the source:
+1. Start Fotarka and drop photos, videos or folders on the window.
+2. Click **Compress**. The `.fka` files are saved next to the originals, or in a folder you choose.
+3. Double-click a `.fka` to look at it, or click **Restore** to get the original file back.
 
-   ```powershell
-   git clone https://github.com/fotarka-app/fotarka.git
-   cd fotarka
-   ```
-3. Install the Python packages:
+Not sure if it works for your camera? **Tools > Test with your own photos** packs copies, restores them and compares every byte. Your own files are only read.
 
-   ```powershell
-   python -m pip install pillow pyinstaller
-   ```
-4. Build:
+On the command line:
 
-   ```powershell
-   powershell -ExecutionPolicy Bypass -File build.ps1
-   ```
+```powershell
+fka pack -o E:\Archive D:\Photos       # compress a folder
+fka check E:\Archive                   # test the archive
+fka unpack -o D:\Restored E:\Archive   # restore the exact files
+```
 
-   Add `-NoSetup` to leave out the setup.
+## Backups
 
-The program is then in `dist\Fotarka` (start `Fotarka.exe`), and the setup in `setup`. The engine uses no other Rust packages.
-The tests are `python tests/test_engine.py`, `test_damage.py`, `test_window.py`, `test_problems.py`, `test_comfort.py`, `test_corners.py` and `test_second.py`, `test_third.py`, `test_lists.py`. They make their own pictures, and videos if `ffmpeg` is there.
-`source/logo` has the logo as an editable vector file.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/backup-dark.png">
+  <img src="docs/backup-light.png" width="820" alt="The backup window: one file is missing on the backup, one is damaged there, and one is only on the backup">
+</picture>
 
-![The Fotarka window](docs/window.png)
+Fotarka compares your archive with a copy on a server, a network drive or another disk. It shows what is missing or damaged, and which of two different files is the good one if it can tell.
+[How it keeps your files safe](docs/guide.md#backup-to-a-server-or-drive)
 
-## What it saves
+## Supported files
 
-| Files | Size left |
+| Kind | Files |
 |---|---|
-| Uncompressed Sony ARW (tested with the ILCE-7M3) | about 43 to 45% |
-| Compressed Sony ARW, lossless and lossy (ILCE-7M3, ILCE-7M4) | about 73 to 78% |
-| Nikon NEF (D750 lossless, Z 6 uncompressed) | about 46 to 61% |
-| Canon CR2 (EOS 700D) | about 78% |
-| Fujifilm RAF, uncompressed (X-T3) | about 45% |
-| DNG, uncompressed (Sigma fp) or with lossless JPEG (Adobe) | about 27%, and about 90% |
-| RED R3D (KOMODO, V-RAPTOR) | about 80 to 83% (two clips) |
-| RED R3D of older cameras | about 88 to 100%: general method, not tested |
-| Canon CR3, compressed RAF, DNG with JPEG XL | can't be made smaller: left as they are |
-| JPEG, normal and progressive | about 80 to 90% |
-| HAP videos (MOV) | about 32 to 56%, and 1 to 18% where much of the picture stands still |
-| Apple ProRes 4444 with still parts, as in animations (MOV) | about 0.1 to 17% |
-| Apple ProRes 422 HQ (MOV) | about 49 to 79% (two clips) |
-| H.264 videos, 8 and 10 bits (MP4, MOV, MKV, AVI, MTS, TS) | about 85 to 96% |
-| H.265 videos, as from phones and GoPro (MP4, MOV, MKV, TS) | about 90 to 95% |
-| H.264 and H.265 with 4:4:4 colours, AV1, VP9 | left as they are |
-| PNG | about 30 to 75%; tiny ones are left as they are |
-| TIFF (also with LZW or ZIP), BMP, TGA, PPM, DPX, EXR | about 15 to 65% |
-| GIF | about 45 to 70% |
-| Motion JPEG (AVI, MOV) | about 65 to 90% |
-| Video without compression (AVI, MOV, Y4M) | about 10 to 50% |
-| Apple ProRes 422, LT and Proxy (also in MXF) | about 75 to 85% (short test videos) |
-| HEIC, AVIF, WebP, JPEG XL, JPEG 2000 | nothing to a few %: mostly left as they are |
-| DNxHR, DV, CineForm, PSD, DDS, ICO, Radiance HDR and others | general method: depends on the file |
+| **RAW photos** | ARW, NEF, CR2, RAF, DNG, PEF, ORF, RW2, SRW, 3FR, IIQ, X3F and others |
+| **Pictures** | JPEG, PNG, GIF, TIFF, BMP, TGA, PPM, DPX, EXR and others |
+| **Videos** | H.264, H.265, ProRes, HAP, RED R3D, Motion JPEG and video without compression, in MOV, MP4, MKV, AVI, MTS, MXF and others |
 
-## Using it
+Other photo and video files are accepted too. BRAW, CRM, NEV and MLV videos were not tested with real files yet. If a file would not get at least 3% smaller, it is left as it is.
 
-- `Fotarka.exe`: the window. Drop photos or folders, then Compress, Restore or Check integrity. Double-click to view. The rest is under Tools.
-  If files are chosen in the list, only those are worked on, and the button says so: "Compress selected (3)". Esc chooses none.
-  Files with a problem are counted until they are fine; "Show only problems" lists just those. Point at a result to read all of it.
-  Click a heading to sort, and right-click files for everything that can be done with them. Files that you drop during work are added afterwards.
-  Light or dark colours follow Windows, or your choice under Options, Appearance.
-- `fka.exe`: the same for the command line. Run it without arguments for help.
-- Options (in the window) apply to double-clicking a `.fka` in Explorer as well: the viewer, quick previews instead of
-  RAW, the whole folder or one photo, how many photos to prepare in advance, thumbnails, processor use, disk space.
-  They are kept in `%APPDATA%\Fotarka\settings.txt`.
-- Quick previews are the camera's own JPEG (1920x1080 on the ILCE-7M3), stored apart from the RAW pixels.
-  Photos without one, such as DNG from the Sigma fp, are always opened in full and have no thumbnail.
-- With "whole folder", the viewer sees every `.fka` as a photo in `%TEMP%\Fotarka View`. Photos are restored when they
-  are opened and removed when the viewer closes (two hours after the last photo with the Windows default program).
-  This needs Windows 10 1809 or later and an NTFS disk; otherwise only the photo you opened is restored.
-- Opened photos are read-only copies. If you move this folder, set the viewer again in the options.
-- "Processor threads" sets how many threads are used in all, from 1 to every thread of the computer. It can be changed
-  while photos are being compressed. The command line has `--threads N` (0 = all).
-- "Watch prediction" shows how the compressor predicts a photo or video: the selected one, or the ones in progress. It
-  replays a recording of the real work, slower if you like, and never changes the result. For H.264 and H.265 it shows what
-  the video really stores: movements and detail, not the finished picture. Files that are packed with a general method have no view.
-- **Drag `.fka` files or whole folders from Explorer onto Lightroom**, Photoshop, DaVinci Resolve and others. Those can't read
-  `.fka`, so the files are restored first, and the program gets the restored files. Small text next to the mouse shows how far
-  it is; click it to stop. Dragging from the list in the window works the same way.
-- Restored files are kept in a folder named `Fotarka cache` next to the packed files, and are restored only once. Lightroom goes on
-  using them there, so don't delete them while you work on them. If you did, drag the packed files again: they come back in the
-  same place, and Lightroom finds them. Edits saved in the cache (by Lightroom or others) are never overwritten.
-  Options, "Other programs" changes the place (same folder, or one folder for everything) and the list of programs.
-- A small helper, `fotarka-drag.exe`, waits in the background for this. It starts with the window, or with Windows if you choose so in
-  the options or the setup. A program that was started as administrator doesn't accept files from normal programs; Windows forbids it.
-- **Repair data** (on by default, Options > Compressing): every new `.fka` gets about 1.8% extra, with which small damage by a bad
-  disk or copy is put right completely. Damaged files still open and restore; "Tools > Repair damaged .fka files" also mends the file
-  itself. It covers a damaged stretch of roughly half a percent of the file; more than that is refused, never guessed.
-  A `.fka` that lost a little of its end, or got something extra behind it, is repaired in the same way. What was behind it is kept in a `.rest` file.
-  "Tools > Add repair data to older .fka files" does so for files of earlier versions, after testing each one.
-- **Check integrity**: the button, the right-click menu, or by itself every day, week or month (Tools > Schedule and watched folders). On a laptop, planned work waits until it is plugged in, unless you allow the battery.
-  Planned checks can repair files at once. You only see a message when something is wrong; every run leaves a report in
-  `%APPDATA%\Fotarka\reports`.
-- **Watched folders** (same window): new photos are packed every hour, day, week or month, and copied to a second place such as a
-  server if you like. Every copy is read again and compared. Originals stay. Planned work needs you to be signed in to Windows.
-- **Planned work and antivirus programs:** Fotarka is not signed yet, and creating a planned task is something that malware does too.
-  On one computer Microsoft Defender moved `Fotarka.exe` to its quarantine right after the first task was made
-  (`Behavior:Win32/Persistence.A!ml`). Photos and `.fka` files were not touched, but the program was gone. Until this is solved, you may prefer
-  to check and pack by hand. Everything else works without planned tasks.
-- **Free up space** (Tools): tests that every original is packed and restores exactly, then asks, then moves the originals to the
-  Recycle Bin. The space is free when you empty it. Drives without a Recycle Bin (network, memory cards) are left alone.
-- **Lightroom plug-in** (Tools > Lightroom plug-in, Lightroom Classic): archive chosen photos, and bring them back, while ratings, keywords and
-  edits stay in the catalog. Archived photos are in the collection "Archived (Fotarka)". Lightroom calls them missing: don't let
-  "Synchronize Folder" remove missing photos from the catalog, or their edits are lost. Bringing photos back keeps their `.fka` files;
-  delete those yourself if you don't want both. Tested in Lightroom Classic with JPEG, TIFF and PNG, not yet with RAW.
-- **Right-click** photos, videos or folders in Explorer: "Compress with Fotarka". In Windows 11 it is under "Show more options".
-- **Cache manager** (Tools): how much the restored copies take, and deletes the ones you choose. Copies that were changed are kept.
-- **Statistics** and **Estimate the savings** (Tools): what was saved per camera, kind and month, and for every file, where entries can also be taken out; and what a folder would give, before packing it.
-- **Pause** holds the work; closing the window or restarting the computer is fine too: the program asks to go on with the rest.
-- Import whole folders: with a "Save in" folder, each imported folder keeps its name and all its subfolders there.
-  Restoring works the same way. Options (Compressing) set which kinds are taken from folders.
-- Every file becomes one `.fka` file, for example `DSC01234.ARW.fka` or `trip.mov.fka`. A video opens in the Windows
-  default program for it, after it is restored in a temporary folder. Only this program can open it: keep a copy of
-  the program with your archives.
-- Files that would not get at least 3% smaller, repair data included, are left as they are, and no `.fka` is made.
-- Originals that are empty, cut off or broken in a visible way are named when they are packed, so you can copy them again while the card still has them.
-  This looks at how the file is built (JPEG, PNG, TIFF, most camera formats, MP4 and MOV), not at every pixel: no message is no proof that a photo is fine.
-- Each file is unpacked again and compared with the original before it is saved. Originals are never changed,
-  and only removed when you ask for it (to the Recycle Bin). Existing files are never overwritten.
-- Other cameras (ORF, RW2, PEF, SRW, 3FR, IIQ and more) and other camera videos (BRAW, CRM, ARI, NEV, MLV) are accepted too,
-  but were not tested with real files. They get smaller if a method fits, and are left as they are if not.
-- R3D takes more processor time than other files: 500 MB takes about a minute to pack and half a minute to restore on a 16-thread
-  computer, and 3.5 GB about 5 minutes and 2 minutes.
-- HAP and ProRes videos take time too, in both directions: 1 GB takes about 80 seconds to pack and 40 to restore on a 16-thread
-  computer. Videos where the pictures repeat are much faster. HAP Alpha, HAP Q and interlaced ProRes get the general method.
-- PNG, GIF, TIFF and EXR: the compression inside the file is undone, the picture is packed with a better method, and restoring
-  makes exactly the same file again. A PNG of 73 MB took 14 seconds, one of 173 MB (16 bits) 55 seconds, on a 16-thread computer.
-- H.264 and H.265 videos were compressed well by the camera already, so little can be gained, and it takes long: 200 MB took 2 minutes to pack and 45 seconds to restore
-  on a 16-thread computer.
-- Files that end in `.ts` are taken only if they are videos: source code often has this name. `.mod` videos are not taken from
-  folders. The command line takes them if you name the file.
+## Questions
 
-Fotarka is new: keep your originals, or another backup of them, until you have used it for a while.
+<details>
+<summary><b>Is it really lossless?</b></summary>
 
-## Coming from ARW Packer (v0.1 to v0.13)
+Yes. The whole file comes back, also its dates and settings inside, and it is compared with the original before the `.fka` is saved. For the [measurements](docs/savings.md) every packed file was
+restored and compared: all were identical. Fotarka is still new, so keep another backup of your originals until you have used it for a while.
+</details>
 
-- New files end in `.fka`. **Files that end in `.arwz` keep working in the same way**: double-click, thumbnails, restore, check, repair,
-  drag to Lightroom. A photo that is packed as `.arwz` already is not packed again.
-- "Tools > Rename .arwz files to .fka" gives old files the new ending, if you like. Only the name changes.
-- ARW Packer v0.13 can open new files after you rename them from `.fka` to `.arwz`; v0.11 and v0.12 too if they were packed without
-  repair data (an option).
-- The first time, Fotarka begins with the options, statistics and planned work of ARW Packer. Planned work, the drag helper and the
-  right-click menu move to Fotarka. ARW Packer itself stays installed until you remove it.
-- An existing `ARWZ cache` folder stays in use, because Lightroom knows the photos by their place in it. New ones are named `Fotarka cache`.
+<details>
+<summary><b>What if Fotarka disappears one day?</b></summary>
+
+Only Fotarka can open `.fka` files. Keep a copy of the setup with your archive: it needs no internet and no account. The source code is free, so anyone can build it again.
+</details>
+
+<details>
+<summary><b>Can I delete my originals?</b></summary>
+
+That is up to you. **Tools > Free up space** first tests that every original restores exactly, and then moves them to the Recycle Bin. Have at least one other copy of photos you can't replace.
+</details>
+
+<details>
+<summary><b>Can Lightroom open <code>.fka</code> files?</b></summary>
+
+Not directly. Drag them onto Lightroom and they are restored first, or use the [Lightroom Classic plug-in](docs/guide.md#lightroom-classic).
+</details>
+
+<details>
+<summary><b>Why don't my photos get smaller?</b></summary>
+
+Many cameras compress their photos already. If yours has a setting for uncompressed or compressed RAW, the uncompressed files win the most. HEIC photos and most videos have little left to win.
+</details>
+
+<details>
+<summary><b>Does it work on macOS or Linux?</b></summary>
+
+No, only on Windows for now.
+</details>
+
+<details>
+<summary><b>I have <code>.arwz</code> files from ARW Packer.</b></summary>
+
+They work as before. See [Coming from ARW Packer](docs/guide.md#coming-from-arw-packer).
+</details>
+
+## Documentation
+
+| | |
+|---|---|
+| [Guide](docs/guide.md) | Everything the program can do, the command line, and where things are kept |
+| [What it saves](docs/savings.md) | Measurements for every kind of file and camera brand |
+| [Building](docs/building.md) | Build it yourself, run the tests, and how the source is arranged |
+| [Releases](https://github.com/fotarka-app/fotarka/releases) | What is new in every version |
+
+## Help and contributing
+
+Found a problem, or a camera whose files don't get smaller? [Open an issue](https://github.com/fotarka-app/fotarka/issues/new/choose) with the kind of file, the camera and the message you saw.
+Please don't attach private photos. The text from "Copy the result" in **Test with your own photos** has no names of files or folders, and helps a lot.
+
+Changes to the code are welcome too: [Building](docs/building.md) explains how to start, and the tests need no photos of yours.
 
 ## License
 
 Copyright (C) 2026 the Fotarka authors.
 
-Fotarka is free software: you can redistribute it and modify it under the terms of the GNU General Public License, version 3,
-as published by the Free Software Foundation. It comes without any warranty. See [LICENSE](LICENSE).
+Fotarka is free software: you can redistribute it and modify it under the terms of the [GNU General Public License, version 3](LICENSE), as published by the Free Software Foundation. It comes without any warranty.
 
-The setup also contains Python, Tcl/Tk, Pillow, parts of PyInstaller and the Rust standard library, each under its own
-license. Their texts are in the folder `licenses` of the installed program.
+The setup also contains Python, Tcl/Tk, Pillow, parts of PyInstaller and the Rust standard library, each under its own license. Their texts are in the folder `licenses` of the installed program.
+The RAW photos for the measurements came from [raw.pixls.us](https://raw.pixls.us). Thank you to everybody who shares them.

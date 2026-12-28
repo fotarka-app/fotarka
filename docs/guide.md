@@ -1,0 +1,191 @@
+# Fotarka guide
+
+[Compress and restore](#compress-and-restore) · [Look at packed photos](#look-at-packed-photos) · [Use them in other programs](#use-them-in-other-programs) · [Lightroom Classic](#lightroom-classic) ·
+[Keep the archive healthy](#keep-the-archive-healthy) · [Backup to a server or drive](#backup-to-a-server-or-drive) · [Free up space](#free-up-space) · [Scheduled work](#scheduled-work) · [See what you save](#see-what-you-save) ·
+[Command line](#command-line) · [Options](#options) · [Speed](#speed) · [Where things are kept](#where-things-are-kept) · [Coming from ARW Packer](#coming-from-arw-packer)
+
+## Compress and restore
+
+![The main window](window-dark.png)
+
+Drop photos, videos or whole folders on the window and click **Compress**. Every file becomes one `.fka` file, such as `DSC01234.ARW.fka` or `trip.mov.fka`.
+**Restore** gives back exactly the original file.
+
+- Every file is unpacked again and compared with the original before the `.fka` is saved. Originals are never changed, and existing files are never overwritten.
+- Files that would not get at least 3% smaller are left as they are, and no `.fka` is made.
+- If you choose files in the list, only those are worked on, and the button says so: "Compress selected (3)". <kbd>Esc</kbd> chooses none.
+- With a folder in "Save in", every imported folder keeps its name and its subfolders there. Restoring works the same way.
+- **Pause** holds the work. You can also close the window or restart the computer: Fotarka asks to go on with the rest.
+- Files with a problem are counted until they are fine. "Show only problems" lists just those. Point at a result to read all of it.
+- Click a heading to sort. Right-click a file for everything you can do with it.
+- "Processor threads" can be changed while it works.
+
+**Damaged originals.** Files that are empty, cut off or broken in a visible way are named when they are packed, so you can copy them again while the camera card still has them.
+This looks at how the file is built, not at every pixel: no message is no proof that a photo is fine.
+
+**Right-click menu.** In Explorer, right-click photos, videos or folders and choose "Compress with Fotarka". In Windows 11 it is under "Show more options".
+
+**Watch prediction** shows how the compressor predicts a photo or video. It replays a recording of the real work and never changes the result.
+Files that are packed with a general method have no view.
+
+## Look at packed photos
+
+Double-click a `.fka` file in Explorer or in the window. It is restored in a temporary folder and opens in your viewer.
+
+- The arrow keys go through the whole folder, and the next photos are prepared in advance. This needs Windows 10 1809 or later and an NTFS disk; otherwise only the photo you opened is restored.
+- "Quick preview" shows the JPEG that the camera put in the RAW file, which opens at once. Photos without one, such as DNG from the Sigma fp, always open in full.
+- Explorer can show thumbnails of `.fka` files, but not of videos.
+- Opened photos are read-only copies, and are removed after the viewer closes.
+
+## Use them in other programs
+
+Drag `.fka` files or folders from Explorer, or from the list in Fotarka, onto Lightroom, Photoshop or another program. They are restored first, and the program gets the restored files.
+Small text next to the mouse shows how far it is; click it to stop.
+
+- Restored files are kept in a folder named `Fotarka cache` next to the packed files. Don't delete them while a program uses them. If you did, drag the packed files again: they come back in the same place.
+- Files in the cache that were changed, by Lightroom for example, are never overwritten.
+- **Tools > Cache manager** shows how much these copies take, and deletes the ones you choose.
+- Options, "Other programs" sets the place of the cache and the list of programs.
+- A small helper, `fotarka-drag.exe`, waits in the background for this. A program that was started as administrator doesn't accept files from normal programs; Windows forbids it.
+
+## Lightroom Classic
+
+Install the plug-in with **Tools > Lightroom plug-in**. It archives chosen photos and brings them back, while ratings, keywords and edits stay in the catalog.
+
+> [!WARNING]
+> Lightroom calls archived photos missing. Don't let "Synchronize Folder" remove missing photos from the catalog, or their edits are lost.
+
+- Archived photos are in the collection "Archived (Fotarka)".
+- Bringing photos back keeps their `.fka` files. Delete those yourself if you don't want both.
+- Photos that look damaged keep their original.
+- It was tested with JPEG, TIFF and PNG, not yet with RAW photos.
+
+## Keep the archive healthy
+
+**Check integrity** tests `.fka` files without writing anything.
+
+**Repair data** is on by default. Every new `.fka` gets a little extra, less than 2%, with which small damage by a bad disk or copy is put right completely.
+
+- A damaged file still opens and restores. **Tools > Repair damaged .fka files** also mends the file itself.
+- It covers a damaged stretch of roughly half a percent of the file. More than that is refused, never guessed.
+- A `.fka` that lost a little of its end, or got something extra behind it, is repaired too. What was behind it is kept in a `.rest` file.
+- **Tools > Add repair data to older files** does this for files that don't have it.
+
+Only Fotarka can open `.fka` files, so keep a copy of the setup with your archive. The source code is free too.
+
+## Backup to a server or drive
+
+![The backup window](backup-dark.png)
+
+**Tools > Backup to a server or drive** copies a folder to a network drive, a server or another disk, and shows what is missing, different or damaged there.
+
+| Button | What it does |
+|---|---|
+| Back up now | Copies what is missing there |
+| Copy to the backup | Copies only the missing files that you choose |
+| Compare | Shows the differences, quickly, by size and date |
+| Check every byte | Reads all files on both sides, and tests the `.fka` files |
+| Bring back | Copies files that are only on the backup to this computer |
+| Replace with the good one | Replaces a damaged or older file, after you say yes |
+
+What it promises:
+
+- Your files are never deleted or overwritten. A file that must make place for a good one moves to the folder `Fotarka replaced`.
+- A copy gets its name only after it was read back and is the same as the original, which is read twice too.
+- Damaged `.fka` files are not copied as if they were good. They are named, so that you can repair them.
+- If two files differ, it says which one is good when it can tell: by the checksums in `.fka` files, or by those from when the backup was made.
+- It stops when the server goes away, when there is not enough space, or when the backup is suddenly empty.
+
+It doesn't start by itself. One backup is not enough for things you can't replace: keep another copy in another place, and use "Check every byte" now and then.
+
+## Free up space
+
+**Tools > Free up space** tests that every original is packed and restores exactly, then asks, and moves the originals to the Recycle Bin. The space is free when you empty it.
+
+- Originals that look damaged are named first.
+- Drives without a Recycle Bin, such as network drives and memory cards, are left alone.
+- Lightroom shows photos as missing when their originals are gone. For photos in a catalog, use the plug-in instead.
+
+## Scheduled work
+
+**Tools > Schedule and watched folders** checks archives or packs new photos every day, week or month, and watched folders every hour too.
+
+> [!WARNING]
+> Fotarka is not signed yet, and creating a planned task is something that malware does too. On one computer Microsoft Defender moved `Fotarka.exe` to its quarantine right after
+> the first task was made (`Behavior:Win32/Persistence.A!ml`). Photos and `.fka` files were not touched, but the program was gone. This is not solved. Everything else works without planned tasks.
+
+- You need to be signed in to Windows. On a laptop, planned work waits until it is plugged in, unless you allow the battery.
+- You only see a message when something is wrong. Every run leaves a report in `%APPDATA%\Fotarka\reports`.
+- Watched folders can copy the packed files to a second place. Every copy is read again and compared.
+
+## See what you save
+
+| Tools menu | What it shows |
+|---|---|
+| What isn't packed yet | How much of a folder is packed, how much isn't, and roughly what you could still save |
+| Estimate the savings | What a folder would give, by packing a few files of every kind |
+| Statistics | What you saved per camera, kind and month, and for every file |
+| Test with your own photos | Whether files of your cameras come back identical, and how small they get. Your files are only read |
+
+[All measurements](savings.md) are in their own document.
+
+## Command line
+
+Choose "fka on the command line" in the setup, or use `fka.exe` from its folder.
+
+```powershell
+fka pack D:\Photos\2026              # makes a .fka next to every photo and video
+fka pack -o E:\Archive D:\Photos     # saves them in another folder, with the same subfolders
+fka check E:\Archive                 # restores in memory and compares the checksums
+fka check --quick E:\Archive         # much faster: only reads files that have repair data
+fka unpack -o D:\Restored E:\Archive # restores the exact files
+fka repair E:\Archive                # mends small damage
+fka compare D:\Photos                # are they packed, and does that restore exactly these files?
+fka estimate D:\Photos               # packs a few files to see how much would be saved
+```
+
+`--threads N` sets the processor threads (0 = all), `--low` gives way to other programs, `--skip` leaves out files that are done, `--no-repair` packs without repair data,
+and `--types arw,jpg` takes only these kinds from folders. Run `fka` without arguments for all of it.
+
+## Options
+
+- **Options...** sets the viewer, previews, thumbnails, processor use, disk space, the kinds of files to take from folders, and light or dark colours.
+- They also apply to double-clicking a `.fka` in Explorer.
+- If you move the program to another folder, set the viewer again.
+- **Tools > Look for a new version** opens the download page in your browser. Fotarka itself never goes online.
+- **Screen readers:** buttons, lists, fields and messages have names, and nearly everything works with the keyboard. This was tested with the interfaces that NVDA, JAWS and Narrator use,
+  not yet by somebody who depends on one. Please tell us what is missing.
+
+## Speed
+
+Measured on a computer with 16 threads:
+
+| Files | Pack | Restore |
+|---|---|---|
+| RED R3D, 500 MB | about 1 minute | about 30 seconds |
+| RED R3D, 3.5 GB | about 5 minutes | about 2 minutes |
+| HAP and ProRes, 1 GB | about 80 seconds | about 40 seconds |
+| H.264 and H.265, 200 MB | about 2 minutes | about 45 seconds |
+| PNG, 73 MB | 14 seconds | |
+
+- Files that end in `.ts` are taken only if they are videos, because source code often has this name. `.mod` videos are not taken from folders; name the file on the command line.
+- HAP Alpha, HAP Q and interlaced ProRes are packed with a general method.
+
+## Where things are kept
+
+| What | Where |
+|---|---|
+| Options | `%APPDATA%\Fotarka\settings.txt` |
+| Reports of scheduled work | `%APPDATA%\Fotarka\reports` |
+| Errors of the window | `%APPDATA%\Fotarka\errors.txt` |
+| Photos you opened | `%TEMP%\Fotarka View` |
+| Files restored for other programs | `Fotarka cache` next to the packed files, or the place you chose |
+
+## Coming from ARW Packer
+
+ARW Packer (v0.1 to v0.13) was the name before 1.0.
+
+- Files that end in `.arwz` keep working in the same way. **Tools > Rename .arwz files to .fka** gives them the new ending if you like; only the name changes.
+- ARW Packer v0.13 can open new files after you rename them from `.fka` to `.arwz`. So can v0.11 and v0.12, if the files were packed without repair data.
+- The first time, Fotarka takes over the options, statistics and planned work. ARW Packer itself stays installed until you remove it.
+- An existing `ARWZ cache` folder stays in use, because Lightroom knows the photos by their place in it.

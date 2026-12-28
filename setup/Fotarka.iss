@@ -1,5 +1,5 @@
 ﻿; Inno Setup 6 script. Build: ISCC.exe "Fotarka.iss"
-#define Version "1.1.2"
+#define Version "1.2.0"
 ; Where build.ps1 puts the finished program.
 #define Program "..\dist\Fotarka"
 [Setup]
@@ -59,6 +59,7 @@ Source: "{#Program}\_internal\*"; DestDir: "{app}\_internal"; Flags: ignoreversi
 Source: "{#Program}\fka.exe"; DestDir: "{app}\cli"; Flags: ignoreversion
 Source: "{#Program}\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Program}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Program}\docs\*"; DestDir: "{app}\docs"; Flags: ignoreversion
 Source: "{#Program}\licenses\*"; DestDir: "{app}\licenses"; Flags: ignoreversion
 
 [Icons]

@@ -116,6 +116,7 @@ class Window(tk.Toplevel):
         f = ttk.Frame(parent)
         f.pack(fill="both", expand=True, pady=6)
         t = ttk.Treeview(f, columns=[c for c, _ in columns], height=height, selectmode=mode)
+        t.access_name = first[0]
         t.heading("#0", text=first[0], anchor="w")
         t.column("#0", width=first[1])
         for c, width in columns:
@@ -350,12 +351,14 @@ class Statistics(Window):
         self.chart.pack(fill="x", pady=4)
         self.chart.bind("<Configure>", lambda e: self.draw())
         book = ttk.Notebook(self.body)
+        book.access_name = "Statistics"
         book.pack(fill="both", expand=True)
         self.tables = {}
         for name in ("Cameras", "Kinds of files", "Months"):
             f = ttk.Frame(book)
             book.add(f, text=name)
             self.tables[name] = self.table(f, (("Files", 70), ("Before", 100), ("After", 100), ("Saved", 100), ("Size left", 80)), ("", 280), 7)
+            self.tables[name].access_name = name
         f = ttk.Frame(book)
         book.add(f, text="Files")
         r = ttk.Frame(f)

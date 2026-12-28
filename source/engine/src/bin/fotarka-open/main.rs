@@ -242,6 +242,12 @@ fn register(s: &Settings) -> Result<(), String> {
         }
     }
     set(&format!("{class}\\shell\\restore"), "Restore the original here")?;
+    // Windows itself gives "Open" no icon.
+    let icon = me.parent().and_then(|p| p.parent()).map(|p| p.join("Fotarka.exe")).filter(|p| p.exists()).unwrap_or_else(|| me.clone()).display().to_string();
+    let mut own = vec!["restore"];
+    if s.viewer != "off" { own.extend(["full", "quick"]) }
+    if s.menu { own.extend(["check", "repair"]) }
+    for key in own { set_name(&format!("{class}\\shell\\{key}"), Some("Icon"), &icon)? }
     set(&format!("{class}\\shell\\restore\\command"), &format!("\"{}\" unpack \"%1\"", packer.display()))?;
     for e in PACKED { set(&format!("Software\\Classes\\.{e}"), TYPE)?; }
     unsafe { SHChangeNotify(0x0800_0000, 0, std::ptr::null(), std::ptr::null()) }

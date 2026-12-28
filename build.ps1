@@ -14,6 +14,7 @@ foreach ($f in "fka.exe", "fotarka-open.exe", "fotarka-drag.exe", "fotarka_thumb
 Push-Location $source
 try { & $Python -m PyInstaller -y --clean --log-level WARN --distpath (Join-Path $root "dist") --workpath (Join-Path $root "build") build.spec; Test-Last "PyInstaller" } finally { Pop-Location }
 Copy-Item (Join-Path $source "fka.exe"), (Join-Path $root "README.md"), (Join-Path $root "LICENSE") $out
+Copy-Item -Recurse -Force (Join-Path $root "docs") $out
 
 # The licenses of what is packed along.
 $to = (New-Item -ItemType Directory -Force (Join-Path $out "licenses")).FullName

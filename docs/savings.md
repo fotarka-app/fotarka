@@ -1,0 +1,67 @@
+# What it saves
+
+Measured in December 2026 with version 1.2.0 on about 1,300 files: 380 RAW photos of 289 cameras from [raw.pixls.us](https://raw.pixls.us),
+499 photos and videos from one person's phones and cameras, and pictures and videos made from real camera files and
+[public test clips](https://media.xiph.org/video/derf/). Every file that was packed was restored and compared: all were identical.
+
+"Size left" is what remains: 45% means that a 50 MB photo becomes 22 MB. It includes the repair data. "Mostly" leaves out the best and the worst files.
+
+## RAW photos
+
+| Files | Size left, mostly | Typical | Files tested |
+|---|---|---|---|
+| Sony ARW, uncompressed | 30 to 53% | 45% | 9 cameras, and over 2,000 photos of one person |
+| Sony ARW, compressed | 63 to 88% | 72% | 19 |
+| Sony ARW, lossless compressed | 77 to 92% | 90% | 4 |
+| Nikon NEF, uncompressed | 48 to 64% | 56% | 8 |
+| Nikon NEF, lossless compressed | 73 to 81% | 76% | 8 |
+| Nikon NEF, lossy compressed or high efficiency | 82 to 100% | 90% | 15 |
+| Canon CR2 | 71 to 94% | 81% | 13 |
+| Canon CR2, sRAW and mRAW | 92 to 100% | 94% | 16 |
+| Canon CR3 | left as they are, with rare exceptions | 100% | 27 |
+| Fujifilm RAF, uncompressed | 49 to 89% | 52% | 9 |
+| Fujifilm RAF, compressed (lossless or lossy) | left as they are | 100% | 22 |
+| Panasonic RW2 | 93 to 100% | 100% | 14 |
+| Olympus and OM System ORF, ORI | 81 to 100%; OM System is left as it is | 100% | 16 |
+| Pentax PEF | 85 to 97% | 94% | 12 |
+| Samsung SRW | 73 to 100% | 100% | 11 |
+| Hasselblad, Phase One, Leaf (3FR, FFF, IIQ, MOS) | 81 to 100%: most are left as they are | 100% | 19 |
+| DNG of phones | 25 to 87%: uncompressed ones about 35%, others about 85% | 40% | 26 |
+| DNG of drones and action cameras | 31 to 76% | 38% | 15 |
+| DNG of Leica | 47 to 85% | 64% | 15 |
+| DNG of Pentax and Ricoh | 47 to 81% | 77% | 12 |
+| DNG that is already compressed (one person's photos) | 89 to 92% | 90% | 30 |
+
+## Pictures and videos
+
+| Files | Size left, mostly | Typical | Files tested |
+|---|---|---|---|
+| JPEG | 66 to 82% | 78% | 291, straight from cameras and phones |
+| JPEG, progressive | 80 to 90% | 88% | 16 |
+| PNG | 35 to 79% | 65% | 96 |
+| TIFF, BMP, TGA, PPM without compression | 17 to 36% | 28% | 16 pictures, 4 formats |
+| TIFF with LZW, with ZIP | 23 to 43%, 38 to 56% | 36%, 49% | 16 each |
+| DPX, EXR | 12 to 31% | 21%, 28% | 16 each |
+| GIF | 47 to 88%; some small ones are left as they are | 64% | 34 |
+| HEIC, WebP, AVIF, JPEG 2000 | mostly left as they are | 100% | 124 |
+| H.264 videos of phones and others (MOV, MP4) | 86 to 96% | 93% | 62 |
+| H.265 videos of phones (MOV, MP4) | 92 to 95% | 93% | 22 |
+| H.264 and H.265 with very high quality settings | left as they are | 100% | 8 (made with ffmpeg) |
+| Apple ProRes: Proxy, LT, 422, HQ, 4444 | 56 to 84% | 68, 75, 78, 82, 82% | 4 clips each (made with ffmpeg) |
+| Motion JPEG (AVI) | 74 to 84% | 76% | 4 clips |
+| Video without compression (AVI, MOV) | 25 to 54% | 28% | 4 clips, 2 formats |
+| CineForm, DNxHR | 84 to 87%, 92 to 96% | 84%, 95% | 4 clips each |
+| VP9 | left as they are | 100% | 4 clips |
+
+## Older measurements
+
+Not measured again this time, so these numbers are from fewer files of earlier versions: RED R3D of KOMODO and V-RAPTOR about 80 to 83% (two clips), of older
+cameras about 88 to 100%; HAP videos about 32 to 56%, and 1 to 18% where much of the picture stands still; ProRes 4444 with still parts, as in animations, about 0.1 to 17%.
+DV, PSD, DDS, ICO, Radiance HDR and others are packed with a general method: it depends on the file. H.264 and H.265 with 4:4:4 colours and AV1 are left as they are.
+
+## Measure your own files
+
+- **Tools > Test with your own photos** packs copies, restores them, compares every byte, and shows the result per camera.
+- **Tools > Estimate the savings** packs a few files of every kind to see what a whole folder would give.
+
+"Copy the result" in the first one gives a text without names of files or folders. You are welcome to post it in an [issue](https://github.com/fotarka-app/fotarka/issues), above all for a camera that is not here.

@@ -2,16 +2,17 @@
 import glob, io, json, os, queue, re, subprocess, sys, tempfile, threading, time, tkinter as tk, traceback
 from tkinter import filedialog, messagebox, ttk
 from PIL import Image, ImageOps, ImageTk
-import dnd, jobs, options, plugin, style, tools, watch
+import access, backup, dnd, jobs, options, plugin, style, survey, tools, watch
 
 HERE = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
 EXE = os.path.join(HERE, "fka.exe")
 DRAGGER = os.path.join(HERE, "fotarka-drag.exe")
 OPENER = os.path.join(HERE, "fotarka-open.exe")
 HIDE = subprocess.CREATE_NO_WINDOW
-TITLE = "Fotarka 1.1.2"
+TITLE = "Fotarka 1.2.0"
 PHOTOS = (*options.RAWS, *options.KINDS["take_jpeg"], *options.KINDS["take_other"])
 VIDEOS = options.KINDS["take_video"]
+DOWNLOADS = "https://github.com/fotarka-app/fotarka/releases/latest"
 WHOLE = (*options.RAWS, *options.KINDS["take_jpeg"])  # these are finished when the work is stopped
 
 
@@ -97,6 +98,7 @@ class App:
         root.protocol("WM_DELETE_WINDOW", self.close)
         self.names, self.later, self.made, self.results, self.sorting, self.before_adding, self.work = {}, [], {}, {}, None, "", None  # added during work; photo -> its .fka; row -> (after, share); (column, falling)
         style.apply(root, self.set["theme"])
+        access.install(root)
         self.theme = self.set["theme"]
         bar = ttk.Frame(root, padding=8)
         bar.pack(fill="x")
@@ -110,10 +112,12 @@ class App:
         self.pause_button.pack(side="right", padx=(0, 6))
         more = ttk.Menubutton(bar, text="Tools")
         menu = tk.Menu(more, tearoff=False)
-        for item in (("Free up space: remove packed originals...", lambda: self.begin("compare")), ("Cache manager...", lambda: tools.Cache(root, EXE)), None,
-                             ("Estimate the savings...", self.estimate), ("Statistics...", lambda: tools.Statistics(root)), None,
+        for item in (("Free up space: remove packed originals...", lambda: self.begin("compare")), ("Backup to a server or drive...", lambda: backup.Backups(root, EXE)), ("Cache manager...", lambda: tools.Cache(root, EXE)), None,
+                             ("What isn't packed yet...", self.overview),
+                             ("Estimate the savings...", self.estimate), ("Statistics...", lambda: tools.Statistics(root)), ("Test with your own photos...", self.trial), None,
                              ("Repair damaged .fka files", lambda: self.begin("repair")), ("Add repair data to older files", lambda: self.begin("protect")), ("Rename .arwz files to .fka...", self.rename), None,
-                             ("Schedule and watched folders...", lambda: tools.Schedule(root, self.set)), ("Lightroom plug-in...", lambda: tools.Lightroom(root, HERE, jobs.command()[0]))):
+                             ("Schedule and watched folders...", lambda: tools.Schedule(root, self.set)), ("Lightroom plug-in...", lambda: tools.Lightroom(root, HERE, jobs.command()[0])), None,
+                             ("Look for a new version...", self.new_version)):
             menu.add_separator() if item is None else menu.add_command(label=item[0], command=item[1])
         more.configure(menu=menu)
         more.pack(side="left", padx=(8, 0))
@@ -157,6 +161,7 @@ class App:
         self.tree.configure(yscrollcommand=scroll.set)
         scroll.pack(side="right", fill="y")
         self.tree.pack(fill="both", expand=True)
+        self.tree.access_name = "Files"
         self.colours()
         self.tree.bind("<Button-3>", self.menu_at)
         for key in ("<App>", "<Shift-F10>"):
@@ -184,7 +189,9 @@ class App:
         self.status = tk.StringVar(value="Drop photos, videos, .fka files or folders here. Double-click one to view it, or drag it to another program. Originals stay as they are.")
         self.only_box = ttk.Checkbutton(bottom, text="Show only problems", variable=self.only, onvalue="1", offvalue="0", command=self.filter, state="disabled")
         self.only_box.pack(side="right", pady=(4, 0), padx=(12, 0))
-        ttk.Label(bottom, textvariable=self.status).pack(anchor="w", pady=(4, 0))
+        line = ttk.Label(bottom, textvariable=self.status)
+        line.live = True  # screen readers say what changes here
+        line.pack(anchor="w", pady=(4, 0))
         self.options_changed()
         dnd.accept_files(root, self.dropped.put)
         options.drag_helper(self.set, OPENER)
@@ -498,6 +505,18 @@ class App:
             messagebox.showinfo(TITLE, "Wait until the current work is done." if self.proc or self.adding else "Add some photos or videos first.")
         else:
             tools.Estimate(self.root, EXE, todo, str(options.count(self.set["threads"])))
+
+    def overview(self):
+        survey.Overview(self.root, EXE, self.set, self.folder.get().strip(), str(options.count(self.set["threads"])), self.add, self.last_folder())
+
+    def trial(self):
+        w = survey.Trial(self.root, EXE, self.set, str(options.count(self.set["threads"])))
+        w.version = TITLE
+
+    def new_version(self):
+        """Fotarka never goes online by itself. The browser shows the page."""
+        if messagebox.askyesno(TITLE, f"You have {TITLE}.\n\nOpen the download page in your browser, to see if there is a newer one? Fotarka itself doesn't go online.\n\n{DOWNLOADS}"):
+            os.startfile(DOWNLOADS)
 
     def add_files(self):
         self.add_from(filedialog.askopenfilenames(initialdir=self.last_folder(), filetypes=[("Photos and videos", " ".join("*" + e for e in (*PHOTOS, *VIDEOS, *options.PACKED)))]))

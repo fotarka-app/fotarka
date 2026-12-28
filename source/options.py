@@ -189,6 +189,7 @@ class Options(tk.Toplevel):
         self.resizable(False, False)
         self.transient(root)
         book = ttk.Notebook(self)
+        book.access_name = "Options"
         book.pack(padx=10, pady=10, fill="both")
 
         page = self.page(book, "Viewing")
@@ -196,6 +197,7 @@ class Options(tk.Toplevel):
         row = ttk.Frame(page)
         row.pack(fill="x", pady=2)
         self.program = ttk.Entry(row, textvariable=self.var("program"), width=46)
+        self.program.access_name = "Path of another program"
         self.program.pack(side="left", padx=(20, 6))
         self.browse = ttk.Button(row, text="Choose...", command=self.choose)
         self.browse.pack(side="left")
@@ -207,7 +209,9 @@ class Options(tk.Toplevel):
         self.row = ttk.Frame(page)
         self.row.pack(fill="x", padx=20)
         for name, text, low in (("ahead", "next photos", 0), ("behind", "previous photos", 0)):
-            ttk.Spinbox(self.row, textvariable=self.var(name), from_=low, to=5, width=3, state="readonly").pack(side="left")
+            s = ttk.Spinbox(self.row, textvariable=self.var(name), from_=low, to=5, width=3, state="readonly")
+            s.access_name = "Prepare: " + text
+            s.pack(side="left")
             ttk.Label(self.row, text=text).pack(side="left", padx=(4, 14))
         self.check(page, "thumbnails", "Show thumbnails of .fka files in Explorer", "Made from the camera's JPEG, without unpacking the RAW photo. Not for videos.")
 
@@ -256,6 +260,7 @@ class Options(tk.Toplevel):
         row = ttk.Frame(page)
         row.pack(fill="x", padx=20)
         self.cache = ttk.Entry(row, textvariable=self.var("drag_out"), width=46)
+        self.cache.access_name = "Folder for the cache"
         self.cache.pack(side="left", padx=(20, 6))
         self.cache_button = ttk.Button(row, text="Choose...", command=lambda: self.choose_folder("drag_out"))
         self.cache_button.pack(side="left")

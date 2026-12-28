@@ -10,7 +10,7 @@ use std::time::Instant;
 /// A line for whoever listens. If the window is gone, the work must end properly, not with a crash that leaves half a file.
 macro_rules! say { ($($a:tt)*) => {{ let _ = writeln!(std::io::stdout(), $($a)*); }} }
 
-const HELP: &str = "Fotarka 1.1.2 - packs photos and videos without losing anything
+const HELP: &str = "Fotarka 1.2.0 - packs photos and videos without losing anything
 
   fka pack    [-o folder] photos or folders...   makes photo.arw.fka files
   fka unpack  [-o folder] files or folders...    restores the exact files
@@ -589,7 +589,7 @@ fn main() {
         eprintln!("{}", r.err().unwrap_or_else(|| "There is no prediction view for this file: it is packed with a general method that doesn't know its pixels.".into()));
         std::process::exit(1);
     }
-    if !["pack", "unpack", "check", "cache", "repair", "protect", "compare", "estimate", "uncache"].contains(&mode.as_str()) || args.len() < 2 {
+    if !["pack", "unpack", "check", "cache", "repair", "protect", "compare", "estimate", "uncache", "camera"].contains(&mode.as_str()) || args.len() < 2 {
         say!("{HELP}");
         std::process::exit(if mode.is_empty() || mode == "--help" { 0 } else { 2 });
     }
@@ -661,6 +661,10 @@ fn main() {
     }
     std::panic::set_hook(Box::new(|_| {}));
     if mode == "estimate" { return estimate(&t, &list) }
+    if mode == "camera" { // for the window: which camera made these photos?
+        for (p, _) in &list { if !STOP.load(SeqCst) { say!("camera\t{}\t{}", p.display(), camera_of(p)) } }
+        return;
+    }
     // Every ARW photo gives 16 threads work, and small photos less. There is always more waiting than there are threads,
     // to fill the gaps while others are read, written or finished.
     let weight = |p: &Path| {
