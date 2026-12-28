@@ -9,7 +9,7 @@ class Plugin:
     def __init__(self, exe, what, paths):
         self.run, self.what, self.paths = jobs.Run(exe, dict(folders=[])), what, paths
         self.result = {p: "not done" for p in paths}
-        self.stopped, self.done, self.step = False, 0, ""
+        self.stopped, self.done, self.step, self.looks = False, 0, "", {}
         self.steps = 1 if what == "bring" else 2
 
     def stop(self):
@@ -18,6 +18,8 @@ class Plugin:
 
     def follow(self, mode, *args, files):
         for e in self.run.pack(mode, *args, files=files):
+            if e[0] == "look":
+                self.looks[e[1]] = e[2]
             if e[0] in ("ok", "skip", "keep", "fail", "mend"):
                 self.done += 1
                 yield e
@@ -40,7 +42,9 @@ class Plugin:
             return
         self.step, before, good = "Testing every packed file", tools.states(ready), []
         for e in self.follow("compare", "--bin", files=[(p, p) for p in ready]):
-            if e[0] == "ok":
+            if e[0] == "ok" and e[1] in self.looks:  # nobody is asked here, so it stays
+                self.result[e[1]] = f"packed, but the original looks damaged ({self.looks[e[1]]}), so it stays. Is there a good copy on the camera card?"
+            elif e[0] == "ok":
                 good.append(e[1])
             else:
                 self.result[e[1]] = e[2]

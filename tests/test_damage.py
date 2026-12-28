@@ -39,6 +39,8 @@ code, lines = fka("pack", "-o", out, src)
 said = {os.path.relpath(l[1], src): l[2] for l in lines if l[0] == "look"}
 names = set(os.listdir(src)) - {"good"}
 check("every damaged or empty original is named", names <= set(said), names - set(said))
+words = os.path.join("good", "small", "text.jpg")  # a text with the name of a photo
+check("that is no JPEG", said.pop(words, "") == "it is not a JPEG", said)
 check("nothing is said about good files", set(said) <= names, {k: v for k, v in said.items() if k not in names})
 check("empty files are called empty, and get no .fka", all("empty" in said[n] and not os.path.exists(os.path.join(out, "in", n + ".fka")) for n in ("empty.jpg", "empty.mp4")), said)
 check("that is no failure", code == 0 and not any(l[0] == "fail" for l in lines), [l for l in lines if l[0] == "fail"])

@@ -15,14 +15,25 @@ static PAUSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::ne
 
 pub fn paused() -> bool { PAUSED.load(std::sync::atomic::Ordering::Relaxed) }
 
-/// Work that has begun is finished, which takes a moment. Nothing new begins until this is called again.
+/// Work that has begun stops at the next place where it asks `stopped`. Nothing new begins until this is called again.
 pub fn pause(on: bool) {
     let _s = STATE.lock().unwrap();
     PAUSED.store(on, std::sync::atomic::Ordering::Relaxed);
     FREE.notify_all();
 }
 
-pub fn stopped() -> bool { STOP.load(std::sync::atomic::Ordering::Relaxed) }
+/// Long work asks this again and again. During a pause it waits here.
+pub fn stopped() -> bool {
+    hold();
+    STOP.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Waits as long as there is a pause, unless everything is stopped. Costs nothing otherwise.
+pub fn hold() {
+    if !paused() { return }
+    let mut s = STATE.lock().unwrap();
+    while paused() && !STOP.load(std::sync::atomic::Ordering::Relaxed) { s = FREE.wait(s).unwrap() }
+}
 
 static FREE: Condvar = Condvar::new();
 

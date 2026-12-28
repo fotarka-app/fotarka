@@ -10,7 +10,7 @@ use std::time::Instant;
 /// A line for whoever listens. If the window is gone, the work must end properly, not with a crash that leaves half a file.
 macro_rules! say { ($($a:tt)*) => {{ let _ = writeln!(std::io::stdout(), $($a)*); }} }
 
-const HELP: &str = "Fotarka 1.1.1 - packs photos and videos without losing anything
+const HELP: &str = "Fotarka 1.1.2 - packs photos and videos without losing anything
 
   fka pack    [-o folder] photos or folders...   makes photo.arw.fka files
   fka unpack  [-o folder] files or folders...    restores the exact files
@@ -246,6 +246,20 @@ fn pack_picture(t: &Tables, source: &Path, place: &Path) -> Result<(usize, usize
     Ok((data.len(), n, place.to_path_buf()))
 }
 
+/// Does this original look damaged, or is it something else than its name says? `read_all`: also for JPEG, which is read in full.
+fn damaged(source: &Path, read_all: bool) -> Option<&'static str> {
+    let mut f = fs::File::open(source).ok()?;
+    let size = f.metadata().ok()?.len();
+    look::other(&mut f, size, is_video(source), HEADLESS.iter().any(|e| has_ext(source, e))).or_else(|| {
+        let mut start = Vec::new();
+        f.seek(SeekFrom::Start(0)).ok()?;
+        (&mut f).take(16).read_to_end(&mut start).ok()?;
+        if !start.starts_with(&[0xFF, 0xD8]) { return look::wrong(&start, source.extension()?.to_str()?) }
+        if !read_all || size > 1 << 30 { return None }
+        look::jpeg(&fs::read(source).ok()?)
+    })
+}
+
 /// The original looks damaged. It is packed all the same, but this is said.
 fn notice(source: &Path, what: Option<&str>) { if let Some(w) = what { say!("look\t{}\t{w}", source.display()) } }
 
@@ -424,6 +438,8 @@ fn one(t: &Tables, mode: &str, source: &Path, relative: &Path, folder: Option<&P
         let r = one(t, "check", &place, &place, None);
         SHOWN.set(None);
         r.map_err(|e| if e == pool::STOPPED { e } else { format!("The packed file has a problem: {}", e.trim_start_matches(MEND)) })?;
+        // The last moment to fetch a good copy from the camera card.
+        notice(source, damaged(source, true));
         return Ok((n(source), n(&place), place));
     }
     if mode != "check" && mode != "cache" && place.exists() {
@@ -442,7 +458,7 @@ fn one(t: &Tables, mode: &str, source: &Path, relative: &Path, folder: Option<&P
     let jpeg = jpeg_name(source);
     if mode == "pack" {
         if size == 0 { notice(source, Some("it is empty (0 bytes)")); return Err(format!("{KEEP}empty file")) }
-        notice(source, fs::File::open(source).ok().and_then(|mut f| look::other(&mut f, size, is_video(source), HEADLESS.iter().any(|e| has_ext(source, e)))));
+        notice(source, damaged(source, false));
         if size > 1 << 30 || is_video(source) { return pack_blocks(t, source, &place) }
         if !(jpeg || is_raw(source)) { return pack_picture(t, source, &place) }
     } else {

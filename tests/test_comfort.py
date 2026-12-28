@@ -67,7 +67,7 @@ press("Check")
 app.add([p(2)])
 check("files dropped during work wait", app.later == [p(2)] and p(2) not in app.items and str(app.buttons[0]["state"]) == "normal")
 wait(), wait(lambda: p(2) in app.items, 5)
-check("and are added afterwards", p(2) in app.items and not app.later and "Done: 2 OK" in app.status.get(), app.status.get())
+check("and are added afterwards", p(2) in app.items and not app.later and ": 2 OK" in app.status.get(), app.status.get())
 
 # -- after Clear list
 app.clear()

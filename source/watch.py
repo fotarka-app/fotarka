@@ -2,6 +2,7 @@
 import bisect, os, struct, subprocess, tempfile, threading, time, tkinter as tk
 from tkinter import ttk
 from PIL import Image, ImageDraw, ImageTk
+import style
 
 TITLES = {None: ("The picture so far", "What was predicted", "Prediction error (stronger)", "Space each part needs"),
           0: ("The photo so far", "What was predicted", "Prediction error (stronger)", "Space each part needs"),
@@ -87,12 +88,16 @@ class Recording:
 
 class Watch(tk.Toplevel):
     """Plays recordings: of one photo, or of the photos that are being worked on."""
+    always_dark = True  # colours are judged better on dark ground
+
     def __init__(self, root, exe, threads):
         super().__init__(root, background="#16181c")
         self.exe, self.threads = exe, threads
         self.title("Prediction view")
         self.geometry("1240x820")
         self.minsize(860, 560)
+        self.update_idletasks()
+        style.title_bar(self, True)
         self.folder = tempfile.mkdtemp(prefix="fotarka_watch_")
         self.next = os.path.join(self.folder, "next.trace")
         self.rec = self.frame = self.failed = None

@@ -33,7 +33,7 @@ def apply(root, mode):
     if is_dark:
         s.configure(".", background=C["back"], foreground=C["text"], fieldbackground=C["field"], bordercolor=C["line"], lightcolor=C["back"], darkcolor=C["back"], troughcolor=C["field"],
                     insertcolor=C["text"], selectbackground=C["choice"], selectforeground="#ffffff", arrowcolor=C["text"], focuscolor=C["grey"])
-        s.map(".", foreground=[("disabled", "#74777e")])
+        s.map(".", background=[("disabled", C["back"])], foreground=[("disabled", "#74777e")])
         for name in ("TButton", "TMenubutton"):
             s.configure(name, background=C["button"], padding=(3, 3), relief="flat", borderwidth=1)
             s.map(name, background=[("disabled", C["back"]), ("active", C["over"])], foreground=[("disabled", "#74777e")])
@@ -52,7 +52,8 @@ def apply(root, mode):
         s.configure("TNotebook.Tab", background=C["back"], padding=(10, 4), bordercolor=C["line"], lightcolor=C["line"])
         s.map("TNotebook.Tab", background=[("selected", C["button"])], lightcolor=[("selected", C["line"])])
         s.configure("TProgressbar", background="#3fa45b", troughcolor=C["field"])
-        s.configure("Horizontal.TScale", background="#6b9fe0", troughcolor=C["field"])
+        s.configure("Horizontal.TScale", background="#6b9fe0", troughcolor=C["field"], gripcount=0, sliderlength=22)  # without lines it is one block
+        s.map("Horizontal.TScale", background=[("disabled", C["line"]), ("active", "#8ab4ea")])
         s.configure("Vertical.TScrollbar", background=C["button"], troughcolor=C["field"])
         s.map("Vertical.TScrollbar", background=[("disabled", C["field"]), ("active", C["over"])], arrowcolor=[("disabled", C["field"])])
     s.configure("Grey.TLabel", foreground=C["grey"])
@@ -66,10 +67,15 @@ def apply(root, mode):
     while todo:
         c = todo.pop()
         todo += c.winfo_children()
-        if c is root or isinstance(c, tk.Toplevel) and c.winfo_class() != "Menu" and not c.overrideredirect():
+        if c is root or isinstance(c, tk.Toplevel) and c.winfo_class() != "Menu" and not c.overrideredirect() and not getattr(c, "always_dark", False):
             paint(c)
         if hasattr(c, "recolour"):
             c.recolour()
+
+
+def title_bar(window, is_dark):
+    on = ctypes.c_int(is_dark)
+    ctypes.windll.dwmapi.DwmSetWindowAttribute(w.HWND(int(window.wm_frame(), 16)), 20, ctypes.byref(on), 4)
 
 
 def paint(window):
@@ -77,8 +83,7 @@ def paint(window):
     is_dark = C["back"] == DARK["back"]
     window.configure(background=C["back"] if is_dark else "SystemButtonFace")
     window.update_idletasks()
-    on = ctypes.c_int(is_dark)
-    ctypes.windll.dwmapi.DwmSetWindowAttribute(w.HWND(int(window.wm_frame(), 16)), 20, ctypes.byref(on), 4)
+    title_bar(window, is_dark)
     todo = list(window.winfo_children())
     while todo:
         c = todo.pop()

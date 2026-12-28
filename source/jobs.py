@@ -78,6 +78,15 @@ def schedule(job):
         os.unlink(name)
 
 
+def missing(job):
+    """What is gone of planned work, for the user. Nothing if all is there."""
+    if not os.path.exists(command()[0]):
+        return f"{command()[0]} is gone. Look in the history of your antivirus program."
+    if schtasks("/Query", "/TN", f"{GROUP}\\{job['id']}"):
+        return "Windows doesn't have this task any more. Your antivirus program may have removed it. Change and save it to plan it again."
+    return ""
+
+
 def unschedule(job):
     return schtasks("/Delete", "/F", "/TN", f"{GROUP}\\{job['id']}")
 

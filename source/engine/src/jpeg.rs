@@ -628,6 +628,7 @@ fn model<C: Coder, const AVX: bool>(c: &mut C, l: &Headers, blocks: &mut [&mut [
         let q: [f32; 64] = std::array::from_fn(|k| p.quant[k] as f32);
         let inverse: [f32; 64] = std::array::from_fn(|k| 1.0 / (WAVES[0][0] * q[k]));
         for y in 0..rows {
+            crate::pool::hold();
             let (now, up) = ((y & 1) * p.wide, (y + 1 & 1) * p.wide);
             for x in 0..p.wide {
                 let i = y * p.wide + x;

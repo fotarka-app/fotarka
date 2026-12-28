@@ -79,6 +79,7 @@ fn photo<C: Coder, const AVX: bool>(c: &mut C, t: &Tables, px: &mut [u16], s: Sh
     let show = watch::on();
     let light = if show { watch::light(max) } else { 0.0 };
     for y in 0..rows {
+        crate::pool::hold();
         let r0 = (y + TOP) * stride;
         for k in 0..M * ch { v[r0 + k] = v[r0 - stride + M * ch + k % ch] }
         let (er, eu) = ((y & 1) * stride, (!y & 1) * stride);
@@ -228,6 +229,7 @@ fn drawing<C: Coder, const AVX: bool>(c: &mut C, t: &Tables, px: &mut [u16], s: 
     let (mut from, mut long) = (0usize, 0usize);
     let show = watch::on();
     for y in 0..rows {
+        crate::pool::hold();
         let r0 = (y + TOP) * stride;
         for k in 0..M * ch { v[r0 + k] = v[r0 - stride + M * ch + k % ch] }
         for x in 0..width {

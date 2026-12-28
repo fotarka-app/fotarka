@@ -1,6 +1,6 @@
 """Fotarka: a window for fka.exe."""
 import glob, io, json, os, queue, re, subprocess, sys, tempfile, threading, time, tkinter as tk, traceback
-from tkinter import filedialog, font, messagebox, ttk
+from tkinter import filedialog, messagebox, ttk
 from PIL import Image, ImageOps, ImageTk
 import dnd, jobs, options, plugin, style, tools, watch
 
@@ -9,7 +9,7 @@ EXE = os.path.join(HERE, "fka.exe")
 DRAGGER = os.path.join(HERE, "fotarka-drag.exe")
 OPENER = os.path.join(HERE, "fotarka-open.exe")
 HIDE = subprocess.CREATE_NO_WINDOW
-TITLE = "Fotarka 1.1.1"
+TITLE = "Fotarka 1.1.2"
 PHOTOS = (*options.RAWS, *options.KINDS["take_jpeg"], *options.KINDS["take_other"])
 VIDEOS = options.KINDS["take_video"]
 WHOLE = (*options.RAWS, *options.KINDS["take_jpeg"])  # these are finished when the work is stopped
@@ -77,52 +77,6 @@ def tools_alive(pid):
     return code.value == 259 and os.path.basename(b.value).lower() in ("fotarka.exe", "python.exe", "pythonw.exe")
 
 
-class Tip:
-    """The whole text of a cell of the list, when it doesn't fit or tells of a problem."""
-    def __init__(self, app):
-        self.app, self.tree, self.cell, self.timer, self.box = app, app.tree, None, None, None
-        self.tree.bind("<Motion>", self.over, add=True)
-        for e in ("<Leave>", "<ButtonPress>", "<MouseWheel>", "<Key>"):
-            self.tree.bind(e, self.hide, add=True)
-
-    def over(self, e):
-        cell = (self.tree.identify_row(e.y), self.tree.identify_column(e.x))
-        if cell != self.cell:
-            self.hide()
-            self.cell = cell
-            if text := self.text(*cell):
-                self.timer = self.tree.after(400, self.show, text, e.x_root + 14, e.y_root + 18)
-
-    def text(self, row, column):
-        """Nothing if all of it can be read in the list."""
-        if not row or column not in ("#0", "#4"):
-            return ""
-        shown = self.tree.item(row, "text") if column == "#0" else self.tree.set(row, "state")
-        wide = font.nametofont("TkDefaultFont").measure(shown) + (30 + self.app.side if column == "#0" else 8)
-        if wide <= self.tree.column(column, "width") and not (column == "#4" and self.app.tags(row)):
-            return ""
-        return (self.app.path_of(row) or shown) if column == "#0" else shown
-
-    def show(self, text, x, y):
-        self.timer = None
-        self.box = tk.Toplevel(self.tree)
-        self.box.overrideredirect(True)
-        self.box.attributes("-topmost", True)
-        tk.Label(self.box, text=text, justify="left", wraplength=560, background=style.C["tip"], foreground=style.C["tip_text"], relief="solid", borderwidth=1, padx=6, pady=4).pack()
-        self.box.update_idletasks()
-        left, top, right, bottom = style.screen(x, y)
-        high = self.box.winfo_reqheight()
-        self.box.geometry(f"+{max(left, min(x, right - self.box.winfo_reqwidth() - 8))}+{y if y + high < bottom else max(top, y - high - 28)}")
-
-    def hide(self, _=None):
-        self.cell = None
-        if self.timer:
-            self.tree.after_cancel(self.timer)
-        if self.box:
-            self.box.destroy()
-        self.timer = self.box = None
-
-
 class App:
     def __init__(self, root):
         self.root, self.proc, self.closing = root, None, False
@@ -136,7 +90,8 @@ class App:
         self.order, self.problems, self.looks = [], {}, {}  # all rows, also hidden ones; path -> (tag, text); said about files in progress
         self.adding, self.waiting, self.after_adding, self.cancel, self.last = None, [], None, False, None
         self.only = tk.StringVar(value="0")  # the list shows only problems
-        root.report_callback_exception = self.trouble
+        root.report_callback_exception = self.trouble_here
+        self.telling = False
         root.title(TITLE)
         root.iconbitmap(default=os.path.join(HERE, "app.ico"))
         root.protocol("WM_DELETE_WINDOW", self.close)
@@ -215,7 +170,7 @@ class App:
         self.tree.bind("<Escape>", lambda e: self.tree.selection_set())
         self.tree.bind("<Control-a>", lambda e: self.tree.selection_set(self.tree.get_children()))
         self.tree.bind("<<TreeviewSelect>>", self.chosen_changed)
-        self.tip = Tip(self)
+        self.tip = tools.Tip(self.tree, self.tip_text)
         bottom = ttk.Frame(root, padding=8)
         bottom.pack(fill="x")
         self.name_buttons(9999)
@@ -234,6 +189,12 @@ class App:
         dnd.accept_files(root, self.dropped.put)
         options.drag_helper(self.set, OPENER)
         self.poll()
+
+    def tip_text(self, row, column):
+        """The path of a file, or all of its result. Nothing if it can be read in the list."""
+        if column == "#0":
+            return "" if self.tip.fits(row, column, 30 + self.side) else self.path_of(row) or self.tree.item(row, "text")
+        return "" if column != "#4" or self.tip.fits(row, column) and not self.tags(row) else self.tree.set(row, "state")
 
     # -- the window itself
     def place(self, wide, high):
@@ -419,6 +380,8 @@ class App:
                "state": lambda r: (0 if "bad" in self.tags(r) else 1 if "warn" in self.tags(r) else 2, self.tree.set(r, "state").split(" (")[0])}[column] if self.sorting else number
         self.order.sort(key=number)
         self.order.sort(key=key, reverse=falling)
+        if column in ("after", "ratio"):  # without a number: always at the end
+            self.order.sort(key=lambda r: self.results.get(r, (-1, -1))[column == "ratio"] < 0)
         self.lay()
 
     def menu_at(self, e):
@@ -537,11 +500,24 @@ class App:
             tools.Estimate(self.root, EXE, todo, str(options.count(self.set["threads"])))
 
     def add_files(self):
-        self.add(filedialog.askopenfilenames(filetypes=[("Photos and videos", " ".join("*" + e for e in (*PHOTOS, *VIDEOS, *options.PACKED)))]))
+        self.add_from(filedialog.askopenfilenames(initialdir=self.last_folder(), filetypes=[("Photos and videos", " ".join("*" + e for e in (*PHOTOS, *VIDEOS, *options.PACKED)))]))
 
     def add_folder(self):
-        if d := filedialog.askdirectory():
-            self.add([d])
+        if d := filedialog.askdirectory(initialdir=self.last_folder()):
+            self.add_from([d])
+
+    def last_folder(self):
+        """Where files were added from last time, also after a restart. None: Windows chooses."""
+        return self.set["last"] if os.path.isdir(self.set["last"]) else None
+
+    def add_from(self, paths):
+        if paths:
+            folder = os.path.normpath(paths[0])
+            folder = folder if os.path.isdir(folder) else os.path.dirname(folder)
+            if folder != self.set["last"]:
+                self.set["last"] = folder
+                self.keep()
+        self.add(paths)
 
     def choose(self):
         if d := filedialog.askdirectory():
@@ -862,6 +838,21 @@ class App:
         log_error()
         self.status.set(f"Something went wrong, but the program goes on. Details are in {os.path.join(options.FOLDER, 'errors.txt')}")
 
+    def trouble_here(self, *error):
+        """The same after a click. In another window than the main one, nobody would see the line at the bottom."""
+        self.trouble()
+        try:
+            w = self.root.grab_current() or self.root.focus_get()
+            w = w and w.winfo_toplevel()
+        except (tk.TclError, KeyError):  # a list or menu that tkinter doesn't know
+            w = None
+        if w and w is not self.root and not self.telling:
+            self.telling = True  # one message at a time
+            try:
+                messagebox.showerror(TITLE, f"Something went wrong: {error[1]}\n\nThe program goes on. Details are in {os.path.join(options.FOLDER, 'errors.txt')}", parent=w)
+            finally:
+                self.telling = False
+
     def poll(self):
         """Whatever goes wrong here, the next look comes: otherwise the window would stand still for ever."""
         try:
@@ -922,7 +913,7 @@ class App:
         elif e[0] in ("begin", "part", "healed", "look", "ok", "fail", "skip", "keep", "mend") and e[1] not in self.job:
             pass  # not a file of this work
         elif e[0] == "look":
-            self.looks[e[1]] = e[2] if self.mode == "repair" else "this file is empty (0 bytes)" if "empty" in e[2] else f"this {'video' if is_video(e[1]) else 'photo'} looks damaged: {e[2]}"
+            self.looks[e[1]] = e[2] if self.mode == "repair" else "this file is empty (0 bytes)" if "empty" in e[2] else e[2].replace("it is", "this is", 1) if e[2].startswith("it is not") else f"this {'video' if is_video(e[1]) else 'photo'} looks damaged: {e[2]}"
         elif e[0] == "begin":
             self.active.add(e[1])
             self.tree.set(self.items[e[1]][0], "state", "working...")
@@ -954,7 +945,7 @@ class App:
                 elif self.mode != "check" and self.mode != "repair":
                     self.results[row] = (b, -1)
                 if self.mode == "compare":
-                    self.matches.append((e[1], a, b, self.states.get(e[1])))
+                    self.matches.append((e[1], a, b, self.states.get(e[1]), look))
                 self.tree.item(row, values=(size(a), size(b) if self.mode not in ("check", "repair") else "", f"{100 * b / a:.1f}%" if self.mode in ("pack", "compare") else "",
                                             f"{word} ({e[4]} s)" + (f", but {look}" if look else "")), tags=("warn" if look else "good",))
             elif e[0] == "skip":
@@ -1000,11 +991,11 @@ class App:
                     tag, text = self.problems.get(p, ("", ""))
                     self.tree.item(row, values=(*self.tree.item(row, "values")[:3], "not done" + (f"; before: {text}" if text else "")), tags=(tag,) if tag else ())
             self.parts = {}
-            text = f"Done: {self.good} OK, {self.bad} failed" + (f", {self.skipped} already done" if self.skipped else "") + (f", {self.kept} left as they are" if self.kept else "") + (f", {left} not done" if left else "")
+            text = f"Done in {clock(time.time() - self.began - self.rest)}: {self.good} OK, {self.bad} failed" + (f", {self.skipped} already done" if self.skipped else "") + (f", {self.kept} left as they are" if self.kept else "") + (f", {left} not done" if left else "")
             if self.mode == "pack" and self.before:
                 text += f".  {size(self.before)} -> {size(self.after)} ({100 * self.after / self.before:.1f}%), saved {size(self.before - self.after)}"
             warned = self.fresh - self.bad
-            self.status.set(text + (f".  {warned} need{'s' if warned == 1 else ''} a look," if warned > 0 else "") + f"  in {clock(time.time() - self.began - self.rest)}")
+            self.status.set(text + (f".  {warned} need{'s' if warned == 1 else ''} a look" if warned > 0 else ""))
             if self.sorting:
                 self.arrange()
             if self.only.get() == "1":

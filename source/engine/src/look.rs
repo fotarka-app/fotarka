@@ -52,6 +52,21 @@ fn read(f: &mut (impl Read + Seek), at: u64, n: u64) -> Option<Vec<u8>> {
     Some(b)
 }
 
+/// Is a file of a well-known kind none of the pictures that we know at all? A wrong name for another picture is fine.
+pub fn wrong(start: &[u8], ext: &str) -> Option<&'static str> {
+    let what = match ext.to_ascii_lowercase().as_str() {
+        "jpg" | "jpeg" | "jpe" | "jfif" => "it is not a JPEG",
+        "png" => "it is not a PNG",
+        "tif" | "tiff" => "it is not a TIFF",
+        "gif" => "it is not a GIF",
+        "bmp" => "it is not a BMP",
+        _ => return None,
+    };
+    const KNOWN: [&[u8]; 20] = [&[0xFF, 0xD8], b"\x89PNG", b"GIF8", b"II", b"MM", b"BM", b"BA", b"RIFF", b"RIFX", b"8BPS", &[0xFF, 0x0A], b"\0\0\0\x0CJXL", b"\0\0\0\x0CjP", &[0xFF, 0x4F, 0xFF, 0x51],
+        &[0x76, 0x2F, 0x31, 1], b"SDPX", b"XPDS", b"#?", b"DDS ", b"qoif"];
+    (!start.is_empty() && !KNOWN.iter().any(|k| start.starts_with(k)) && start.get(4..8) != Some(b"ftyp")).then_some(what)
+}
+
 fn png(f: &mut (impl Read + Seek), size: u64) -> Option<&'static str> {
     let mut at = 8;
     for _ in 0..1_000_000 {

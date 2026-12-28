@@ -1,7 +1,7 @@
 """The windows of the Tools menu: free up space, cache, statistics, estimate, schedule and Lightroom."""
 import collections, ctypes, datetime, os, shutil, struct, subprocess, tempfile, threading, time, tkinter as tk
 from ctypes import wintypes as w
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, font, messagebox, ttk
 import jobs, options, style
 
 HIDE = subprocess.CREATE_NO_WINDOW
@@ -54,6 +54,46 @@ def states(paths):
         except OSError:
             pass
     return out
+
+
+class Tip:
+    """The whole text of a cell of a list, when it doesn't fit. `text` gives it for a row and a column, or nothing."""
+    def __init__(self, tree, text):
+        self.tree, self.text, self.cell, self.timer, self.box = tree, text, None, None, None
+        self.tree.bind("<Motion>", self.over, add=True)
+        for e in ("<Leave>", "<ButtonPress>", "<MouseWheel>", "<Key>"):
+            self.tree.bind(e, self.hide, add=True)
+
+    def over(self, e):
+        cell = (self.tree.identify_row(e.y), self.tree.identify_column(e.x))
+        if cell != self.cell:
+            self.hide()
+            self.cell = cell
+            if cell[0] and (text := self.text(*cell)):
+                self.timer = self.tree.after(400, self.show, text, e.x_root + 14, e.y_root + 18)
+
+    def fits(self, row, column, more=8):
+        shown = self.tree.item(row, "text") if column == "#0" else self.tree.set(row, column)
+        return font.nametofont("TkDefaultFont").measure(shown) + more <= self.tree.column(column, "width")
+
+    def show(self, text, x, y):
+        self.timer = None
+        self.box = tk.Toplevel(self.tree)
+        self.box.overrideredirect(True)
+        self.box.attributes("-topmost", True)
+        tk.Label(self.box, text=text, justify="left", wraplength=560, background=style.C["tip"], foreground=style.C["tip_text"], relief="solid", borderwidth=1, padx=6, pady=4).pack()
+        self.box.update_idletasks()
+        left, top, right, bottom = style.screen(x, y)
+        high = self.box.winfo_reqheight()
+        self.box.geometry(f"+{max(left, min(x, right - self.box.winfo_reqwidth() - 8))}+{y if y + high < bottom else max(top, y - high - 28)}")
+
+    def hide(self, _=None):
+        self.cell = None
+        if self.timer:
+            self.tree.after_cancel(self.timer)
+        if self.box:
+            self.box.destroy()
+        self.timer = self.box = None
 
 
 class Window(tk.Toplevel):
@@ -110,7 +150,7 @@ class Window(tk.Toplevel):
 
 
 def free_space(app, found, failed, kept=0):
-    """`found`: (path, bytes, packed bytes, state before the test) of originals that were just compared with what is packed."""
+    """`found`: (path, bytes, packed bytes, state before the test, what looks damaged) of originals that were just compared with what is packed."""
     here = [f for f in found if has_bin(f[0])]
     away = len(found) - len(here)
     if not here:
@@ -118,9 +158,11 @@ def free_space(app, found, failed, kept=0):
                             + (f"\n\n{kept} file(s) stay because they are not packed yet, or because there is nothing to win. The list says which." if kept else "")
                             + (f"\n\n{away} file(s) are on a drive without a Recycle Bin. They are left alone." if away else ""))
         return []
-    total = sum(f[1] for f in here)
+    total, hurt = sum(f[1] for f in here), [f"{os.path.basename(f[0])}: {f[4]}" for f in here if f[4]]
     if not messagebox.askyesno("Free up space", f"{len(here)} original(s), {size(total)}, are packed, and restoring gives exactly the same files. This was just tested.\n\n"
-                               f"Move these originals to the Recycle Bin? The .fka files take {size(sum(f[2] for f in here))}. The space is free when you empty the Recycle Bin."
+                               + (f"BUT {len(hurt)} of these originals look{'s' if len(hurt) == 1 else ''} damaged, and restoring gives the same damaged file. If the camera card or a backup still has a good copy, fetch it first:\n"
+                                  + "\n".join(hurt[:8]) + (f"\n... and {len(hurt) - 8} more" if len(hurt) > 8 else "") + "\n\n" if hurt else "")
+                               + f"Move these originals to the Recycle Bin? The .fka files take {size(sum(f[2] for f in here))}. The space is free when you empty the Recycle Bin."
                                + (f"\n\n{failed} other file(s) stay: they are not the same as what is packed, or their .fka has a problem." if failed else "")
                                + (f"\n\n{kept} other file(s) stay: they are not packed yet, or there is nothing to win." if kept else "")
                                + (f"\n\n{away} file(s) on drives without a Recycle Bin stay too." if away else "")
@@ -326,6 +368,7 @@ class Statistics(Window):
         self.found.pack(side="left", padx=6)
         ttk.Button(r, text="Forget the chosen files...", command=self.forget).pack(side="right")
         self.list = self.table(f, (("Packed on", 130), ("Before", 90), ("After", 90), ("Size left", 75)), ("File", 380), 6)
+        self.tip = Tip(self.list, lambda row, column: self.known[row] if column == "#0" else "")
         self.known, self.all = {}, []
         r = self.row()
         ttk.Button(r, text="Add a folder with .fka files...", command=self.search).pack(side="left")
@@ -374,7 +417,7 @@ class Statistics(Window):
         self.list.delete(*self.list.get_children())
         self.known = {}
         for x in h[:self.MOST]:
-            row = self.list.insert("", "end", text=x[5], values=(datetime.datetime.fromtimestamp(x[0]).strftime("%Y-%m-%d %H:%M"), size(x[1]), size(x[2]), f"{100 * x[2] / x[1]:.1f}%" if x[1] else ""))
+            row = self.list.insert("", "end", text=f"{os.path.basename(x[5])}   ({os.path.dirname(x[5])})", values=(datetime.datetime.fromtimestamp(x[0]).strftime("%Y-%m-%d %H:%M"), size(x[1]), size(x[2]), f"{100 * x[2] / x[1]:.1f}%" if x[1] else ""))
             self.known[row] = x[5]
         self.found.configure(text=f"{len(h)} files" + (f", the newest {self.MOST} are shown" if len(h) > self.MOST else ""))
 
@@ -479,7 +522,11 @@ class Schedule(Window):
         self.values = values
         self.note("Windows starts this work by itself, also when this window is closed, as long as you are signed in. If the computer was off, it is done as soon as possible after. "
                   "You are only told when something is wrong. A laptop that runs on its battery waits, unless you allow it for that line.")
-        self.tree = self.table(self.body, (("Last time", 300),), ("What", 640), 8, "browse")
+        self.tree = self.table(self.body, (("Folders", 320), ("Last time", 290)), ("What", 330), 8, "browse")
+        for c in ("Folders", "Last time"):  # words, not numbers
+            self.tree.heading(c, anchor="w")
+            self.tree.column(c, anchor="w", stretch=True)
+        self.tip = Tip(self.tree, self.tip_text)
         self.tree.bind("<Double-1>", lambda e: self.edit())
         r = self.row()
         for text, do in (("New integrity check...", lambda: self.edit("check")), ("New watched folder...", lambda: self.edit("pack")), ("Change...", self.edit), ("Run now", self.now),
@@ -488,6 +535,15 @@ class Schedule(Window):
         ttk.Button(r, text="Close", command=self.destroy).pack(side="right")
         self.jobs = []
         self.show()
+        self.look_after()
+
+    def look_after(self, wait=300):
+        """Is all planned work really there? An antivirus program may take it away some time after it was planned."""
+        self.after(wait, lambda: self.later(lambda: [(j, e) for j in jobs.load() if (e := jobs.missing(j))], self.tell))
+
+    def tell(self, bad):
+        if bad:
+            messagebox.showwarning("Schedule", "This planned work can't run:\n\n" + "\n".join(f"{jobs.text(j)}: {e}" for j, e in bad[:5]), parent=self)
 
     def show(self):
         if not self.winfo_exists():
@@ -497,9 +553,14 @@ class Schedule(Window):
             chosen, self.jobs = self.tree.selection(), now
             self.tree.delete(*self.tree.get_children())
             for j in now:
-                self.tree.insert("", "end", iid=j["id"], text=f"{jobs.text(j)}: {', '.join(j['folders'])}", values=(j["last"] or "not yet",))
+                self.tree.insert("", "end", iid=j["id"], text=jobs.text(j), values=(", ".join(j["folders"]), j["last"] or "not yet"))
             self.tree.selection_set([c for c in chosen if self.tree.exists(c)])
         self.after(1500, self.show)
+
+    def tip_text(self, row, column):
+        if self.tip.fits(row, column, 30 if column == "#0" else 8):
+            return ""
+        return self.tree.item(row, "text") if column == "#0" else "\n".join(next(j["folders"] for j in self.jobs if j["id"] == row)) if column == "#1" else self.tree.set(row, column)
 
     def chosen(self):
         j = next((j for j in self.jobs if j["id"] in self.tree.selection()), None)
@@ -514,7 +575,13 @@ class Schedule(Window):
     def now(self):
         if j := self.chosen():
             exe, script = jobs.command()
-            subprocess.Popen(f'"{exe}" {script}--job {j["id"]}')
+            try:
+                if error := jobs.missing(j):
+                    raise OSError(error)
+                subprocess.Popen(f'"{exe}" {script}--job {j["id"]}')
+            except OSError as e:
+                messagebox.showerror("Schedule", f"This can't be started: {e}", parent=self)
+                return
             messagebox.showinfo("Schedule", "It has started and works in the background. The result appears here.", parent=self)
 
     def report(self):
@@ -622,12 +689,19 @@ class Edit(tk.Toplevel):
         if not j["folders"]:
             messagebox.showwarning("Schedule", "Add a folder first.", parent=self)
             return
-        if error := jobs.schedule(j):
+        if not jobs.load() and not messagebox.askyesno("Schedule", "Your antivirus program may object to this.\n\nFotarka is not signed yet, and planning work is something that malware does too. On one computer Microsoft Defender "
+                                                       "moved Fotarka.exe to its quarantine right after this step. Photos and .fka files were not touched, but Fotarka didn't start any more.\n\nPlan it anyway?", parent=self, icon="warning", default="no"):
+            return
+        error = jobs.schedule(j)
+        if not error and (error := jobs.missing(j)):
+            jobs.unschedule(j)
+        if error:
             messagebox.showerror("Schedule", f"Windows can't plan this: {error}", parent=self)
             return
         jobs.save([x for x in jobs.load() if x["id"] != j["id"]] + [j])
         self.destroy()
         self.parent.show()
+        self.parent.look_after(30000)
 
 
 # -- Lightroom

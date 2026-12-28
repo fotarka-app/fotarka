@@ -358,6 +358,7 @@ pub fn inflate(d: &[u8], most: usize) -> Option<(Vec<u8>, usize)> {
     let mut out: Vec<u8> = Vec::with_capacity((d.len() * 4).min(most));
     let (mut a, mut b) = (Vec::new(), Vec::new());
     loop {
+        crate::pool::hold();
         r.fill();
         let (last, kind) = (r.get(1) == 1, r.get(2));
         match kind {
@@ -430,6 +431,7 @@ pub fn code<C: Coder>(c: &mut C, raw: &[u8], packed: &[u8], way: Way, window: us
         *old
     };
     loop {
+        crate::pool::hold();
         r.fill();
         let last = flag(c, &mut n.kind[8], !C::DECODES && r.get(1) == 1);
         let kind = tree(c, &mut n.kind[16 + 4 * kind_before..], 2, if C::DECODES { 0 } else { r.get(2) });

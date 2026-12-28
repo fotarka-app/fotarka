@@ -12,7 +12,7 @@ Lossless archive for photos and videos on Windows. Files get smaller, and restor
 
 Needs 64-bit Windows 10 or 11.
 
-1. Download `Fotarka-Setup-1.1.1.exe` from [Releases](../../releases).
+1. Download `Fotarka-Setup-1.1.2.exe` from [Releases](../../releases).
 2. Run it. The setup is not signed, so Windows may warn about an unknown publisher: choose "More info", then "Run anyway".
 3. Choose what you want: opening `.fka` files with a double-click, dragging them into other programs, a desktop icon,
    and `fka` on the command line.
@@ -51,7 +51,7 @@ Needs 64-bit Windows 10 or 11.
    Add `-NoSetup` to leave out the setup.
 
 The program is then in `dist\Fotarka` (start `Fotarka.exe`), and the setup in `setup`. The engine uses no other Rust packages.
-The tests are `python tests/test_engine.py`, `test_damage.py`, `test_window.py`, `test_problems.py`, `test_comfort.py`, `test_corners.py` and `test_second.py`. They make their own pictures, and videos if `ffmpeg` is there.
+The tests are `python tests/test_engine.py`, `test_damage.py`, `test_window.py`, `test_problems.py`, `test_comfort.py`, `test_corners.py` and `test_second.py`, `test_third.py`, `test_lists.py`. They make their own pictures, and videos if `ffmpeg` is there.
 `source/logo` has the logo as an editable vector file.
 
 ![The Fotarka window](docs/window.png)
@@ -126,6 +126,10 @@ The tests are `python tests/test_engine.py`, `test_damage.py`, `test_window.py`,
   `%APPDATA%\Fotarka\reports`.
 - **Watched folders** (same window): new photos are packed every hour, day, week or month, and copied to a second place such as a
   server if you like. Every copy is read again and compared. Originals stay. Planned work needs you to be signed in to Windows.
+- **Planned work and antivirus programs:** Fotarka is not signed yet, and creating a planned task is something that malware does too.
+  On one computer Microsoft Defender moved `Fotarka.exe` to its quarantine right after the first task was made
+  (`Behavior:Win32/Persistence.A!ml`). Photos and `.fka` files were not touched, but the program was gone. Until this is solved, you may prefer
+  to check and pack by hand. Everything else works without planned tasks.
 - **Free up space** (Tools): tests that every original is packed and restores exactly, then asks, then moves the originals to the
   Recycle Bin. The space is free when you empty it. Drives without a Recycle Bin (network, memory cards) are left alone.
 - **Lightroom plug-in** (Tools > Lightroom plug-in, Lightroom Classic): archive chosen photos, and bring them back, while ratings, keywords and

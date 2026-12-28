@@ -16,7 +16,7 @@ def gains():
                 ratio[f] = os.path.getsize(os.path.join(folder, f)) / os.path.getsize(os.path.join(src, f[:-4]))
         check(f"small files {name}: never above 97%", all(r < .97 for r in ratio.values()), {f: f"{r:.1%}" for f, r in ratio.items() if r >= .97})
         check(f"small files {name}: some do get smaller", len(ratio) >= 3, ratio)
-        check(f"small files {name}: every file is reported", code == 0 and {l[0] for l in lines} <= {"start", "part", "begin", "ok", "keep", "end"} and sum(l[0] in ("ok", "keep") for l in lines) == len(os.listdir(src)), lines)
+        check(f"small files {name}: every file is reported", code == 0 and {l[0] for l in lines} <= {"start", "part", "begin", "ok", "keep", "end", "look"} and [os.path.basename(l[1]) for l in lines if l[0] == "look"] == ["text.jpg"] and sum(l[0] in ("ok", "keep") for l in lines) == len(os.listdir(src)), lines)
         back = os.path.join(WORK, "small back" + "".join(flags))
         fka("unpack", "-o", back, out)
         same = [sha(os.path.join(folder, f)) == sha(os.path.join(src, f)) for folder, _, files in os.walk(back) for f in files]
