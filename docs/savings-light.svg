@@ -1,5 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 362" width="820" height="362" role="img" aria-label="Typical size left after packing">
-<rect width="820" height="362" rx="8" fill="#ffffff"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 392" width="820" height="392" role="img" aria-label="Typical size left after packing">
+<rect width="820" height="392" rx="8" fill="#ffffff"/>
 <text x="20" y="30" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="16" font-weight="600" fill="#191919">Typical size left after packing</text>
 <text x="20" y="51" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" fill="#666666">The full bar is the original file. Shorter is better.</text>
 <text x="238" y="86" text-anchor="end" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" fill="#191919">Sony ARW, uncompressed</text>
@@ -10,32 +10,36 @@
 <rect x="250" y="104" width="500" height="16" rx="4" fill="#ececec"/>
 <path d="M250 104h256a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-256z" fill="#257de0"/>
 <text x="760" y="116" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="600" fill="#191919">52%</text>
-<text x="238" y="146" text-anchor="end" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" fill="#191919">Nikon NEF, uncompressed</text>
+<text x="238" y="146" text-anchor="end" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" fill="#191919">Hasselblad 3FR, uncompressed</text>
 <rect x="250" y="134" width="500" height="16" rx="4" fill="#ececec"/>
-<path d="M250 134h276a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-276z" fill="#257de0"/>
-<text x="760" y="146" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="600" fill="#191919">56%</text>
-<text x="238" y="176" text-anchor="end" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" fill="#191919">Leica DNG</text>
+<path d="M250 134h261a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-261z" fill="#257de0"/>
+<text x="760" y="146" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="600" fill="#191919">53%</text>
+<text x="238" y="176" text-anchor="end" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" fill="#191919">Nikon NEF, uncompressed</text>
 <rect x="250" y="164" width="500" height="16" rx="4" fill="#ececec"/>
-<path d="M250 164h316a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-316z" fill="#257de0"/>
-<text x="760" y="176" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="600" fill="#191919">64%</text>
-<text x="238" y="206" text-anchor="end" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" fill="#191919">Sony ARW, compressed</text>
+<path d="M250 164h276a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-276z" fill="#257de0"/>
+<text x="760" y="176" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="600" fill="#191919">56%</text>
+<text x="238" y="206" text-anchor="end" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" fill="#191919">Leica DNG</text>
 <rect x="250" y="194" width="500" height="16" rx="4" fill="#ececec"/>
-<path d="M250 194h356a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-356z" fill="#257de0"/>
-<text x="760" y="206" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="600" fill="#191919">72%</text>
-<text x="238" y="236" text-anchor="end" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" fill="#191919">Nikon NEF, lossless compressed</text>
+<path d="M250 194h316a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-316z" fill="#257de0"/>
+<text x="760" y="206" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="600" fill="#191919">64%</text>
+<text x="238" y="236" text-anchor="end" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" fill="#191919">Sony ARW, compressed</text>
 <rect x="250" y="224" width="500" height="16" rx="4" fill="#ececec"/>
-<path d="M250 224h376a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-376z" fill="#257de0"/>
-<text x="760" y="236" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="600" fill="#191919">76%</text>
-<text x="238" y="266" text-anchor="end" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" fill="#191919">JPEG</text>
+<path d="M250 224h356a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-356z" fill="#257de0"/>
+<text x="760" y="236" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="600" fill="#191919">72%</text>
+<text x="238" y="266" text-anchor="end" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" fill="#191919">Nikon NEF, lossless compressed</text>
 <rect x="250" y="254" width="500" height="16" rx="4" fill="#ececec"/>
-<path d="M250 254h386a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-386z" fill="#257de0"/>
-<text x="760" y="266" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="600" fill="#191919">78%</text>
-<text x="238" y="296" text-anchor="end" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" fill="#191919">Canon CR2</text>
+<path d="M250 254h376a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-376z" fill="#257de0"/>
+<text x="760" y="266" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="600" fill="#191919">76%</text>
+<text x="238" y="296" text-anchor="end" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" fill="#191919">JPEG</text>
 <rect x="250" y="284" width="500" height="16" rx="4" fill="#ececec"/>
-<path d="M250 284h401a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-401z" fill="#257de0"/>
-<text x="760" y="296" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="600" fill="#191919">81%</text>
-<text x="238" y="326" text-anchor="end" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" fill="#191919">Phone videos, H.264 and H.265</text>
+<path d="M250 284h386a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-386z" fill="#257de0"/>
+<text x="760" y="296" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="600" fill="#191919">78%</text>
+<text x="238" y="326" text-anchor="end" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" fill="#191919">Canon CR2</text>
 <rect x="250" y="314" width="500" height="16" rx="4" fill="#ececec"/>
-<path d="M250 314h461a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-461z" fill="#257de0"/>
-<text x="760" y="326" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="600" fill="#191919">93%</text>
+<path d="M250 314h401a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-401z" fill="#257de0"/>
+<text x="760" y="326" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="600" fill="#191919">81%</text>
+<text x="238" y="356" text-anchor="end" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" fill="#191919">Phone videos, H.264 and H.265</text>
+<rect x="250" y="344" width="500" height="16" rx="4" fill="#ececec"/>
+<path d="M250 344h461a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-461z" fill="#257de0"/>
+<text x="760" y="356" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="600" fill="#191919">93%</text>
 </svg>
