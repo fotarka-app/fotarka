@@ -224,7 +224,7 @@ class Run:
                         todo.append((p, place))
         good = before = after = 0
         if todo:
-            for e in self.pack("pack", *([] if self.values["repair"] == "1" else ["--no-repair"]), *(["-o", out] if out else []), files=todo):
+            for e in self.pack("pack", *options.pack_choices(self.values), *(["-o", out] if out else []), files=todo):
                 if e[0] == "ok":
                     good, before, after = good + 1, before + int(e[2]), after + int(e[3])
                     packed.append((e[5], next(b for a, b in todo if a == e[1]) + options.PACKED[0]))

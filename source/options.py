@@ -47,7 +47,7 @@ RUN = r"Software\Microsoft\Windows\CurrentVersion\Run"
 PROGRAMS = "lightroom.exe; lightroomcc.exe; photoshop.exe; bridge.exe; resolve.exe; adobe premiere pro.exe; afterfx.exe; captureone.exe; darktable.exe; dxo photolab.exe; affinity photo 2.exe"
 DEFAULTS = dict(viewer="", program="", quick="0", folder="1", ahead="1", behind="0", view_threads="0", threads="", low="1", space_gb="3",
                 thumbnails="", pack_low="1", skip="1", remember="1", out="", list_size="0", watch="0",
-                drag_out="", cache="beside", explorer_drag="1", startup="0", drag_programs=PROGRAMS, take_jpeg="1", take_other="1", take_video="1", repair="1", offer_free="0", menu="1", theme="auto", window="", last="")
+                drag_out="", cache="beside", explorer_drag="1", startup="0", drag_programs=PROGRAMS, take_jpeg="1", take_other="1", take_video="1", repair="1", smallest="0", offer_free="0", menu="1", theme="auto", window="", last="")
 RAWS = (".arw", ".arq", ".sr2", ".srf", ".dng", ".nef", ".nrw", ".cr2", ".cr3", ".crw", ".raf", ".orf", ".rw2",
         ".rwl", ".raw", ".pef", ".srw", ".3fr", ".fff", ".iiq", ".mos", ".mef", ".mrw", ".erf", ".kdc", ".dcr",
         ".k25", ".gpr", ".x3f")
@@ -205,8 +205,13 @@ def kinds(v):
     return (*RAWS, *PACKED, *(e for k, ends in KINDS.items() if v[k] == "1" for e in ends))
 
 
+def pack_choices(v):
+    """What the packed files are like. For fka pack only."""
+    return ([] if v["repair"] == "1" else ["--no-repair"]) + (["--smallest"] if v["smallest"] == "1" else [])
+
+
 def pack_arguments(v):
-    return ["--threads", str(count(v["threads"]))] + (["--low"] if v["pack_low"] == "1" else []) + (["--skip"] if v["skip"] == "1" else []) + ([] if v["repair"] == "1" else ["--no-repair"])
+    return ["--threads", str(count(v["threads"]))] + (["--low"] if v["pack_low"] == "1" else []) + (["--skip"] if v["skip"] == "1" else []) + pack_choices(v)
 
 
 class Options(tk.Toplevel):
@@ -268,6 +273,7 @@ class Options(tk.Toplevel):
                   "smaller, but take long; R3D gets 16 to 20% smaller, PNG and HAP often half, and ProRes 20% to much more.").pack(anchor="w", padx=20)
         self.check(page, "skip", "Leave out files that are already done", "Off: they are reported as failed. Existing files are never overwritten either way.")
         self.check(page, "repair", "Add repair data", "Small damage by a bad disk or copy can then be put right completely. Takes about 1.8% of the .fka file. Versions before 0.13 can't open these files.")
+        self.check(page, "smallest", "Smallest files for H.264 and H.265 videos", "Only 0.1 to 0.3% smaller, but takes about 1.4 times as long. Off: versions before 1.4 can't open the packed videos.")
         self.check(page, "offer_free", "Afterwards, offer to move the originals to the Recycle Bin", "Every packed file is tested once more first, and you are asked before anything is removed.")
         self.check(page, "remember", "Remember the \"Save in\" folder")
         self.check(page, "watch", "Open the prediction view when work starts", "Shows how photos and videos are predicted while they are compressed. Takes a little processor time.")

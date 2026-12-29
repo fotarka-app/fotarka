@@ -60,8 +60,9 @@ impl Model for Nothing {
     fn plain(&mut self, _: &mut [u8]) {}
 }
 
-pub struct Real<C: Coder, const AVX: bool> { pub c: C, t: Tables, head: Net<1>, on: Net<1>, last: Net<2>, size: Net<2>, tiny: Net<1>, text: Net<1> }
-impl<C: Coder, const AVX: bool> Real<C, AVX> {
+/// `G`: eights of predictions for the numbers of the pictures. 2 is the method of v0.13 to v1.3 (now "smallest"), 1 is faster.
+pub struct Real<C: Coder, const AVX: bool, const G: usize> { pub c: C, t: Tables, head: Net<1>, on: Net<1>, last: Net<G>, size: Net<G>, tiny: Net<1>, text: Net<1> }
+impl<C: Coder, const AVX: bool, const G: usize> Real<C, AVX, G> {
     pub fn new(c: C) -> Self { Real { c, t: Tables::new(), head: Net::new(SETS, SETS, 14, 0.004, 250), on: Net::new(8, 64, 12, 0.003, 400), last: Net::new(16, 64, 14, 0.003, 400), size: Net::new(512, 1024, 14, 0.002, 1000), tiny: Net::new(16, 64, 12, 0.003, 400), text: Net::new(2, 2, 10, 0.006, 120) } }
     #[inline(always)]
     fn head(&self, s: usize, c: [i32; 4]) -> [[u32; 8]; 1] {
@@ -74,7 +75,10 @@ fn last(i: &Wide, l: &[i32; 1024]) -> ((u8, u8), u8) {
     for g in crate::hevc::groups(i.log, i.scan).iter().rev() { for k in order.iter().rev() { if l[crate::hevc::at(*g, *k)] != 0 { return (*g, *k) } } }
     ((0, 0), 0)
 }
-impl<C: Coder, const AVX: bool> Model for Real<C, AVX> {
+/// The first `G` of the two eights. The compiler leaves out the work for the other.
+#[inline(always)]
+fn some<const G: usize>(h: [[u32; 8]; 2]) -> [[u32; 8]; G] { std::array::from_fn(|g| h[g]) }
+impl<C: Coder, const AVX: bool, const G: usize> Model for Real<C, AVX, G> {
     const REAL: bool = true;
     fn bits(&self) -> f64 { self.c.bits() }
     fn even(&mut self, v: u32, bits: u32) -> u32 { self.c.uniform(v, 1 << bits) }
@@ -103,108 +107,10 @@ impl<C: Coder, const AVX: bool> Model for Real<C, AVX> {
     }
     #[inline(never)]
     fn wide(&mut self, i: &Wide, p: Planes, l: &mut [i32; 1024]) {
-        let n = 1usize << i.log;
-        let cc = (i.c > 0) as usize;
-        let kind = i.log as i32 * 8 + cc as i32 * 4 + i.kind as i32 + 256 * i.scan as i32 + 1024 * i.skip as i32;
-        let k0 = kind * 4 + i.slice as i32;
-        let get = |d: &[u8], ok: bool, back: usize, o: usize| if ok { d[p.at + o - back] as u32 } else { 0 };
-        // the last number: its column and row
-        let (mut x, mut y) = (0, 0);
-        if !C::DECODES { let (g, k) = last(i, l); let o = crate::hevc::at(g, k); (x, y) = (o & 31, o >> 5) }
-        let sizes = [i.a as i32 * 32 + i.b as i32, i.o as i32];
-        let mut at = [0usize; 2];
-        { for part in 0..2 {
-            let v = [x, y][part];
-            let class = if v < 2 { v as u32 } else { 32 - (v as u32).leading_zeros() }; // 0, 1, 2-3, 4-7, 8-15, 16-31
-            let q = part as i32 * 40 + if part > 0 { at[0] as i32 + 1 } else { 0 };
-            let qs = part as i32 * 8 + if part > 0 { 32 - (at[0] as u32).leading_zeros() as i32 } else { 0 };
-            let h = self.last.place([[hash([k0, q]), hash([k0, q, sizes[0], 1]), hash([k0, qs, sizes[1], 2]), hash([k0, qs, i.mode as i32, 3]), hash([k0, q, i.qp, 4]), hash([k0, qs, i.a as i32, i.o as i32, 5]), hash([k0, qs, i.b as i32, i.o as i32, 6]), hash([k0, qs, sizes[0], sizes[1], 7])],
-                [hash([k0, q, i.mode as i32 / 3, 8]), hash([k0, qs, i.qp, i.o as i32, 9]), hash([kind, qs, 10]), hash([i.log as i32, q, 11]), hash([k0, qs, (i.a + i.b) as i32, 12]), hash([k0, q, i.o as i32, 13]), hash([k0, qs, i.a as i32, i.mode as i32, 14]), hash([k0, qs, i.b as i32, i.mode as i32, 15])]]);
-            let most = i.log;
-            let mut c = 0;
-            while c < most && self.last.bit::<C, AVX>(&mut self.c, &self.t, part * 2 + cc, i.log as usize * 4 + i.kind as usize, &h, c as usize, class > c) { c += 1 }
-            let mut r = if c > 0 { 1 } else { 0 };
-            for b in (0..c.saturating_sub(1)).rev() {
-                let q = (c * 64 + r) as i32 * 2 + part as i32;
-                let h = self.tiny.place([[hash([k0, q]), hash([k0, q, sizes[0], 1]), hash([k0, q, sizes[1], 2]), hash([k0, q, i.mode as i32, 3]), hash([k0, q, at[0] as i32, 4]), hash([kind, q, i.qp, 5]), hash([q, 6]), hash([k0, q, i.a as i32, 7])]]);
-                r = r << 1 | self.tiny.bit::<C, AVX>(&mut self.c, &self.t, cc, i.log as usize, &h, b as usize, v as u32 >> b & 1 > 0) as u32;
-            }
-            at[part] = r as usize;
-        } };
-        (x, y) = (at[0], at[1]);
-        let gs = crate::hevc::groups(i.log, i.scan);
-        let order = &crate::hevc::ORDER4[i.scan];
-        let lg = gs.iter().position(|g| (g.0 as usize, g.1 as usize) == (x >> 2, y >> 2)).unwrap_or(0);
-        let lk = order.iter().position(|k| *k as usize == (y & 3) * 4 + (x & 3)).unwrap_or(0);
-        let mut a = [0u8; 36 * 36]; // sizes of the numbers known so far
-        let (mut total, mut seen, mut prev) = (0u32, 0i32, 0u32);
-        let ld = lg as i32 * 16 + lk as i32;
-        for g in (0..=lg).rev() {
-            let (gx, gy) = (gs[g].0 as usize * 4, gs[g].1 as usize * 4);
-            let mut infer = false;
-            if g < lg && g > 0 {
-                let sum = |d: &[u8], ok: bool, back: usize| if ok { let mut s = 0; for j in 0..4 { for q in 0..4 { s += d[p.at + (gy + j) * p.w + gx + q - back] as u32 } } s } else { 0 };
-                let (sl, st, sp) = (sum(p.mine, i.sa, n), sum(p.mine, i.sb, n * p.w), sum(p.old, i.so, 0));
-                let so = if i.c == 2 { let mut s = 0; for j in 0..4 { for q in 0..4 { s += p.other[p.at + (gy + j) * p.w + gx + q] as u32 } } s } else { 0 };
-                let r: u32 = (0..4).map(|j| a[(gy + j) * 36 + gx + 4] as u32 + a[(gy + 4) * 36 + gx + j] as u32).sum();
-                let gp = kind * 64 + g as i32;
-                let h = self.on.place([[hash([gp, level(r)]), hash([gp, level(sl), level(st), 1]), hash([gp, level(sp), level(r), 2]), hash([gp, sizes[0], 3]), hash([gp, level(so), level(r), 4]), hash([gp, i.qp, level(r), 5]), hash([gp, ld, 6]), hash([gp, i.mode as i32, level(total), 7])]]);
-                let some = (0..16).any(|k| l[crate::hevc::at(gs[g], order[k])] != 0);
-                if !self.on.bit::<C, AVX>(&mut self.c, &self.t, 6 + cc, i.log as usize, &h, 0, some) { continue }
-                infer = true;
-            }
-            let end = if g == lg { lk + 1 } else { 16 };
-            let (mut top, mut low, mut count) = (0, 0, 0);
-            let mut places = [0usize; 16];
-            for k in (0..end).rev() {
-                let o = crate::hevc::at(gs[g], order[k]);
-                let (x, y) = (o & 31, o >> 5);
-                let e = y * 36 + x;
-                let (r, d, dx, rr, dd) = (a[e + 1] as u32, a[e + 36] as u32, a[e + 37] as u32, a[e + 2] as u32, a[e + 72] as u32);
-                let q = y * p.w + x;
-                let (nl, nt, np) = (get(p.mine, i.sa, n, q), get(p.mine, i.sb, n * p.w, q), get(p.old, i.so, 0, q));
-                let no = if i.c == 2 { p.other[p.at + q] as u32 } else { 0 };
-                let around = |d: &[u8], ok: bool, back: usize| if ok { let b = p.at + q - back; 2 * d[b] as u32 + if x + 1 < n { d[b + 1] as u32 } else { 0 } + if y + 1 < n { d[b + p.w] as u32 } else { 0 } + if x > 0 { d[b - 1] as u32 } else { 0 } + if y > 0 { d[b - p.w] as u32 } else { 0 } } else { 0 };
-                let (wl, wt, wp) = (around(p.mine, i.sa, n), around(p.mine, i.sb, n * p.w), around(p.old, i.so, 0));
-                let wide = 2 * (r + d) + dx + rr + dd;
-                let first = g == lg && k == lk;
-                let place = if n <= 8 { (y * 8 + x) as i32 } else { let m = (x + y) as i32; 64 + m.min(24) + if x < 2 { 32 } else { 0 } + if y < 2 { 64 } else { 0 } };
-                let kp = (kind * 256 + place) * 2 + first as i32;
-                let h = self.size.place([[hash([kp, level(wide), i.slice as i32]), hash([kp, sizes[0], 1]), hash([kp, level(wp), level(r + d), 2]), hash([kp, level(wl + wt + wp), level(wide), 3]), hash([kp, i.qp, level(wide), 4]), hash([kp, ld, seen.min(12), 5]),
-                        hash([kind, first as i32, r.min(15) as i32, d.min(15) as i32, dx.min(7) as i32, 6]), hash([kp, i.mode as i32, level(total), 7])],
-                    [hash([kp, nl.min(9) as i32, nt.min(9) as i32, 8]), hash([kp, np.min(9) as i32, level(wp), 9]), hash([kp, sizes[1], level(total), 10]), hash([kp, sizes[1], sizes[0] / 32, 11]), hash([kp, level(no), level(wide), 12]), hash([kp, prev.min(6) as i32, count, level(wide), 13]), hash([kp, i.o as i32, level(wide), 14]), hash([kp, level(wl + wt), level(wide), 15])]]);
-                let must = first || k == 0 && infer && count == 0;
-                let set = (i.log as usize - 2) * 2 + cc;
-                let set = set * 32 + if n == 4 { y * 4 + x } else { (x + y).min(31) };
-                let set2 = (cc * 11 + level(wide).min(10) as usize) * 11 + level(wl + wt + wp).min(10) as usize;
-                let v = l[o].unsigned_abs();
-                let mut m = must as u32;
-                if !must { m = self.size.bit::<C, AVX>(&mut self.c, &self.t, set, set2, &h, 0, v > 0) as u32 }
-                if m > 0 {
-                    {
-                        while m < 14 && self.size.bit::<C, AVX>(&mut self.c, &self.t, set, set2, &h, m as usize, v > m) { m += 1 }
-                        if m == 14 {
-                            let x = v.wrapping_sub(14);
-                            let mut e = 0;
-                            while e < 20 && self.c.bit(x.wrapping_add(1) >> (e + 1) > 0, 30000) { e += 1 }
-                            m = 13 + (1 << e) + self.c.uniform(x.wrapping_add(1).wrapping_sub(1 << e) & ((1 << e) - 1), 1 << e);
-                        }
-                    };
-                    if count == 0 { top = k }
-                    low = k;
-                    places[count as usize] = o;
-                    count += 1;
-                    seen += 1;
-                }
-                if C::DECODES { l[o] = m as i32 }
-                total += m;
-                prev = m;
-                a[e] = m.min(200) as u8;
-                p.mine[p.at + q] = m.min(255) as u8;
-            }
-            let hidden = i.hide && top - low > 3;
-            { for &o in &places[..count as usize - hidden as usize] { if self.c.bit(l[o] < 0, 32768) { if C::DECODES { l[o] = -l[o] } } } };
-        }
+        #[cfg(target_arch = "x86_64")]
+        // SAFETY: AVX is only true after a check of the processor.
+        if AVX { return unsafe { self.wide_quick(i, p, l) } }
+        self.wide_any(i, p, l)
     }
     #[inline(never)]
     fn flag(&mut self, set: usize, c: [i32; 4], v: bool) -> bool { let p = self.head(set, c); self.head.bit::<C, AVX>(&mut self.c, &self.t, set, set, &p, 0, v) }
@@ -264,6 +170,128 @@ impl<C: Coder, const AVX: bool> Model for Real<C, AVX> {
     }
     #[inline(never)]
     fn block(&mut self, i: &Info, near: &Near, l: &mut [i32; 64]) {
+        #[cfg(target_arch = "x86_64")]
+        // SAFETY: AVX is only true after a check of the processor.
+        if AVX { return unsafe { self.block_quick(i, near, l) } }
+        self.block_any(i, near, l)
+    }
+    fn plain(&mut self, d: &mut [u8]) { for b in d { *b = self.c.uniform(*b as u32, 256) as u8 } }
+}
+
+impl<C: Coder, const AVX: bool, const G: usize> Real<C, AVX, G> {
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2,bmi1,bmi2,lzcnt")]
+    unsafe fn wide_quick(&mut self, i: &Wide, p: Planes, l: &mut [i32; 1024]) { self.wide_any(i, p, l) }
+    #[inline(always)]
+    fn wide_any(&mut self, i: &Wide, p: Planes, l: &mut [i32; 1024]) {
+        let n = 1usize << i.log;
+        let cc = (i.c > 0) as usize;
+        let kind = i.log as i32 * 8 + cc as i32 * 4 + i.kind as i32 + 256 * i.scan as i32 + 1024 * i.skip as i32;
+        let k0 = kind * 4 + i.slice as i32;
+        let get = |d: &[u8], ok: bool, back: usize, o: usize| if ok { d[p.at + o - back] as u32 } else { 0 };
+        // the last number: its column and row
+        let (mut x, mut y) = (0, 0);
+        if !C::DECODES { let (g, k) = last(i, l); let o = crate::hevc::at(g, k); (x, y) = (o & 31, o >> 5) }
+        let sizes = [i.a as i32 * 32 + i.b as i32, i.o as i32];
+        let mut at = [0usize; 2];
+        { for part in 0..2 {
+            let v = [x, y][part];
+            let class = if v < 2 { v as u32 } else { 32 - (v as u32).leading_zeros() }; // 0, 1, 2-3, 4-7, 8-15, 16-31
+            let q = part as i32 * 40 + if part > 0 { at[0] as i32 + 1 } else { 0 };
+            let qs = part as i32 * 8 + if part > 0 { 32 - (at[0] as u32).leading_zeros() as i32 } else { 0 };
+            let h = self.last.place(some([[hash([k0, q]), hash([k0, q, sizes[0], 1]), hash([k0, qs, sizes[1], 2]), hash([k0, qs, i.mode as i32, 3]), hash([k0, q, i.qp, 4]), hash([k0, qs, i.a as i32, i.o as i32, 5]), hash([k0, qs, i.b as i32, i.o as i32, 6]), hash([k0, qs, sizes[0], sizes[1], 7])],
+                [hash([k0, q, i.mode as i32 / 3, 8]), hash([k0, qs, i.qp, i.o as i32, 9]), hash([kind, qs, 10]), hash([i.log as i32, q, 11]), hash([k0, qs, (i.a + i.b) as i32, 12]), hash([k0, q, i.o as i32, 13]), hash([k0, qs, i.a as i32, i.mode as i32, 14]), hash([k0, qs, i.b as i32, i.mode as i32, 15])]]));
+            let most = i.log;
+            let mut c = 0;
+            while c < most && self.last.bit::<C, AVX>(&mut self.c, &self.t, part * 2 + cc, i.log as usize * 4 + i.kind as usize, &h, c as usize, class > c) { c += 1 }
+            let mut r = if c > 0 { 1 } else { 0 };
+            for b in (0..c.saturating_sub(1)).rev() {
+                let q = (c * 64 + r) as i32 * 2 + part as i32;
+                let h = self.tiny.place([[hash([k0, q]), hash([k0, q, sizes[0], 1]), hash([k0, q, sizes[1], 2]), hash([k0, q, i.mode as i32, 3]), hash([k0, q, at[0] as i32, 4]), hash([kind, q, i.qp, 5]), hash([q, 6]), hash([k0, q, i.a as i32, 7])]]);
+                r = r << 1 | self.tiny.bit::<C, AVX>(&mut self.c, &self.t, cc, i.log as usize, &h, b as usize, v as u32 >> b & 1 > 0) as u32;
+            }
+            at[part] = r as usize;
+        } };
+        (x, y) = (at[0], at[1]);
+        let gs = crate::hevc::groups(i.log, i.scan);
+        let order = &crate::hevc::ORDER4[i.scan];
+        let lg = gs.iter().position(|g| (g.0 as usize, g.1 as usize) == (x >> 2, y >> 2)).unwrap_or(0);
+        let lk = order.iter().position(|k| *k as usize == (y & 3) * 4 + (x & 3)).unwrap_or(0);
+        let mut a = [0u8; 36 * 36]; // sizes of the numbers known so far
+        let (mut total, mut seen, mut prev) = (0u32, 0i32, 0u32);
+        let ld = lg as i32 * 16 + lk as i32;
+        for g in (0..=lg).rev() {
+            let (gx, gy) = (gs[g].0 as usize * 4, gs[g].1 as usize * 4);
+            let mut infer = false;
+            if g < lg && g > 0 {
+                let sum = |d: &[u8], ok: bool, back: usize| if ok { let mut s = 0; for j in 0..4 { for q in 0..4 { s += d[p.at + (gy + j) * p.w + gx + q - back] as u32 } } s } else { 0 };
+                let (sl, st, sp) = (sum(p.mine, i.sa, n), sum(p.mine, i.sb, n * p.w), sum(p.old, i.so, 0));
+                let so = if i.c == 2 { let mut s = 0; for j in 0..4 { for q in 0..4 { s += p.other[p.at + (gy + j) * p.w + gx + q] as u32 } } s } else { 0 };
+                let r: u32 = (0..4).map(|j| a[(gy + j) * 36 + gx + 4] as u32 + a[(gy + 4) * 36 + gx + j] as u32).sum();
+                let gp = kind * 64 + g as i32;
+                let h = self.on.place([[hash([gp, level(r)]), hash([gp, level(sl), level(st), 1]), hash([gp, level(sp), level(r), 2]), hash([gp, sizes[0], 3]), hash([gp, level(so), level(r), 4]), hash([gp, i.qp, level(r), 5]), hash([gp, ld, 6]), hash([gp, i.mode as i32, level(total), 7])]]);
+                let some = (0..16).any(|k| l[crate::hevc::at(gs[g], order[k])] != 0);
+                if !self.on.bit::<C, AVX>(&mut self.c, &self.t, 6 + cc, i.log as usize, &h, 0, some) { continue }
+                infer = true;
+            }
+            let end = if g == lg { lk + 1 } else { 16 };
+            let (mut top, mut low, mut count) = (0, 0, 0);
+            let mut places = [0usize; 16];
+            for k in (0..end).rev() {
+                let o = crate::hevc::at(gs[g], order[k]);
+                let (x, y) = (o & 31, o >> 5);
+                let e = y * 36 + x;
+                let (r, d, dx, rr, dd) = (a[e + 1] as u32, a[e + 36] as u32, a[e + 37] as u32, a[e + 2] as u32, a[e + 72] as u32);
+                let q = y * p.w + x;
+                let (nl, nt, np) = (get(p.mine, i.sa, n, q), get(p.mine, i.sb, n * p.w, q), get(p.old, i.so, 0, q));
+                let no = if i.c == 2 { p.other[p.at + q] as u32 } else { 0 };
+                let around = |d: &[u8], ok: bool, back: usize| if ok { let b = p.at + q - back; 2 * d[b] as u32 + if x + 1 < n { d[b + 1] as u32 } else { 0 } + if y + 1 < n { d[b + p.w] as u32 } else { 0 } + if x > 0 { d[b - 1] as u32 } else { 0 } + if y > 0 { d[b - p.w] as u32 } else { 0 } } else { 0 };
+                let (wl, wt, wp) = (around(p.mine, i.sa, n), around(p.mine, i.sb, n * p.w), around(p.old, i.so, 0));
+                let wide = 2 * (r + d) + dx + rr + dd;
+                let first = g == lg && k == lk;
+                let place = if n <= 8 { (y * 8 + x) as i32 } else { let m = (x + y) as i32; 64 + m.min(24) + if x < 2 { 32 } else { 0 } + if y < 2 { 64 } else { 0 } };
+                let kp = (kind * 256 + place) * 2 + first as i32;
+                let h = self.size.place(some([[hash([kp, level(wide), i.slice as i32]), hash([kp, sizes[0], 1]), hash([kp, level(wp), level(r + d), 2]), hash([kp, level(wl + wt + wp), level(wide), 3]), hash([kp, i.qp, level(wide), 4]), hash([kp, ld, seen.min(12), 5]),
+                        hash([kind, first as i32, r.min(15) as i32, d.min(15) as i32, dx.min(7) as i32, 6]), hash([kp, i.mode as i32, level(total), 7])],
+                    [hash([kp, nl.min(9) as i32, nt.min(9) as i32, 8]), hash([kp, np.min(9) as i32, level(wp), 9]), hash([kp, sizes[1], level(total), 10]), hash([kp, sizes[1], sizes[0] / 32, 11]), hash([kp, level(no), level(wide), 12]), hash([kp, prev.min(6) as i32, count, level(wide), 13]), hash([kp, i.o as i32, level(wide), 14]), hash([kp, level(wl + wt), level(wide), 15])]]));
+                let must = first || k == 0 && infer && count == 0;
+                let set = (i.log as usize - 2) * 2 + cc;
+                let set = set * 32 + if n == 4 { y * 4 + x } else { (x + y).min(31) };
+                let set2 = (cc * 11 + level(wide).min(10) as usize) * 11 + level(wl + wt + wp).min(10) as usize;
+                let v = l[o].unsigned_abs();
+                let mut m = must as u32;
+                if !must { m = self.size.bit::<C, AVX>(&mut self.c, &self.t, set, set2, &h, 0, v > 0) as u32 }
+                if m > 0 {
+                    {
+                        while m < 14 && self.size.bit::<C, AVX>(&mut self.c, &self.t, set, set2, &h, m as usize, v > m) { m += 1 }
+                        if m == 14 {
+                            let x = v.wrapping_sub(14);
+                            let mut e = 0;
+                            while e < 20 && self.c.bit(x.wrapping_add(1) >> (e + 1) > 0, 30000) { e += 1 }
+                            m = 13 + (1 << e) + self.c.uniform(x.wrapping_add(1).wrapping_sub(1 << e) & ((1 << e) - 1), 1 << e);
+                        }
+                    };
+                    if count == 0 { top = k }
+                    low = k;
+                    places[count as usize] = o;
+                    count += 1;
+                    seen += 1;
+                }
+                if C::DECODES { l[o] = m as i32 }
+                total += m;
+                prev = m;
+                a[e] = m.min(200) as u8;
+                p.mine[p.at + q] = m.min(255) as u8;
+            }
+            let hidden = i.hide && top - low > 3;
+            { for &o in &places[..count as usize - hidden as usize] { if self.c.bit(l[o] < 0, 32768) { if C::DECODES { l[o] = -l[o] } } } };
+        }
+    }
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2,bmi1,bmi2,lzcnt")]
+    unsafe fn block_quick(&mut self, i: &Info, near: &Near, l: &mut [i32; 64]) { self.block_any(i, near, l) }
+    #[inline(always)]
+    fn block_any(&mut self, i: &Info, near: &Near, l: &mut [i32; 64]) {
         let n = i.n as usize;
         let cat = i.cat as usize;
         let big = n == 64;
@@ -280,8 +308,8 @@ impl<C: Coder, const AVX: bool> Model for Real<C, AVX> {
         {
             for part in 0..if big { 2 } else { 1 } {
                 let g = part as i32 * 100 + last as i32;
-                let h = self.last.place([[hash([k0, g]), hash([k0, g, el / e, et / e, 1]), hash([k0, g, ep, i.bkind as i32, 2]), hash([k0, g, (el + et) / e, ep / e, 3]), hash([shape, g, 4]),
-                    hash([k0, g, level(sl + st), level(sp), 5]), hash([k0, g, i.mode as i32, eo, 6]), hash([k0, g, level(sl), level(st), level(sp), 7])], [hash([k0, g, near.l[0].min(6) as i32, near.t[0].min(6) as i32, 8]), hash([k0, g, near.p[0].min(6) as i32, near.p[1].min(4) as i32, near.p[2].min(4) as i32, 9]), hash([k0, g, i.cbp as i32, 10]), hash([k0, g, near.l[1].min(4) as i32, near.t[2].min(4) as i32, near.t[1].min(4) as i32, near.l[2].min(4) as i32, 11]), hash([k0, g, i.what as i32, i.qp, 12]), hash([k0, g, i.waskind as i32, ep / e, 13]), hash([k0, g, level(so), eo / e, 14]), hash([k0, g, level(sl + st + sp + so), i.near as i32, 15])]]);
+                let h = self.last.place(some([[hash([k0, g]), hash([k0, g, el / e, et / e, 1]), hash([k0, g, ep, i.bkind as i32, 2]), hash([k0, g, (el + et) / e, ep / e, 3]), hash([shape, g, 4]),
+                    hash([k0, g, level(sl + st), level(sp), 5]), hash([k0, g, i.mode as i32, eo, 6]), hash([k0, g, level(sl), level(st), level(sp), 7])], [hash([k0, g, near.l[0].min(6) as i32, near.t[0].min(6) as i32, 8]), hash([k0, g, near.p[0].min(6) as i32, near.p[1].min(4) as i32, near.p[2].min(4) as i32, 9]), hash([k0, g, i.cbp as i32, 10]), hash([k0, g, near.l[1].min(4) as i32, near.t[2].min(4) as i32, near.t[1].min(4) as i32, near.l[2].min(4) as i32, 11]), hash([k0, g, i.what as i32, i.qp, 12]), hash([k0, g, i.waskind as i32, ep / e, 13]), hash([k0, g, level(so), eo / e, 14]), hash([k0, g, level(sl + st + sp + so), i.near as i32, 15])]]));
                 let (bits, v) = if big { (3, if part == 0 { real >> 3 } else { real & 7 }) } else if n > 8 { (4, real) } else if n > 4 { (3, real) } else { (2, real) };
                 let mut node = 1;
                 for b in (0..bits).rev() { node = node * 2 + self.last.bit::<C, AVX>(&mut self.c, &self.t, cat * 2 + part, i.kind as usize * 4 + i.bkind as usize, &h, node, v >> b & 1 > 0) as usize }
@@ -307,9 +335,9 @@ impl<C: Coder, const AVX: bool> Model for Real<C, AVX> {
             let kp = k0 * 64 + k as i32;
             let first = (k == last) as i32;
             let kf = kp * 2 + first;
-            let h = self.size.place([[hash([kf, level(wide), i.bkind as i32]), hash([kf, level(nl), level(nt), 1]), hash([kf, level(np), level(local), 2]), hash([kf, level(nl + nt + np), level(wide), 3]),
+            let h = self.size.place(some([[hash([kf, level(wide), i.bkind as i32]), hash([kf, level(nl), level(nt), 1]), hash([kf, level(np), level(local), 2]), hash([kf, level(nl + nt + np), level(wide), 3]),
                 hash([kf, i.qp, level(wide + nl + nt + np), 4]), hash([kf, last as i32, seen.min(12), 5]), hash([k0, first, r.min(15) as i32, d.min(15) as i32, x.min(7) as i32, (k as i32).min(3), 6]),
-                hash([kf, i.mode as i32, level(total), level(no), prev.min(6) as i32, 7])], [hash([kf, near.l[k].min(12) as i32, near.t[k].min(12) as i32, 8]), hash([kf, near.p[k].min(12) as i32, level(np - 2 * near.p[k] as u32), 9]), hash([kf, level(sl + st), level(total), 10]), hash([kf, level(sp), level(total), 11]), hash([kf, near.p[k].min(3) as i32, near.l[k].min(3) as i32, near.t[k].min(3) as i32, level(wide).min(6), 12]), hash([kf, level(nl + nt), level(np), level(local), 13]), hash([kf, i.cbp as i32, seen.min(6), 14]), hash([kf, i.what as i32, level(wide), 15])]]);
+                hash([kf, i.mode as i32, level(total), level(no), prev.min(6) as i32, 7])], [hash([kf, near.l[k].min(12) as i32, near.t[k].min(12) as i32, 8]), hash([kf, near.p[k].min(12) as i32, level(np - 2 * near.p[k] as u32), 9]), hash([kf, level(sl + st), level(total), 10]), hash([kf, level(sp), level(total), 11]), hash([kf, near.p[k].min(3) as i32, near.l[k].min(3) as i32, near.t[k].min(3) as i32, level(wide).min(6), 12]), hash([kf, level(nl + nt), level(np), level(local), 13]), hash([kf, i.cbp as i32, seen.min(6), 14]), hash([kf, i.what as i32, level(wide), 15])]]));
             let set = cat * 64 + k; let set2 = (cat * 11 + level(wide).min(10) as usize) * 11 + level(nl + nt + np).min(10) as usize;
             let v = l[k].unsigned_abs();
             let mut m = first as u32;
@@ -333,10 +361,6 @@ impl<C: Coder, const AVX: bool> Model for Real<C, AVX> {
         }
         if C::DECODES { l[last + 1..n].fill(0) }
     }
-    fn plain(&mut self, d: &mut [u8]) { for b in d { *b = self.c.uniform(*b as u32, 256) as u8 } }
-}
-
-impl<C: Coder, const AVX: bool> Real<C, AVX> {
     /// Headers and other small things, byte after byte. `old` is the last one of its kind.
     pub fn bytes(&mut self, d: &mut [u8], old: &[u8], kind: i32) {
         for k in 0..d.len() {

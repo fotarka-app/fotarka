@@ -9,7 +9,7 @@ EXE = os.path.join(HERE, "fka.exe")
 DRAGGER = os.path.join(HERE, "fotarka-drag.exe")
 OPENER = os.path.join(HERE, "fotarka-open.exe")
 HIDE = subprocess.CREATE_NO_WINDOW
-TITLE = "Fotarka 1.3.0"
+TITLE = "Fotarka 1.4.0"
 PHOTOS = (*options.RAWS, *options.KINDS["take_jpeg"], *options.KINDS["take_other"])
 VIDEOS = options.KINDS["take_video"]
 DOWNLOADS = "https://github.com/fotarka-app/fotarka/releases/latest"
@@ -739,7 +739,7 @@ class App:
         if mode == "compare":  # drives without a Recycle Bin need no test: their originals stay
             args.append("--bin")
             self.states = tools.states(todo)
-        args += [a for a in options.pack_arguments(self.set) if a != "--no-repair" or mode == "pack"]
+        args += [a for a in options.pack_arguments(self.set) if mode == "pack" or a not in options.pack_choices(self.set)]
         if self.set["remember"] == "1" and self.set["out"] != folder:
             self.set["out"] = folder
             self.keep()

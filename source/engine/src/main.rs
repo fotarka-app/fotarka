@@ -10,7 +10,7 @@ use std::time::Instant;
 /// A line for whoever listens. If the window is gone, the work must end properly, not with a crash that leaves half a file.
 macro_rules! say { ($($a:tt)*) => {{ let _ = writeln!(std::io::stdout(), $($a)*); }} }
 
-const HELP: &str = "Fotarka 1.3.0 - packs photos and videos without losing anything
+const HELP: &str = "Fotarka 1.4.0 - packs photos and videos without losing anything
 
   fka pack    [-o folder] photos or folders...   makes photo.arw.fka files
   fka unpack  [-o folder] files or folders...    restores the exact files
@@ -28,6 +28,7 @@ Options:  --threads N  processor threads to use in all (0 = all of this computer
           --skip       leave out photos that are already done
 
           --no-repair  pack without repair data (it takes about 1.6% of the packed size)
+          --smallest   H.264 and H.265 videos: 0.1 to 0.3% smaller, but about 1.4 times slower; versions before 1.4 can open them
           --quick      check: only read the files with repair data, which is much faster than restoring them
           --cache X    where the cache is: beside (a folder Fotarka cache next to the files, the usual), same
                        (the same folder), or the path of one folder for everything
@@ -162,6 +163,8 @@ fn pack_blocks(t: &Tables, source: &Path, place: &Path) -> Result<(usize, usize,
     let no = |e: std::io::Error| format!("Can't read this file: {e}");
     let mut from = fs::File::open(source).map_err(no)?;
     let size = from.metadata().map_err(no)?.len();
+    // Repair data takes 1.8% more.
+    fotarka::video::ENOUGH.store(if PROTECT.load(SeqCst) { 952 } else { 970 }, SeqCst);
     let step = |part: u64, whole: u64| move |done: u64| { say!("part\t{}\t{}", source.display(), part + done * whole / 100); !STOP.load(SeqCst) };
     let known = std::cell::Cell::new((0u64, [0u8; 32], [0u8; 32]));
     let inner = std::cell::Cell::new(0u64);
@@ -613,6 +616,8 @@ fn main() {
             i += 1;
         } else if args[i] == "--no-repair" {
             PROTECT.store(false, SeqCst);
+        } else if args[i] == "--smallest" {
+            fotarka::video::SMALLEST.store(true, SeqCst);
         } else if args[i] == "--bin" {
             BIN.store(true, SeqCst);
         } else if args[i] == "--quick" {

@@ -1,8 +1,9 @@
 //! Videos whose frames we understand: HAP, Apple ProRes, RED, Motion JPEG, H.264, H.265 and video without compression. The file is cut into pieces that stand on their
 //! own: groups of frames for the models, and everything else for LZMS.
-use crate::{watch, containers, mix, stream::Stream, flat, jpeg, red, blocks::{self, expand, full, squeeze, window, DAMAGED}, coder::*, hap, pool::{ahead, begin, first, limit, stopped, tick, STOPPED}, prores, sha256::Sha256};
+use crate::{watch, containers, mix, stream::Stream, flat, jpeg, red, blocks::{self, expand, full, squeeze, window, DAMAGED}, coder::*, hap, pool::{ahead, begin, first, limit, stop_with, stopped, tick, work, STOPPED}, prores, sha256::Sha256};
 use std::collections::VecDeque;
 use std::io::{Read, Seek, SeekFrom, Write};
+use std::sync::{atomic::{AtomicBool, AtomicU32, Ordering::Relaxed}, Arc, Mutex};
 
 /// The largest group of frames. Larger ones save a little more, smaller ones keep more threads busy.
 const GROUP: usize = 48 << 20;
@@ -17,6 +18,13 @@ pub const MJPEG: u8 = 5;
 pub const FLAT: u8 = 6;
 pub const AVC: u8 = 7;
 pub const HEVC: u8 = 8;
+/// The same with half the predictions: much faster, and 0.1 to 0.3% larger. Since v1.4.
+pub const AVC_FAST: u8 = 9;
+pub const HEVC_FAST: u8 = 10;
+/// Pack H.264 and H.265 with all predictions, as before v1.4.
+pub static SMALLEST: AtomicBool = AtomicBool::new(false);
+/// How small a file must get to be worth it, in thousandths.
+pub static ENOUGH: AtomicU32 = AtomicU32::new(970);
 
 /// The pictures of a video, in the order of the file.
 pub struct Index { pub codec: [u8; 4], pub across: usize, pub frames: Vec<(u64, u32)>, pub planes: Vec<flat::Plane>, pub setup: Setup }
@@ -178,7 +186,7 @@ pub fn cut(i: &Index, size: u64) -> Vec<Piece> {
 }
 
 /// What the header says about the methods, so that older versions know that they can't read a file.
-pub fn note(i: &Index) -> usize { match i.method() { Some(m) if m >= AVC => 3, Some(m) if m > PRORES => 2, _ => 1 } }
+pub fn note(i: &Index) -> usize { match i.method() { Some(m) if m >= AVC => if SMALLEST.load(Relaxed) { 3 } else { 4 }, Some(m) if m > PRORES => 2, _ => 1 } }
 
 /// Can the models read this video? Tries three of its frames. Interlaced ProRes, for example, is left to the other methods.
 pub fn fits(i: &Index, from: &mut (impl Read + Seek)) -> bool {
@@ -324,13 +332,22 @@ fn get_part(z: &mut &[u8], most: usize) -> Option<Vec<u8>> {
 }
 
 /// H.264 and H.265: what is between the frames goes to a list of its own.
-fn pack_stream<const AVX: bool>(method: u8, setup: &Setup, across: usize, d: &[u8], frames: &[(usize, usize)]) -> Option<Vec<u8>> {
+fn pack_stream<const AVX: bool, const G: usize>(hevc: bool, setup: &Setup, across: usize, d: &[u8], frames: &[(usize, usize)]) -> Option<Vec<u8>> {
+    if G == 1 {
+        // Nearly every video can be rebuilt, so this doesn't try it first. If a part can't, the group is packed once more, and that part is kept as it is.
+        if let Ok(Some(z)) = std::panic::catch_unwind(|| pack_once::<AVX, G>(hevc, setup, across, d, frames, false)) { return Some(z) }
+        if stopped() { return None }
+    }
+    pack_once::<AVX, G>(hevc, setup, across, d, frames, true)
+}
+fn pack_once<const AVX: bool, const G: usize>(hevc: bool, setup: &Setup, across: usize, d: &[u8], frames: &[(usize, usize)], careful: bool) -> Option<Vec<u8>> {
     let (mut side, mut notes) = (Vec::new(), vec![setup.wide as u32, setup.sets.len() as u32]);
     for s in &setup.sets { notes.push(s.len() as u32); side.extend_from_slice(s) }
     let step = match setup.wide { 5 => 188, 6 => 192, _ => 0 };
     if step > 0 { notes.push(across as u32) }
     notes.push(frames.len() as u32);
-    let mut m = Stream::<_, AVX>::new(Encoder::new(), method == HEVC, if step > 0 { 0 } else { setup.wide }, &setup.sets);
+    let mut m = Stream::<_, AVX, G>::new(Encoder::new(), hevc, if step > 0 { 0 } else { setup.wide }, &setup.sets);
+    m.careful = careful;
     let mut at = 0;
     for &(a, n) in frames {
         if stopped() { return None }
@@ -347,11 +364,13 @@ fn pack_stream<const AVX: bool>(method: u8, setup: &Setup, across: usize, d: &[u
                 v.extend_from_slice(&p[k..]);
             }
             let good = n % step == 0 && m.pack(&v);
+            if m.failed { return None }
             notes.push(if good { 0 } else { n as u32 + 1 });
             if good { notes.push((n / step) as u32) } else { side.truncate(was); side.extend_from_slice(&d[a..at]) }
             continue;
         }
         let plain = !m.pack(&d[a..at]);
+        if m.failed { return None }
         notes.push(if plain { n as u32 + 1 } else { 0 });
         if plain { side.extend_from_slice(&d[a..at]) }
     }
@@ -371,7 +390,7 @@ fn video_part(p: &[u8], pid: u16) -> usize {
     if p[1] & 64 == 0 || a >= 188 { return a }
     match p.get(a..a + 9) { Some(h) if h[..3] == [0, 0, 1] && a + 9 + h[8] as usize <= 188 => a + 9 + h[8] as usize, _ => 188 }
 }
-fn unpack_stream<const AVX: bool>(method: u8, mut z: &[u8], size: usize) -> Option<Vec<u8>> {
+fn unpack_stream<const AVX: bool, const G: usize>(hevc: bool, mut z: &[u8], size: usize) -> Option<Vec<u8>> {
     let (text, side) = (get_part(&mut z, 2 * size + (1 << 20))?, get_part(&mut z, 2 * size + (1 << 20))?);
     let (mut text, mut side) = (&text[..], &side[..]);
     let wide = get(&mut text)? as usize;
@@ -382,7 +401,7 @@ fn unpack_stream<const AVX: bool>(method: u8, mut z: &[u8], size: usize) -> Opti
     for _ in 0..count { sets.push(take(get(&mut text)? as usize, &mut side)?.to_vec()) }
     let step = match wide { 5 => 188, 6 => 192, _ => 0 };
     let across = if step > 0 { get(&mut text)? as u16 } else { 0 };
-    let mut m = Stream::<_, AVX>::new(Decoder::new(z), method == HEVC, if step > 0 { 0 } else { wide }, &sets);
+    let mut m = Stream::<_, AVX, G>::new(Decoder::new(z), hevc, if step > 0 { 0 } else { wide }, &sets);
     let (mut out, mut told) = (Vec::with_capacity(size), 0);
     for _ in 0..get(&mut text)? {
         if stopped() { return None }
@@ -433,7 +452,13 @@ fn shown(c: Option<watch::Claim>, method: u8) {
 
 /// A group of frames. None if it was stopped, or if no frame is as we expect.
 pub fn pack_group(t: &Tables, method: u8, across: usize, planes: &[flat::Plane], setup: &Setup, d: &[u8], frames: &[(usize, usize)]) -> Option<Vec<u8>> {
-    if method >= AVC { return if mix::quick() { pack_stream::<true>(method, setup, across, d, frames) } else { pack_stream::<false>(method, setup, across, d, frames) } }
+    if method >= AVC {
+        let hevc = matches!(method, HEVC | HEVC_FAST);
+        return match (mix::quick(), method >= AVC_FAST) {
+            (true, true) => pack_stream::<true, 1>(hevc, setup, across, d, frames), (false, true) => pack_stream::<false, 1>(hevc, setup, across, d, frames),
+            (true, false) => pack_stream::<true, 2>(hevc, setup, across, d, frames), (false, false) => pack_stream::<false, 2>(hevc, setup, across, d, frames),
+        }
+    }
     let (mut side, mut notes, mut c) = (Vec::new(), vec![across as u32, frames.len() as u32], Encoder::new());
     if method == FLAT { flat::save(planes, &mut notes) }
     let mut m = Models::new(method);
@@ -494,7 +519,13 @@ pub fn pack_group(t: &Tables, method: u8, across: usize, planes: &[flat::Plane],
 }
 
 pub fn unpack_group(t: &Tables, method: u8, mut z: &[u8], size: usize) -> Option<Vec<u8>> {
-    if method >= AVC { return if mix::quick() { unpack_stream::<true>(method, z, size) } else { unpack_stream::<false>(method, z, size) } }
+    if method >= AVC {
+        let hevc = matches!(method, HEVC | HEVC_FAST);
+        return match (mix::quick(), method >= AVC_FAST) {
+            (true, true) => unpack_stream::<true, 1>(hevc, z, size), (false, true) => unpack_stream::<false, 1>(hevc, z, size),
+            (true, false) => unpack_stream::<true, 2>(hevc, z, size), (false, false) => unpack_stream::<false, 2>(hevc, z, size),
+        }
+    }
     let mut part = || {
         let word = |k: usize| Some(u32::from_le_bytes(z.get(k..k + 4)?.try_into().ok()?) as usize);
         let (n, packed) = (word(0)?, word(4)?);
@@ -598,18 +629,64 @@ fn smaller(t: &Tables, i: &Index, method: u8, d: &[u8], p: &Piece) -> Option<(u8
 fn larger(t: &Tables, method: u8, z: &[u8], size: usize) -> Option<Vec<u8>> {
     match method {
         LZMS => expand(z, size),
-        HAP..=HEVC => std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unpack_group(t, method, z, size))).ok().flatten(),
+        HAP..=HEVC_FAST => std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unpack_group(t, method, z, size))).ok().flatten(),
         _ => None,
     }
 }
 
+/// Parts of a long video, from one end to the other. They show soon whether it is worth it. Nothing for short ones.
+fn samples(i: &Index, from: &mut (impl Read + Seek), size: u64) -> std::io::Result<Vec<(Vec<u8>, Vec<(usize, usize)>)>> {
+    const PART: usize = 1 << 20;
+    const COUNT: usize = 5;
+    let (mut all, mut at) = (Vec::new(), 0u64);
+    for p in cut(i, size) { let n = p.size as u64; if !p.frames.is_empty() { all.push((at, p.frames)) } at += n }
+    if all.len() < COUNT + 1 { return Ok(Vec::new()) }
+    let mut parts = Vec::new();
+    for k in 0..COUNT {
+        let (at, frames) = &all[(2 * k + 1) * all.len() / (2 * COUNT)];
+        let n = frames.iter().take_while(|f| f.0 + f.1 <= PART).count().max(1);
+        from.seek(SeekFrom::Start(*at))?;
+        parts.push((full(from, frames[n - 1].0 + frames[n - 1].1)?, frames[..n].to_vec()));
+    }
+    Ok(parts)
+}
+/// A short part learns less than a whole piece, so it looks larger than it will be.
+const MARGIN: f64 = 0.01;
+
+/// Whatever happens, the samples are not waited for.
+struct Over<'a>(&'a AtomicBool);
+impl Drop for Over<'_> { fn drop(&mut self) { self.0.store(true, Relaxed) } }
+
 /// Writes all pieces. Returns the checksum of the original and the bytes written. Every piece was restored and compared before.
 pub fn pack(t: &Tables, i: &Index, from: &mut (impl Read + Seek), size: u64, to: &mut impl Write, step: &dyn Fn(u64) -> bool) -> Result<([u8; 32], u64), String> {
-    let method = i.method().ok_or(DAMAGED)?;
+    let mut method = i.method().ok_or(DAMAGED)?;
+    let mut parts = Vec::new();
+    if method >= AVC {
+        if !watch::once() { parts = samples(i, from, size).map_err(|e| format!("Can't read this file: {e}"))? }
+        if !SMALLEST.load(Relaxed) { method += AVC_FAST - AVC }
+    }
     from.seek(SeekFrom::Start(0)).map_err(|e| format!("Can't read this file: {e}"))?;
     let (mut hash, mut written, mut done) = (Sha256::new(), 0u64, 0u64);
     let name = &watch::name();
-    std::thread::scope(|s| {
+    // Set when the samples say that it isn't worth it, and when they aren't needed any more.
+    let (hopeless, over) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+    let (left, count) = (&Mutex::new((0, 0, 0)), parts.len());
+    let r = std::thread::scope(|s| {
+        for (d, frames) in parts {
+            let (hopeless, over) = (&hopeless, &over);
+            s.spawn(move || work(|| {
+                stop_with(over);
+                watch::set_name(name);
+                let Some(z) = pack_group(t, method, i.across, &i.planes, &i.setup, &d, &frames).map(|z| z.len()).or_else(|| (!stopped()).then_some(d.len())) else { return };
+                let mut l = left.lock().unwrap();
+                *l = (l.0 + d.len(), l.1 + z, l.2 + 1);
+                if l.2 < count { return }
+                let share = l.1 as f64 / l.0 as f64;
+                if std::env::var_os("FOTARKA_TRIAL").is_some() { eprintln!("trial {share:.4}") }
+                if share > ENOUGH.load(Relaxed) as f64 / 1000.0 + MARGIN { hopeless.store(true, Relaxed) }
+            }));
+        }
+        let _over = Over(&over);
         let mut busy = VecDeque::new();
         let mut pieces = cut(i, size);
         let most = window(pieces.iter().map(|p| p.size).max().unwrap_or(GROUP));
@@ -628,7 +705,9 @@ pub fn pack(t: &Tables, i: &Index, from: &mut (impl Read + Seek), size: u64, to:
                 if let Some(p) = pieces.next() {
                     let d = full(from, p.size).map_err(|e| format!("Can't read this file: {e}"))?;
                     hash.update(&d);
+                    let hopeless = &hopeless;
                     busy.push_back(begin(s, d.len(), 2, move || {
+                        stop_with(hopeless);
                         watch::set_name(name);
                         let r = smaller(t, i, method, &d, &p);
                         if stopped() { return None }
@@ -648,7 +727,9 @@ pub fn pack(t: &Tables, i: &Index, from: &mut (impl Read + Seek), size: u64, to:
             if !step(done + ahead(&busy)) { return Err(STOPPED.to_string()) }
         }
         Ok(())
-    })?;
+    });
+    if r.is_err() && hopeless.load(Relaxed) && !stopped() { return Err(blocks::NO_GAIN.into()) }
+    r?;
     Ok((hash.finish(), written))
 }
 
@@ -664,7 +745,7 @@ pub fn unpack(t: &Tables, from: &mut impl Read, size: u64, to: &mut impl Write, 
                 let h = full(from, HEAD).map_err(|_| DAMAGED)?;
                 let word = |k: usize| u32::from_le_bytes([h[k], h[k + 1], h[k + 2], h[k + 3]]) as usize;
                 let (kind, n, bytes) = (h[0], word(1), word(5));
-                if n == 0 || n as u64 > left || n > GROUP * 4 + GAP as usize || bytes > n || kind > HEVC || kind == STORED && bytes != n { return Err(DAMAGED.to_string()) }
+                if n == 0 || n as u64 > left || n > GROUP * 4 + GAP as usize || bytes > n || kind > HEVC_FAST || kind == STORED && bytes != n { return Err(DAMAGED.to_string()) }
                 let z = full(from, bytes).map_err(|_| DAMAGED)?;
                 if n > largest { (most, largest) = (window(n), n) }
                 left -= n as u64;

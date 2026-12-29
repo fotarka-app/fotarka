@@ -86,7 +86,11 @@ impl<const G: usize> Net<G> {
             let mut sum = z;
             for g in 0..G {
                 let at = &p[g];
-                let v = _mm256_i32gather_epi32::<4>(s.add(node).cast(), _mm256_slli_epi32::<4>(_mm256_loadu_si256(at.as_ptr().cast())));
+                let v = {
+                    // Eight plain reads: the instruction that gathers them is slower, above all on Intel since 2023.
+                    let f = |k: usize| *s.add(*at.get_unchecked(k) as usize * 16 + node) as i32;
+                    _mm256_setr_epi32(f(0), f(1), f(2), f(3), f(4), f(5), f(6), f(7))
+                };
                 let q = _mm256_mul_ps(_mm256_cvtepi32_ps(_mm256_srli_epi32::<10>(v)), _mm256_set1_ps(1.0 / 4194304.0)); // chance
                 let q = _mm256_min_ps(_mm256_max_ps(q, _mm256_set1_ps(0.0002)), _mm256_set1_ps(0.9998));
                 let n = _mm256_and_si256(v, _mm256_set1_epi32(1023));

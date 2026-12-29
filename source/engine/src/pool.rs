@@ -1,7 +1,7 @@
 //! One limit for all processor work of this program, whatever number of photos is in progress. It can change at any time.
 use std::cell::RefCell;
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::Scope;
@@ -25,8 +25,12 @@ pub fn pause(on: bool) {
 /// Long work asks this again and again. During a pause it waits here.
 pub fn stopped() -> bool {
     hold();
-    STOP.load(std::sync::atomic::Ordering::Relaxed)
+    STOP.load(Relaxed) || END.with_borrow(|e| e.as_ref().is_some_and(|e| e.load(Relaxed)))
 }
+
+thread_local! { static END: RefCell<Option<Arc<AtomicBool>>> = const { RefCell::new(None) }; }
+/// The work of this thread also stops when this is set: only one file is given up then, not everything.
+pub fn stop_with(e: &Arc<AtomicBool>) { END.set(Some(e.clone())) }
 
 /// Waits as long as there is a pause, unless everything is stopped. Costs nothing otherwise.
 pub fn hold() {

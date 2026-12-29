@@ -43,6 +43,8 @@ impl Head {
     }
     /// Its size in bytes, with the part of a byte that belongs to the pictures already.
     fn size(&self) -> usize { match self { Head::A(s) => s.head.div_ceil(8), Head::H(s) => s.head / 8 } }
+    /// Does it repeat the sizes of the rows?
+    fn sized(&self) -> bool { matches!(self, Head::H(s) if s.entries.is_some()) }
     fn body(&self) -> usize { match self { Head::A(s) => s.head / 8, Head::H(s) => s.head / 8 } }
     /// The size of a picture, and whether a new one starts.
     fn area(&self) -> (usize, usize, bool) { match self { Head::A(s) => (s.w * 16, s.h * 16, s.first == 0), Head::H(s) => (s.s.w, s.s.h, s.first) } }
@@ -89,14 +91,16 @@ fn sizes(raw: &mut [u8], s: &hevc::Slice, cuts: &[usize]) -> bool {
     true
 }
 
-pub struct Stream<C: Coder, const AVX: bool> { pub m: Real<C, AVX>, hevc: bool, wide: usize, sets: Sets, tried: Views, views: Views, last: Vec<u8>, seen: usize, show: Option<watch::Claim>, half: bool, small: Vec<u8>, room: Box<[i32; 1024]> }
+/// With `G` = 1 every picture is read, packed and rebuilt in one go, and what the rebuilding shows is written after it. With 2, the way of older versions,
+/// it is written before, so that takes a trial first.
+pub struct Stream<C: Coder, const AVX: bool, const G: usize> { pub m: Real<C, AVX, G>, pub careful: bool, pub failed: bool, hevc: bool, wide: usize, sets: Sets, tried: Views, views: Views, last: Vec<u8>, seen: usize, show: Option<watch::Claim>, half: bool, small: Vec<u8>, room: Box<[i32; 1024]> }
 
-impl<C: Coder, const AVX: bool> Stream<C, AVX> {
+impl<C: Coder, const AVX: bool, const G: usize> Stream<C, AVX, G> {
     /// `setup`: the descriptions from the index of the file.
     pub fn new(c: C, hevc: bool, wide: usize, setup: &[Vec<u8>]) -> Self {
         let mut sets = Sets::default();
         for s in setup { sets.learn(hevc, &bare(s)) }
-        Stream { m: Real::new(c), hevc, wide, sets, tried: Views::default(), views: Views::default(), last: Vec::new(), seen: 0, show: None, half: false, small: Vec::new(), room: Box::new([0; 1024]) }
+        Stream { m: Real::new(c), careful: true, failed: false, hevc, wide, sets, tried: Views::default(), views: Views::default(), last: Vec::new(), seen: 0, show: None, half: false, small: Vec::new(), room: Box::new([0; 1024]) }
     }
     pub fn finish(mut self) -> C { self.shown(); self.m.c }
     /// A new picture starts: is it one for the window?
@@ -151,6 +155,7 @@ impl<C: Coder, const AVX: bool> Stream<C, AVX> {
         for (front, start, n) in parts {
             if self.wide == 0 { self.m.count(front, 1); }
             self.part(&d[start..start + n]);
+            if self.failed { return false }
         }
         true
     }
@@ -159,8 +164,9 @@ impl<C: Coder, const AVX: bool> Stream<C, AVX> {
         let mut raw = bare(nal);
         let mut some = None;
         if let Some(h) = Head::read(&self.sets, self.hevc, &raw) {
+            if G == 1 && !self.careful { return self.once(nal, raw, &h) }
             // First without a model: is the result the same to the last bit?
-                        if let Some((end, mut out, cuts)) = walk::<Nothing, true, true>(&h, &raw, &mut Nothing, &mut self.tried, &mut self.room) {
+            if let Some((end, mut out, cuts)) = walk::<Nothing, true, true>(&h, &raw, &mut Nothing, &mut self.tried, &mut self.room) {
                 let body = h.body();
                 if end <= raw.len() && end - body == out.len() && !out.is_empty() {
                     let differs = raw[end - 1] ^ out[out.len() - 1];
@@ -182,6 +188,7 @@ impl<C: Coder, const AVX: bool> Stream<C, AVX> {
             if b.len() < 4096 { self.small = b } else { self.small = old }
             return;
         };
+        if G == 1 { return self.once(nal, raw, &h) }
         self.m.count(1, 2);
         let mut derived = false;
         if let Head::H(s) = &h {
@@ -189,9 +196,41 @@ impl<C: Coder, const AVX: bool> Stream<C, AVX> {
             derived = sizes(&mut raw, s, &cuts) && raw[..h.size()] == was[..];
             if derived { sizes_away(&mut raw, s) } else { raw[..h.size()].copy_from_slice(&was) }
         }
-        self.head(&raw[..h.size()], derived);
+        self.head(&raw[..h.size()]);
+        self.m.count(derived as usize, 7);
+        self.tail(differs, &nal[end..]);
+        self.look(&h);
+        walk::<_, true, false>(&h, &raw, &mut self.m, &mut self.views, &mut self.room);
+    }
+    /// Reads, packs and rebuilds a slice at the same time. If it is not the same then, `failed` says that this group must be packed again, with care.
+    fn once(&mut self, nal: &[u8], mut raw: Vec<u8>, h: &Head) {
+        self.m.count(1, 2);
+        let (was, body) = (raw[..h.size()].to_vec(), h.body());
+        if let Head::H(s) = h { sizes_away(&mut raw, s) }
+        self.head(&raw[..h.size()]);
+        self.look(h);
+        let made = walk::<_, true, true>(h, &raw, &mut self.m, &mut self.views, &mut self.room);
+        let derived = match (h, &made) { (Head::H(s), Some((_, _, cuts))) => sizes(&mut raw, s, cuts) && raw[..h.size()] == was[..], _ => false };
+        raw[..h.size()].copy_from_slice(&was);
+        let good = made.and_then(|(end, mut out, _)| {
+            if end > raw.len() || end.checked_sub(body)? != out.len() { return None }
+            let differs = raw[end - 1] ^ out.last()?;
+            *out.last_mut()? ^= differs;
+            let mut back = Vec::with_capacity(nal.len() + 8);
+            dressed(&raw[..end], &mut back);
+            (out[..] == raw[body..end] && nal.starts_with(&back)).then_some((differs, back.len()))
+        });
+        let Some((differs, end)) = good else { self.failed = true; return };
+        if h.sized() {
+            self.m.count(derived as usize, 7);
+            if !derived { self.m.bytes(&mut was.clone(), &[], 10) }
+        }
+        self.tail(differs, &nal[end..]);
+    }
+    /// What the last byte of a picture has instead of the usual, and what comes after it.
+    fn tail(&mut self, differs: u8, tail: &[u8]) {
         self.m.count(differs as usize, 4);
-        let mut tail = nal[end..].to_vec();
+        let mut tail = tail.to_vec();
         self.m.count(tail.len(), 5);
         if !tail.is_empty() {
             // Some cameras fill up a picture in one of these ways.
@@ -199,16 +238,24 @@ impl<C: Coder, const AVX: bool> Stream<C, AVX> {
             self.m.count(way, 8);
             if way == FILL.len() { self.m.bytes(&mut tail, &[], 9) }
         }
-        self.look(&h);
-        walk::<_, true, false>(&h, &raw, &mut self.m, &mut self.views, &mut self.room);
     }
-    fn head(&mut self, d: &[u8], derived: bool) {
+    fn head(&mut self, d: &[u8]) {
         self.m.count(d.len(), 6);
         let mut b = d.to_vec();
         let old = std::mem::take(&mut self.last);
         self.m.bytes(&mut b, &old, 1);
-        self.m.count(derived as usize, 7);
         self.last = b;
+    }
+
+    fn tail_back(&mut self, most: usize) -> Option<(u8, Vec<u8>)> {
+        let differs = self.m.count(0, 4) as u8;
+        let n = self.m.count(0, 5);
+        if n > most { return None }
+        let mut tail = vec![0; n];
+        if n > 0 {
+            match FILL.get(self.m.count(0, 8)) { Some(f) => tail.iter_mut().zip(f.iter().cycle()).for_each(|(a, b)| *a = *b), None => self.m.bytes(&mut tail, &[], 9) }
+        }
+        Some((differs, tail))
     }
 
     pub fn unpack(&mut self, out: &mut Vec<u8>, most: usize) -> Option<()> {
@@ -237,19 +284,18 @@ impl<C: Coder, const AVX: bool> Stream<C, AVX> {
                 let mut raw = vec![0; n];
                 let old = std::mem::take(&mut self.last);
                 self.m.bytes(&mut raw, &old, 1);
-                let derived = self.m.count(0, 7) == 1;
+                let mut derived = G == 2 && self.m.count(0, 7) == 1;
                 self.last = raw.clone();
-                let differs = self.m.count(0, 4) as u8;
-                let n = self.m.count(0, 5);
-                if n > most { return None }
-                let mut tail = vec![0; n];
-                if n > 0 {
-                    match FILL.get(self.m.count(0, 8)) { Some(f) => tail.iter_mut().zip(f.iter().cycle()).for_each(|(a, b)| *a = *b), None => self.m.bytes(&mut tail, &[], 9) }
-                }
+                let before = if G == 2 { Some(self.tail_back(most)?) } else { None };
                 let h = Head::read(&self.sets, self.hevc, &raw)?;
                 if h.size() != raw.len() { return None }
                 self.look(&h);
                 let (_, body, cuts) = walk::<_, false, true>(&h, &raw, &mut self.m, &mut self.views, &mut self.room)?;
+                if G == 1 && h.sized() {
+                    derived = self.m.count(0, 7) == 1;
+                    if !derived { self.m.bytes(&mut raw, &[], 10) }
+                }
+                let (differs, tail) = match before { Some(t) => t, None => self.tail_back(most)? };
                 raw.truncate(h.body());
                 raw.extend_from_slice(&body);
                 *raw.last_mut()? ^= differs;

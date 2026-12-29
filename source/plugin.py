@@ -33,7 +33,7 @@ class Plugin:
     def archive(self, window=0):
         self.step = "Packing"
         ready = []
-        for e in self.follow("pack", "--skip", *([] if self.run.values["repair"] == "1" else ["--no-repair"]), files=[(p, p) for p in self.paths]):
+        for e in self.follow("pack", "--skip", *options.pack_choices(self.run.values), files=[(p, p) for p in self.paths]):
             if e[0] in ("ok", "skip"):  # packed before: tested below like all others
                 ready.append(e[1])
             else:
