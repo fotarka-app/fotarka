@@ -40,7 +40,7 @@ for p in moved:
 # -- Restore without packed files
 app.clear(), app.add([os.path.join(photos, "noise.png")]), wait(lambda: not app.adding)
 work("Restore")
-check("Restore says where the packed files are", "Add files" in asked[0] and "next to" in asked[0], asked)
+check("Restore says where the packed files are", "next to" in asked[0] and offered[-1][0] == "Add .fka files...", (asked, offered))
 
 # -- into another folder, with files that are packed already
 app.clear(), noisy(320, 240, k=7).save(os.path.join(photos, "new.jpg"), quality=92)

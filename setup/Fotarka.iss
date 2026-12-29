@@ -1,5 +1,5 @@
 ﻿; Inno Setup 6 script. Build: ISCC.exe "Fotarka.iss"
-#define Version "1.4.1"
+#define Version "1.4.2"
 ; Where build.ps1 puts the finished program.
 #define Program "..\dist\Fotarka"
 [Setup]

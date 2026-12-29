@@ -41,8 +41,8 @@ Some files hardly get smaller because the camera compressed them well already: C
 
 - 📦 **Lossless:** every file is tested before it is saved, and originals are never changed or overwritten.
 - 🖼️ **Opens like a photo:** double-click a `.fka` to view it, with thumbnails in Explorer and the arrow keys for the whole folder.
-- 🎞️ **Works with other programs:** drag packed files onto Lightroom, Photoshop and others. There is a plug-in for Lightroom Classic.
-- 🩹 **Repairs itself:** small damage by a bad disk or copy can be put right with the repair data in every file.
+- 🎞️ **Works with other programs:** drag packed files onto Lightroom, Photoshop and others. There is a plug-in for Lightroom Classic, tested with JPEG, TIFF and PNG but not yet with RAW photos.
+- 🩹 **Can be repaired:** small damage by a bad disk or copy can be put right with the repair data in every file.
 - 💾 **Careful backups:** copy your archive to a server or drive. Every copy is read back and compared, and nothing is deleted.
 - 🧹 **Frees up space:** moves originals to the Recycle Bin, but only after testing that they restore exactly.
 - 📊 **Shows what you save:** per camera, kind and month, and what in a folder is not packed yet.
@@ -53,7 +53,7 @@ Some files hardly get smaller because the camera compressed them well already: C
 
 You need 64-bit Windows 10 or 11.
 
-1. Download `Fotarka-Setup-1.4.1.exe` from the [latest release](https://github.com/fotarka-app/fotarka/releases/latest).
+1. Download `Fotarka-Setup-1.4.2.exe` from the [latest release](https://github.com/fotarka-app/fotarka/releases/latest).
 2. Run it. The setup is not signed, so Windows may warn about an unknown publisher: choose "More info", then "Run anyway".
 3. Choose what you want: opening `.fka` files with a double-click, dragging them into other programs, a desktop icon, and `fka` on the command line.
 4. The first time you open Fotarka, a short setup asks where packed files should go, what to pack, and what to set up in Windows.
@@ -68,8 +68,17 @@ With two versions, you choose [which one Windows uses](docs/guide.md#several-ver
 ## Quick start
 
 1. Start Fotarka and drop photos, videos or folders on the window.
-2. Click **Compress**. The `.fka` files are saved next to the originals, or in a folder you choose.
-3. Double-click a `.fka` to look at it, or click **Restore** to get the original file back.
+2. Click **Compress**. The `.fka` files are saved next to the originals, or in the folder you choose under "Save in".
+3. Double-click a `.fka` to look at it, or add it to the list and click **Restore** to get the original file back, in the same way next to it or in that folder.
+
+Compressing, restoring, checking, repairing and the backup work as soon as Fotarka runs. These parts need a choice, in the first setup or later:
+
+| Part | Where you switch it on |
+|---|---|
+| Double-click, thumbnails and the right-click menu in Explorer | The first setup, or **Options...** |
+| Dragging `.fka` files from Explorer into other programs | The first setup, or **Options...** > Other programs |
+| The Lightroom Classic plug-in | **Tools > Lightroom plug-in** |
+| The `fka` command in every folder | The setup, or **Tools > Versions and Windows** |
 
 Not sure if it works for your camera? **Tools > Test with your own photos** packs copies, restores them and compares every byte. Your own files are only read.
 

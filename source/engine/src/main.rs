@@ -10,7 +10,7 @@ use std::time::Instant;
 /// A line for whoever listens. If the window is gone, the work must end properly, not with a crash that leaves half a file.
 macro_rules! say { ($($a:tt)*) => {{ let _ = writeln!(std::io::stdout(), $($a)*); }} }
 
-const HELP: &str = "Fotarka 1.4.1 - packs photos and videos without losing anything
+const HELP: &str = "Fotarka 1.4.2 - packs photos and videos without losing anything
 
   fka pack    [-o folder] photos or folders...   makes photo.arw.fka files
   fka unpack  [-o folder] files or folders...    restores the exact files
@@ -407,6 +407,11 @@ fn camera_of(p: &Path) -> String {
     camera::name(&b)
 }
 
+/// Is there anything of this path? A drive or server that isn't connected has nothing at all.
+fn reachable(folder: &Path) -> bool {
+    std::path::absolute(folder).is_ok_and(|f| f.ancestors().any(|p| p.exists()))
+}
+
 fn one(t: &Tables, mode: &str, source: &Path, relative: &Path, folder: Option<&Path>) -> Result<(usize, usize, PathBuf), String> {
     watch::set_name(&source.to_string_lossy());
     let target = |name: &Path| match folder {
@@ -428,6 +433,10 @@ fn one(t: &Tables, mode: &str, source: &Path, relative: &Path, folder: Option<&P
         "cache" => settings::cache_place(source, folder.unwrap_or(Path::new("beside"))),
         _ => PathBuf::new(),
     };
+    // Said before the work instead of after it: a large file takes minutes.
+    if matches!(mode, "pack" | "unpack") && folder.is_some_and(|f| !reachable(f)) {
+        return Err(format!("Can't write {}: this drive or server can't be reached. Is it connected?", place.display()));
+    }
     if mode == "compare" {
         if BIN.load(SeqCst) && !has_bin(source) { return Err(format!("{KEEP}this drive has no Recycle Bin")) }
         if BIN.load(SeqCst) && !place.is_file() { return Err(format!("{KEEP}not packed yet")) }

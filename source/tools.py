@@ -312,6 +312,21 @@ def history(more=()):
     return list(all.values())
 
 
+def append(path, data):
+    """Puts this at the end in one step. Python looks for the end first and writes then: what fka.exe wrote in between would be lost."""
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.CreateFileW.argtypes, k.CreateFileW.restype = [ctypes.c_wchar_p, ctypes.c_uint, ctypes.c_uint, ctypes.c_void_p, ctypes.c_uint, ctypes.c_uint, ctypes.c_void_p], ctypes.c_void_p
+    k.WriteFile.argtypes, k.CloseHandle.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_uint, ctypes.c_void_p, ctypes.c_void_p], [ctypes.c_void_p]
+    h, n = k.CreateFileW(path, 0x100004, 7, None, 4, 0x80, None), ctypes.c_uint()  # may only append; shared with everybody; made if it isn't there
+    if h == ctypes.c_void_p(-1).value:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        if data and (not k.WriteFile(h, data, len(data), ctypes.byref(n), None) or n.value != len(data)):
+            raise ctypes.WinError(ctypes.get_last_error())
+    finally:
+        k.CloseHandle(h)
+
+
 def forget(paths):
     """Takes files out of the statistics. Returns how many were recorded. The list as it was stays in history.tsv.bak."""
     gone, found, keep = {p.lower() for p in paths}, set(), []
@@ -329,8 +344,7 @@ def forget(paths):
         else:
             keep.append(line)
     try:
-        with open(HISTORY, "ab", buffering=0) as f:
-            f.write(b"".join(keep))
+        append(HISTORY, b"".join(keep))
     except OSError:
         if not os.path.exists(HISTORY) or not os.path.getsize(HISTORY):
             os.replace(HISTORY + ".bak", HISTORY)

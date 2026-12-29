@@ -12,6 +12,7 @@ Drop photos, videos or whole folders on the window and click **Compress**. Every
 **Restore** gives back exactly the original file.
 
 - Every file is unpacked again and compared with the original before the `.fka` is saved. Originals are never changed, and existing files are never overwritten.
+- The line under "Save in" says where packed and restored files go. If that drive or server isn't connected, Fotarka says so before it begins, and you can choose another folder.
 - Files that would not get at least 3% smaller are left as they are, and no `.fka` is made.
 - If you choose files in the list, only those are worked on, and the button says so: "Compress selected (3)". <kbd>Esc</kbd> chooses none.
 - With a folder in "Save in", every imported folder keeps its name and its subfolders there. Restoring works the same way.
@@ -125,7 +126,7 @@ It doesn't start by itself. One backup is not enough for things you can't replac
 | Tools menu | What it shows |
 |---|---|
 | What isn't packed yet | How much of a folder is packed, how much isn't, and roughly what you could still save |
-| Estimate the savings | What a folder would give, by packing a few files of every kind |
+| Estimate the savings | What the files in the list would give, by packing a few of every kind. For a whole folder, use "Measure the savings" in "What isn't packed yet" |
 | Statistics | What you saved per camera, kind and month, and for every file |
 | Test with your own photos | Whether files of your cameras come back identical, and how small they get. Your files are only read |
 
@@ -152,7 +153,7 @@ and `--types arw,jpg` takes only these kinds from folders. Run `fka` without arg
 
 ## Options
 
-- **Options...** sets the viewer, previews, thumbnails, processor use, disk space, the kinds of files to take from folders, and light or dark colours.
+- **Options...** sets the viewer, quick previews, how many photos are prepared in advance, thumbnails, processor use, disk space, the kinds of files to take from folders, and light or dark colours.
 - They also apply to double-clicking a `.fka` in Explorer.
 - If you move the program to another folder, choose it again with **Tools > Versions and Windows**.
 - **Tools > First setup** shows the most important choices in one window. It opens by itself the first time.

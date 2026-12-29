@@ -6,15 +6,17 @@ sys.path.insert(0, SOURCE)
 loader = importlib.machinery.SourceFileLoader("app", os.path.join(SOURCE, "app.pyw"))
 app_module = importlib.util.module_from_spec(importlib.util.spec_from_loader("app", loader))
 loader.exec_module(app_module)
-import options, tools
+import options, style, tools
 app_module.HERE, app_module.EXE, app_module.OPENER, app_module.DRAGGER = SOURCE, EXE, os.path.join(BIN, "fotarka-open.exe"), os.path.join(BIN, "fotarka-drag.exe")
 options.drag_helper = lambda *a: None  # the helper of the installed program is left alone
 
-asked, moved = [], []  # questions and messages, and what would have gone to the Recycle Bin
+asked, offered, moved = [], [], []  # questions and messages, the buttons of some, and what would have gone to the Recycle Bin
 ANSWER = {"value": False}
 for m in (app_module.messagebox, tools.messagebox):
     m.askyesno = lambda title, text, **k: (asked.append(text), ANSWER["value"])[1]
     m.showinfo = m.showerror = lambda title, text, **k: asked.append(text)
+CHOICE = {"value": None}  # the number of the button in questions with their own buttons; None: Cancel
+style.ask = lambda parent, title, text, choices: (asked.append(text), offered.append(choices), CHOICE["value"])[2]
 tools.recycle = lambda paths, window=0: (moved.extend(paths), list(paths))[1]
 
 root = tk.Tk()

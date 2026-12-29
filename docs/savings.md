@@ -63,6 +63,6 @@ DV, PSD, DDS, ICO, Radiance HDR and others are packed with a general method: it 
 ## Measure your own files
 
 - **Tools > Test with your own photos** packs copies, restores them, compares every byte, and shows the result per camera.
-- **Tools > Estimate the savings** packs a few files of every kind to see what a whole folder would give.
+- **Tools > Estimate the savings** packs a few files of every kind from the list. For a whole folder, use **Tools > What isn't packed yet** and then "Measure the savings".
 
 "Copy the result" in the first one gives a text without names of files or folders. You are welcome to post it in an [issue](https://github.com/fotarka-app/fotarka/issues), above all for a camera that is not here.

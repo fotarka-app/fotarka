@@ -1,7 +1,7 @@
 """How the windows look and where they open: light or dark colours, and always near the window they belong to."""
 import ctypes, tkinter as tk, winreg
 from ctypes import wintypes as w
-from tkinter import messagebox, ttk
+from tkinter import font, messagebox, ttk
 
 LIGHT = dict(back="#f0f0f0", field="#ffffff", text="#000000", grey="#666666", good="#14703a", bad="#b00020", warn="#8a5300", line="#d0d0d0", button="#e6e6e6", over="#dcecfa",
              choice="#0078d7", bar="#2a78d6", tip="#ffffe8", tip_text="#222222")
@@ -56,6 +56,13 @@ def apply(root, mode):
         s.map("Horizontal.TScale", background=[("disabled", C["line"]), ("active", "#8ab4ea")])
         s.configure("Vertical.TScrollbar", background=C["button"], troughcolor=C["field"])
         s.map("Vertical.TScrollbar", background=[("disabled", C["field"]), ("active", C["over"])], arrowcolor=[("disabled", C["field"])])
+        s.configure("Main.TButton", background=C["choice"], foreground="#ffffff")
+        s.map("Main.TButton", background=[("disabled", C["back"]), ("active", C["bar"])], foreground=[("disabled", "#74777e")])
+    bold = font.nametofont("TkDefaultFont", root).copy()
+    bold.configure(weight="bold")
+    _first["bold"] = bold  # a font lives as long as somebody holds it
+    s.configure("Main.TButton", font=bold)
+    s.configure("Empty.TLabel", background=C["field"], foreground=C["grey"])
     s.configure("Grey.TLabel", foreground=C["grey"])
     s.configure("Warn.TLabel", foreground=C["warn"])
     for name, colour in (("background", C["field"]), ("foreground", C["text"]), ("selectBackground", C["choice"]), ("selectForeground", "#ffffff")):
@@ -177,6 +184,34 @@ def _show_near(self, **options):
 
 
 messagebox.Message.show = _show_near
+
+
+def ask(parent, title, text, choices):
+    """A question whose buttons say what they do. Gives the number of the button, or None for Cancel."""
+    box, answer = tk.Toplevel(parent), []
+    box.title(title)
+    box.resizable(False, False)
+    box.transient(parent)
+    body = ttk.Frame(box, padding=(18, 16, 18, 14))
+    body.pack(fill="both")
+    label = ttk.Label(body, text=text, wraplength=480, justify="left")
+    label.pack(anchor="w")
+    row = ttk.Frame(body)
+    row.pack(anchor="e", pady=(16, 0))
+
+    def button(k, name):
+        b = ttk.Button(row, text=name, command=lambda: (answer.append(k), box.destroy()), default="active" if k == 0 else "normal")
+        b.pack(side="left", padx=(8, 0))
+        b.bind("<Return>", lambda e: b.invoke())
+        return b
+    first = [button(k, name) for k, name in enumerate(choices)][0]
+    button(None, "Cancel")
+    first.access_name = f"{text} {choices[0]}"  # screen readers begin here
+    near(box, parent)
+    first.focus_set()
+    box.grab_set()
+    parent.wait_window(box)
+    return answer[0] if answer else None
 
 
 def path_field(entry, var):

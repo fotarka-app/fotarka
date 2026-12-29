@@ -122,7 +122,9 @@ button("Compress").invoke(), wait()
 check("and the others are compressed", os.path.exists(q[0] + ".fka"), state(q[0]))
 app.clear()
 app.folder.set(f'"{os.path.join(WORK, "quoted out")}"')
+ANSWER["value"] = True  # the folder is new
 app.add([a]), button("Compress").invoke(), wait()
+ANSWER["value"] = False
 check("a folder with quotation marks", os.path.exists(os.path.join(WORK, "quoted out", "0.jpg.fka")), state(a))
 app.folder.set(""), app.clear()
 dup = os.path.join(WORK, "Dup")

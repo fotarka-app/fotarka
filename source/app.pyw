@@ -9,7 +9,7 @@ EXE = os.path.join(HERE, "fka.exe")
 DRAGGER = os.path.join(HERE, "fotarka-drag.exe")
 OPENER = os.path.join(HERE, "fotarka-open.exe")
 HIDE = subprocess.CREATE_NO_WINDOW
-TITLE = "Fotarka 1.4.1"
+TITLE = "Fotarka 1.4.2"
 PHOTOS = (*options.RAWS, *options.KINDS["take_jpeg"], *options.KINDS["take_other"])
 VIDEOS = options.KINDS["take_video"]
 DOWNLOADS = "https://github.com/fotarka-app/fotarka/releases/latest"
@@ -81,6 +81,36 @@ def tools_alive(pid):
 PACKED = ("packed already", "packed already, not copied")  # of .fka files in the list, when the photos are compressed
 
 
+FILTERS = (("All photos, videos and .fka files", (*PHOTOS, *VIDEOS, *options.PACKED)), ("RAW photos (ARW, NEF, CR2, RAF, DNG and others)", options.RAWS),
+           ("Pictures (JPEG, PNG, TIFF and others)", (*options.KINDS["take_jpeg"], *options.KINDS["take_other"])), ("Videos (MOV, MP4, MKV, MXF and others)", VIDEOS),
+           ("Packed files (.fka)", options.PACKED))
+EMPTY = """Drop photos, videos or folders here,
+or use "Add files..." and "Add folder..."
+
+RAW photos of nearly all cameras  \u00b7  JPEG, PNG, TIFF and other pictures
+MOV, MP4, MKV, MXF, R3D and other videos  \u00b7  packed .fka files
+
+Compress makes a smaller .fka file of each. Your originals stay as they are."""
+
+
+def look_at(folder, write=False):
+    """Can files be saved there? "there", "new" (it can be made), "away" (no such drive or server), or why not. Can take long: never in the window's own time."""
+    try:
+        if os.path.isdir(folder):
+            if write:  # Windows removes this empty file when it is closed
+                os.close(os.open(backup.long(os.path.join(folder, f"fotarka {os.getpid()}.tmp")), os.O_CREAT | os.O_EXCL | os.O_RDWR | os.O_TEMPORARY))
+            return "there"
+        if os.path.exists(folder):
+            return "This is a file, not a folder."
+        while (up := os.path.dirname(folder)) != folder:
+            folder = up
+            if os.path.isdir(folder):
+                return "new"
+        return "away"
+    except (OSError, ValueError) as e:
+        return getattr(e, "strerror", None) or str(e)
+
+
 def inside(path, folder):
     return os.path.normcase(os.path.abspath(path)).startswith(os.path.normcase(folder).rstrip("\\") + "\\")
 
@@ -99,7 +129,7 @@ class App:
         self.adding, self.waiting, self.after_adding, self.cancel, self.last = None, [], None, False, None
         self.only = tk.StringVar(value="0")  # the list shows only problems
         root.report_callback_exception = self.trouble_here
-        self.telling = False
+        self.telling = self.finding = self.only_now = self.placing = False  # finding: is the folder there? only_now: "Save in" was emptied for this time
         root.title(TITLE)
         root.iconbitmap(default=os.path.join(HERE, "app.ico"))
         root.protocol("WM_DELETE_WINDOW", self.close)
@@ -136,10 +166,10 @@ class App:
         ttk.Button(bar, text="Watch prediction", command=self.watch).pack(side="left", padx=(8, 0))
         self.watcher = None
         for text, mode in (("Check integrity", "check"), ("Restore", "unpack"), ("Compress", "pack")):
-            self.buttons.append(ttk.Button(bar, text=text, command=lambda m=mode: self.begin(m)))
+            self.buttons.append(ttk.Button(bar, text=text, command=lambda m=mode: self.begin(m), **(dict(style="Main.TButton", default="active") if mode == "pack" else {})))
             self.buttons[-1].pack(side="right", padx=(0, 6))
             self.workers[mode] = (self.buttons[-1], text)
-        row = ttk.Frame(root, padding=(8, 0, 8, 6))
+        row = ttk.Frame(root, padding=(8, 0, 8, 2))
         row.pack(fill="x")
         ttk.Label(row, text="Save in:").pack(side="left")
         self.folder = tk.StringVar(value=self.set["out"] if self.set["remember"] == "1" else "")
@@ -150,13 +180,16 @@ class App:
         ttk.Label(row, text="(empty = next to each file)", style="Grey.TLabel").pack(side="left", padx=6)
         row = ttk.Frame(root, padding=(8, 0, 8, 6))
         row.pack(fill="x")
-        ttk.Button(row, text="Options...", command=self.show_options).pack(side="left", padx=(0, 14))
-        ttk.Label(row, text="When you open a .fka:").pack(side="left")
-        self.quick, self.prepare = tk.StringVar(), tk.StringVar()
-        for text, var in (("Quick preview instead of RAW", self.quick), ("Prepare the next photos", self.prepare)):
-            ttk.Checkbutton(row, text=text, variable=var, onvalue="1", offvalue="0", command=self.switch).pack(side="left", padx=8)
+        self.place_line = ttk.Label(row, style="Grey.TLabel")
+        self.place_line.live = True
+        self.place_line.pack(anchor="w")
+        self.place_timer, self.placed = None, 0
+        self.folder.trace_add("write", lambda *_: self.tell_place())
+        root.bind("<FocusIn>", lambda e: e.widget is root and time.time() - self.placed > 5 and self.look_place(), add=True)  # a drive may be connected now
+        self.tell_place()
         row = ttk.Frame(root, padding=(8, 0, 8, 6))
         row.pack(fill="x")
+        ttk.Button(row, text="Options...", command=self.show_options).pack(side="left", padx=(0, 14))
         self.threads = options.Threads(row, "Processor threads:", self.set["threads"], self.change_threads, 260)
         self.threads.pack(side="left")
         ttk.Label(row, text="(can be changed while it works)", style="Grey.TLabel").pack(side="left")
@@ -172,6 +205,7 @@ class App:
         scroll.pack(side="right", fill="y")
         self.tree.pack(fill="both", expand=True)
         self.tree.access_name = "Files"
+        self.empty = ttk.Label(self.tree, text=EMPTY, style="Empty.TLabel", justify="center")
         self.colours()
         self.tree.bind("<Button-3>", self.menu_at)
         for key in ("<App>", "<Shift-F10>"):
@@ -204,7 +238,7 @@ class App:
         self.hint_text.live = True
         self.hint_text.pack(side="left", fill="x", expand=True)
         self.hint_text.bind("<Configure>", lambda e: self.hint_text.configure(wraplength=max(e.width - 4, 200)))
-        self.status = tk.StringVar(value="Drop photos, videos or folders here to make them smaller without losing anything. Double-click a file to view it, or drag it to another program. Originals stay as they are.")
+        self.status = tk.StringVar(value="Nothing is in the list yet.")
         self.only_box = ttk.Checkbutton(bottom, text="Show only problems", variable=self.only, onvalue="1", offvalue="0", command=self.filter, state="disabled")
         self.only_box.pack(side="right", pady=(4, 0), padx=(12, 0))
         line = ttk.Label(bottom, textvariable=self.status)
@@ -384,6 +418,7 @@ class App:
         self.items[p] = (row, place, n)
         self.names[os.path.normcase(p)] = p
         self.places.add(place.lower())
+        self.empty.place_forget()
         if self.only.get() == "1":
             self.tree.detach(row)
         return row
@@ -519,8 +554,10 @@ class App:
         if not self.fits("estimate"):
             return
         todo = self.chosen("estimate") or [p for p in self.items if not options.packed(p)]
-        if self.proc or self.adding or not todo:
-            messagebox.showinfo(TITLE, "Wait until the current work is done." if self.proc or self.adding else "Add some photos or videos first.")
+        if self.proc or self.adding:
+            messagebox.showinfo(TITLE, "Wait until the current work is done.")
+        elif not todo:
+            self.nothing("estimate", "")
         else:
             tools.Estimate(self.root, EXE, todo, str(options.count(self.set["threads"])))
 
@@ -536,11 +573,12 @@ class App:
         if messagebox.askyesno(TITLE, f"You have {TITLE}.\n\nOpen the download page in your browser, to see if there is a newer one? Fotarka itself doesn't go online.\n\n{DOWNLOADS}"):
             os.startfile(DOWNLOADS)
 
-    def add_files(self):
-        self.add_from(filedialog.askopenfilenames(initialdir=self.last_folder(), filetypes=[("Photos and videos", " ".join("*" + e for e in (*PHOTOS, *VIDEOS, *options.PACKED)))]))
+    def add_files(self, packed=False):
+        kinds = FILTERS[::-1] if packed else FILTERS  # Windows begins with the first one
+        self.add_from(filedialog.askopenfilenames(title="Add packed files" if packed else "Add photos and videos", initialdir=self.last_folder(), filetypes=[(name, " ".join("*" + e for e in ends)) for name, ends in kinds]))
 
     def add_folder(self):
-        if d := filedialog.askdirectory(initialdir=self.last_folder()):
+        if d := filedialog.askdirectory(title="Add a folder with all its subfolders (Windows doesn't show the files here)", initialdir=self.last_folder()):
             self.add_from([d])
 
     def last_folder(self):
@@ -557,8 +595,88 @@ class App:
         self.add(paths)
 
     def choose(self):
-        if d := filedialog.askdirectory():
+        if d := filedialog.askdirectory(title="Save packed and restored files in"):
             self.folder.set(os.path.normpath(d))
+        return bool(d)
+
+    # -- where files are saved
+    def where(self):
+        """The folder of "Save in", complete. Nothing: next to each file."""
+        folder = self.folder.get().strip().strip('"').strip()  # Explorer copies paths with quotation marks
+        return os.path.abspath(folder) if folder else ""
+
+    def tell_place(self):
+        """Another folder in "Save in"."""
+        self.only_now = False
+        self.place_line_now("there")
+        if self.place_timer:
+            self.root.after_cancel(self.place_timer)
+        self.place_timer = self.root.after(400, self.look_place)
+
+    def place_line_now(self, state):
+        """The line under "Save in"."""
+        folder = self.where()
+        text = {"new": "This folder isn't there yet. You are asked before it is made.", "away": "This folder can't be reached now. Is the drive connected, or the server on?"}.get(state, "Files can't be saved here: " + state)
+        if state == "there":
+            text = ("Packed and restored files are saved in " + ("this folder" if os.path.isabs(self.folder.get().strip().strip('"')) else folder) + ", with their subfolders. Nothing is overwritten.") if folder else \
+                "Each .fka file is saved next to its photo or video, and a restored file next to its .fka file. Nothing is overwritten."
+        self.place_line.configure(text=text, style="Grey.TLabel" if state == "there" else "Warn.TLabel")
+
+    def look_place(self):
+        """Is the folder there? In the background: a server that is off takes long to say nothing."""
+        self.place_timer, folder = None, self.where()
+        if folder and not self.placing:
+            self.placing, self.placed = True, time.time()
+            threading.Thread(target=lambda: self.events.put(["place", folder, look_at(folder)]), daemon=True).start()
+
+    def find_folder(self, folder, mode, then):
+        """Before the work, not after hours of it: can files be saved in this folder?"""
+        got = []
+        t = threading.Thread(target=lambda: got.append(look_at(folder, True)), daemon=True)
+        t.start()
+        t.join(.25)
+        slow = self.finding = t.is_alive()
+        if slow:
+            self.enable(False)
+            for b in (self.pause_button, self.stop_button):
+                b.configure(state="disabled")
+            self.status.set(f"Looking for {folder}...")
+
+        def look():
+            if t.is_alive():
+                self.root.after(100, look)
+                return
+            self.finding = False
+            if slow and not self.adding:
+                self.enable(True)
+                self.chosen_changed()
+            if self.settle(got[0], folder, mode):
+                self.when_added(then)
+        look()
+
+    def settle(self, state, folder, mode):
+        """What to do about a folder that isn't there. True: go on with what "Save in" says now."""
+        if state == "there":
+            return True
+        if state == "new":
+            if not messagebox.askyesno(TITLE, f"There is no folder with this name yet:\n{folder}\n\nMake it?"):
+                return False
+            try:
+                os.makedirs(folder, exist_ok=True)
+                self.tell_place()
+                return True
+            except OSError as e:
+                state = e.strerror or str(e)
+        else:
+            self.place_line_now(state)
+        why = "It can't be reached. Is the drive connected, or the server on?" if state == "away" else state
+        k = style.ask(self.root, TITLE, f"Files can't be saved in {folder}\n\n{why}\n\nNothing was done yet, and your files are as they were." + (
+                      " If you save next to each file now, Fotarka still remembers this folder for the next time you open it." if self.set["remember"] == "1" and self.set["out"] and os.path.abspath(self.set["out"]) == folder else ""),
+                      ["Choose another folder...", "Save next to each file"])
+        if k == 1:
+            self.folder.set("")
+            self.only_now = True
+        return k == 1 or k == 0 and self.choose()
 
     def clear(self):
         self.tree.delete(*self.order)
@@ -634,8 +752,6 @@ class App:
             self.colours()
         self.threads.set(self.set["threads"])
         self.tell(f"threads {options.count(self.set['threads'])}")
-        self.quick.set(self.set["quick"])
-        self.prepare.set("1" if int(self.set["ahead"]) + int(self.set["behind"]) else "0")
         side = int(self.set["list_size"])
         ttk.Style(self.root).configure("Treeview", rowheight=max(20, side + 4))
         self.tree.column("#0", width=380 + side)
@@ -643,15 +759,6 @@ class App:
             self.side, self.pictures = side, {}
             for row in self.order:
                 self.tree.item(row, image="")
-
-    def switch(self):
-        """The two switches on the main window."""
-        self.set["quick"] = self.quick.get()
-        if self.prepare.get() == "0":
-            self.set["ahead"] = self.set["behind"] = "0"
-        elif self.set["ahead"] == self.set["behind"] == "0":
-            self.set["ahead"] = "1"
-        self.keep()
 
     def keep(self):
         self.saving = None
@@ -698,6 +805,7 @@ class App:
 
     def name_buttons(self, count=None):
         """What will be worked on is on the button itself: a file is soon chosen by accident."""
+        self.empty.place_forget() if self.items else self.empty.place(relx=.5, rely=.55, anchor="center")
         word = "selected" if count is not None or self.tree.selection() else "shown"
         for mode, (thing, text) in self.workers.items():
             n = len(self.chosen(mode)) if count is None else count
@@ -740,18 +848,22 @@ class App:
         messagebox.showinfo(TITLE, f"None of the chosen files is {kind}.\n\nChoose others, or press Esc in the list to choose none: then all files are taken." if self.tree.selection() else f"None of the files that are shown is {kind}.\n\nTurn off \"Show only problems\" to work on the others.")
         return False
 
-    def start(self, mode, only=None):
-        if self.proc or self.adding:
+    def start(self, mode, only=None, sure=None):
+        """`sure`: files can be saved in this folder."""
+        if self.proc or self.adding or self.finding:
             return
         self.mend, self.matches, self.paused = ([], [], False)
         photos = mode in ("pack", "compare")
-        folder = self.folder.get().strip().strip('"').strip()  # Explorer copies paths with quotation marks
+        folder = self.where()
         todo = {p: i for p, i in self.items.items() if options.packed(p) != photos and (only is None or p in only)}
         if not todo:
-            messagebox.showinfo(TITLE, self.nothing(mode, folder))
+            self.nothing(mode, folder)
+            return
+        if folder and mode in ("pack", "unpack") and sure != folder:
+            self.find_folder(folder, mode, lambda: self.start(mode, only, folder))
             return
         if mode == "pack":
-            self.target, self.stayed, self.left_out = os.path.abspath(folder) if folder else "", [], []
+            self.target, self.stayed, self.left_out = folder, [], []
             rows = set(self.tree.selection())
             for p, i in self.items.items():
                 if options.packed(p) and (only is None or i[0] in rows):
@@ -765,12 +877,12 @@ class App:
         fd, self.list = tempfile.mkstemp(suffix=".txt", prefix="fotarka_")
         with open(fd, "w", encoding="utf-8", newline="\n") as f:
             f.writelines(f"{p}\t{i[1]}\n" for p, i in todo.items())
-        args = [EXE, mode, "--lines", "--list", self.list] + (["-o", os.path.abspath(folder)] if folder else [])
+        args = [EXE, mode, "--lines", "--list", self.list] + (["-o", folder] if folder else [])
         if mode == "compare":  # drives without a Recycle Bin need no test: their originals stay
             args.append("--bin")
             self.states = tools.states(todo)
         args += [a for a in options.pack_arguments(self.set) if mode == "pack" or a not in options.pack_choices(self.set)]
-        if self.set["remember"] == "1" and self.set["out"] != folder:
+        if self.set["remember"] == "1" and self.set["out"] != folder and not self.only_now:
             self.set["out"] = folder
             self.keep()
         try:
@@ -783,7 +895,7 @@ class App:
         if mode in ("pack", "unpack"):  # to go on after the program or the computer was closed
             try:
                 os.makedirs(options.FOLDER, exist_ok=True)
-                self.work = dict(mode=mode, folder=os.path.abspath(folder) if folder else "", files=[(p, i[1]) for p, i in todo.items()])
+                self.work = dict(mode=mode, folder=folder, files=[(p, i[1]) for p, i in todo.items()])
                 self.note_work()
             except OSError:
                 pass
@@ -803,13 +915,25 @@ class App:
 
     def nothing(self, mode, folder):
         """Why this work can't begin, and what to do instead."""
-        if mode not in ("pack", "compare"):
-            return ("There is no .fka file in the list.\n\nThis works with packed files. Click \"Add files...\" and choose them: they have the name of the photo or video with .fka behind it, "
-                    "and are next to where it was, or in the folder that was chosen under \"Save in\".")
-        if not self.items:
-            return "Add some photos or videos first."
-        return "Everything in the list is packed already." + (
-            f"\n\nCompress doesn't copy packed files to another folder. For a copy in {folder}, use Tools > Backup to a server or drive." if mode == "pack" and folder else "")
+        add = [("Add files...", self.add_files), ("Add folder...", self.add_folder)]
+        if mode not in ("pack", "compare", "estimate"):
+            text, ways = ("There is no .fka file in the list.\n\nThis works with packed files. They have the name of the photo or video with .fka behind it, "
+                          "and are next to where it was, or in the folder that was chosen under \"Save in\"."), [("Add .fka files...", lambda: self.add_files(True)), add[1]]
+        elif not self.items:
+            text, ways = {"pack": "The list is empty.\n\nFirst add the photos and videos that should get smaller. You can also drop them on the window.",
+                          "compare": "The list is empty.\n\nFirst add the originals that you want to remove, or their folder. Fotarka tests that each one is packed and restores exactly. "
+                                     "Only then it asks, and moves them to the Recycle Bin.",
+                          "estimate": "The list is empty.\n\nThis packs a few of your photos and videos to see how much smaller they get. Nothing is saved.\n\n"
+                                      "Add some first. Or look in a whole folder without adding it: then use \"Measure the savings\" there."}[mode], add + [("Look in a folder...", self.overview)] * (mode == "estimate")
+        elif mode == "pack" and folder:
+            text, ways = (f"Everything in the list is packed already.\n\nCompress doesn't copy packed files to another folder. For a copy in {folder}, use Tools > Backup to a server or drive.",
+                          [("Make a backup...", lambda: backup.Backups(self.root, EXE))])
+        else:
+            messagebox.showinfo(TITLE, "Everything in the list is packed already.")
+            return
+        k = style.ask(self.root, TITLE, text, [w[0] for w in ways])
+        if k is not None:
+            ways[k][1]()
 
     def tell_hint(self, kind="", text="", label="", action=None):
         """A line with a button over the progress bar. Nothing: it goes away."""
@@ -991,6 +1115,12 @@ class App:
             if image and side == self.side and self.tree.exists(row):
                 self.pictures[row] = ImageTk.PhotoImage(image)
                 self.tree.item(row, image=self.pictures[row])
+        elif e[0] == "place":
+            self.placing = False
+            if e[1] != self.where():
+                self.look_place()
+            elif e[2] != "there" or str(self.place_line["style"]) == "Warn.TLabel":
+                self.place_line_now(e[2])
         elif e[0] == "found":
             for p, place, n in e[1]:
                 self.add_one(p, place, n)
