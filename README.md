@@ -67,7 +67,7 @@ restored and compared before it is saved, but how much smaller they get isn't me
 
 You need 64-bit Windows 10 or 11.
 
-1. Download `Fotarka-Setup-1.8.0.exe` from the [latest release](https://github.com/fotarka-app/fotarka/releases/latest).
+1. Download `Fotarka-Setup-1.8.1.exe` from the [latest release](https://github.com/fotarka-app/fotarka/releases/latest).
 2. Run it. The setup is not signed, so Windows may warn about an unknown publisher: choose "More info", then "Run anyway".
 3. Choose what you want: opening `.fka` files with a double-click, dragging them into other programs, a desktop icon, and `fka` on the command line.
 4. The first time you open Fotarka, a short setup asks where packed files should go, what to pack, and what to set up in Windows.

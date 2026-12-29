@@ -76,7 +76,7 @@ class Work(Worker):
     def on_part(self, n, *made):
         self.bar.configure(value=n)
         whole = float(self.bar["maximum"])
-        self.status.set(f"{self.doing}: {min(99, int(100 * n / whole))}%" if whole > 1 else self.doing)
+        self.status.set(f"{self.doing}: {min(99, int(100 * n / whole))}%" if whole > 1 and n else f"{self.doing}...")  # some files say nothing until they are done
 
     def on_stopped(self):
         self.working(False)
@@ -227,12 +227,14 @@ class Contents(Work):
         self.tree.bind("<ButtonPress-1>", self.pressed)
         self.tree.bind("<B1-Motion>", self.moved)
         self.tree.bind("<ButtonRelease-1>", self.released)
+        self.tree.bind("<Double-1>", self.double)
+        self.tree.bind("<Return>", lambda e: [self.open(self.paths[r]) for r in self.tree.selection()[:1] if self.kinds[self.paths[r]] == "file"] and "break")
         self.foot(("Restore everything...", self.everything), ("Restore the chosen files...", self.some), ("Check", self.check))
         r = self.row()
         for text, action in (("Add files...", self.add_files), ("Add a folder...", self.add_folder), ("Delete the chosen...", self.remove)):
             self.keys.append(ttk.Button(r, text=text, command=action))
             self.keys[-1].pack(side="left", padx=(0, 6))
-        ttk.Label(r, text="or drop files here. Drag files out of the list to restore them.", style="Grey.TLabel").pack(side="left", padx=6)
+        ttk.Label(r, text="or drop files here. Drag files out to restore them, double-click to open.", style="Grey.TLabel").pack(side="left", padx=6)
         self.facts = small.Facts(self.body)
         self.tree.bind("<Delete>", lambda e: self.remove())
         self.hwnd = None
@@ -251,7 +253,12 @@ class Contents(Work):
         return "list", [l.split("\t", 3) for l in r.stdout.splitlines()]
 
     def on_error(self, text):
+        self.helping = None
         super().on_error(text.removeprefix("ValueError: "))
+
+    def on_stopped(self):
+        self.helping = None
+        super().on_stopped()
 
     def fill(self, all):
         opened = {p for p, r in self.rows.items() if self.tree.item(r, "open")}
@@ -338,9 +345,11 @@ class Contents(Work):
             n = len(self.tree.selection())
             self.status.set(f"{n} chosen. A folder stands for all that is in it." if n else self.summary)
 
-    def ready(self, doing):
+    def ready(self, doing, paths=()):
+        """`paths`: only these are restored. The numbers of fka.exe are for the whole archive."""
         self.doing, self.changing = doing, None
-        self.bar.configure(value=0, maximum=max(1, os.path.getsize(self.path)))
+        part = sum(self.sums[p][0] for p in paths if not any(p.startswith(q + "\\") for q in paths)) / max(1, self.sums[""][0]) if paths else 1
+        self.bar.configure(value=0, maximum=max(1, os.path.getsize(self.path) * part))
         self.working(True)
         self.status.set(doing)
 
@@ -360,7 +369,7 @@ class Contents(Work):
             messagebox.showinfo(TITLE, "Choose files or folders in the list first.", parent=self)
         elif d := self.place():
             self.wanted = os.path.join(d, options.plain(os.path.basename(self.path)))
-            self.ready("Restoring")
+            self.ready("Restoring", paths)
             self.begin(self.pick, paths, d)
 
     def pick(self, paths, d):
@@ -394,45 +403,102 @@ class Contents(Work):
         return "break"
 
     def drag(self, paths):
-        """Other programs can't read an archive, so the files are restored first, in the folder for such copies."""
+        """Other programs can't read an archive. Empty files with the same names are dragged, and when they are let go somewhere the real ones take their place."""
         if self.busy:
             self.status.set("Drag again when the current work is done.")
             return
         paths = tuple(sorted(p for p in paths if not any(p.startswith(q + "\\") for q in paths)))
         if self.there(paths):
-            self.drag_now(paths)
+            self.drag_now(paths, self.copies[paths][1])
             return
-        self.wanted, self.helping = None, paths
-        self.ready("Restoring for the other program. Keep the mouse button down, or drag again when it is ready")
-        self.begin(self.copy, paths)
-
-    def copy(self, paths):
-        """In the background: a new folder for every time, so that nothing is ever in the way."""
-        name = options.plain(os.path.basename(self.path))
-        chosen = options.cache(self.values)
-        for base in (chosen if os.path.isabs(chosen) else os.path.join(os.path.dirname(os.path.abspath(self.path)), options.CACHE), tempfile.gettempdir()):
-            try:
-                os.makedirs(base, exist_ok=True)
-                d = tempfile.mkdtemp(prefix=name[:40] + " ", dir=base)
-                break
-            except OSError:
-                continue  # such as an archive on a disk that can only be read
-        else:
-            raise ValueError("There is no folder where the files can be restored.")
-        e = None
         try:
-            e = self.pick(paths, d)
+            d, tops = self.new_place(paths)
+            for p, top in zip(paths, tops):
+                os.makedirs(top if self.kinds[p] == "folder" else os.path.dirname(top), exist_ok=True)
+                if self.kinds[p] == "file":
+                    open(top, "xb").close()
+        except OSError as e:
+            self.status.set(f"The files can't be restored for dragging: {e.strerror}")
+            return
+        self.drag_now(paths, tops, lambda: self.dropped_there(paths, d, tops))
+        if not self.copies.get(paths, ("",))[0] == d:  # not dropped, or not restored
+            shutil.rmtree(long(d), ignore_errors=True)
+
+    def new_place(self, paths):
+        """A new temporary folder for these files, on a drive with enough room, and where they will be in it."""
+        need = sum(self.sums[p][0] for p in paths)
+        chosen, error = options.cache(self.values), None
+        beside = os.path.join(os.path.dirname(os.path.abspath(self.path)), options.CACHE)
+        for base in (chosen if os.path.isabs(chosen) else tempfile.gettempdir(), tempfile.gettempdir(), beside):
+            try:
+                if shutil.disk_usage(base if os.path.isdir(base) else os.path.dirname(base)).free < need + (64 << 20):
+                    continue
+                os.makedirs(base, exist_ok=True)
+                d = tempfile.mkdtemp(prefix="Fotarka ", dir=base)
+                break
+            except OSError as e:
+                error = e  # such as an archive on a disk that can only be read
+        else:
+            raise error or OSError(28, f"there is no drive with {size(need)} free")
+        tops, used = [], set()
+        for k, p in enumerate(paths):
+            name = p.rpartition("\\")[2]
+            tops.append(os.path.join(d, str(k), name) if name.lower() in used else os.path.join(d, name))
+            used.add(name.lower())
+        return d, tops
+
+    def dropped_there(self, paths, d, tops):
+        """The mouse button was let go: now the files are needed. The other program waits until they are there."""
+        x, y = self.winfo_pointerxy()
+        over = self.winfo_containing(x, y)
+        if over is not None and over.winfo_toplevel() is self:
+            return False
+        self.fetch(paths, d, tops)
+        while self.winfo_exists() and self.busy:
+            self.update()
+            time.sleep(.01)
+        return self.winfo_exists() and paths in self.copies and self.copies[paths][0] == d
+
+    def fetch(self, paths, d, tops, then=None):
+        self.wanted, self.helping = None, then or (lambda: None)
+        self.ready("Restoring", paths)
+        self.begin(self.copy, paths, d, tops)
+
+    def copy(self, paths, d, tops):
+        """In the background: restores in a folder of its own first, so that nothing half done has a real name."""
+        inner = tempfile.mkdtemp(prefix="new ", dir=d)
+        try:
+            e = self.pick(paths, inner)
             if e[0] == "ok":
+                root = os.path.join(inner, options.plain(os.path.basename(self.path)))
                 for p, k in self.kinds.items():  # empty folders too
                     if k == "folder" and any(p == q or p.startswith(q + "\\") for q in paths):
-                        os.makedirs(long(os.path.join(d, name, p)), exist_ok=True)
-                files = [os.path.join(a, f) for a, _, names in os.walk(long(d)) for f in names]
-                self.copies[paths] = d, [os.path.join(d, name, p) for p in paths], {f: (os.stat(f).st_size, os.stat(f).st_mtime_ns) for f in files}
-                self.made.append((d, self.copies[paths][2]))  # all of them, for the end
+                        os.makedirs(long(os.path.join(root, p)), exist_ok=True)
+                files = {}
+                for p, top in zip(paths, tops):
+                    os.makedirs(os.path.dirname(top), exist_ok=True)
+                    self.swap(long(os.path.join(root, p)), long(top))
+                    for f in [os.path.join(a, f) for a, _, names in os.walk(long(top)) for f in names] if self.kinds[p] == "folder" else [long(top)]:
+                        files[f] = os.stat(f).st_size, os.stat(f).st_mtime_ns
+                self.copies[paths] = d, tops, files
+                self.made.append((d, files))
         finally:
-            if not e or e[0] != "ok":
-                shutil.rmtree(long(d), ignore_errors=True)
+            shutil.rmtree(long(inner), ignore_errors=True)
         return e
+
+    @staticmethod
+    def swap(new, top):
+        """The real one takes the place of the empty one. Explorer may be looking at that for a moment."""
+        for n in range(50):
+            try:
+                if os.path.isdir(top):
+                    os.rmdir(top)  # only if it is empty
+                os.replace(new, top)
+                return
+            except OSError:
+                if n == 49:
+                    raise
+                time.sleep(.1)
 
     def there(self, paths):
         """The restored copies, if they are still as we made them."""
@@ -445,34 +511,72 @@ class Contents(Work):
         except OSError:
             return False
 
-    def drag_now(self, paths):
-        d, tops, _ = self.copies[paths]
+    def drag_now(self, paths, tops, before=None):
         self.sending = True
         try:
-            taken = dnd.drag_files(self, tops, True)
+            taken = dnd.drag_files(self, tops, True, before)
         finally:
-            self.after(500, lambda: setattr(self, "sending", False))  # a drop on our own window arrives a little later
-        if taken:
+            if self.winfo_exists():
+                self.after(500, lambda: setattr(self, "sending", False))  # a drop on our own window arrives a little later
+        if self.winfo_exists() and taken:
             self.status.set(f"{len(tops)} file(s) or folder(s) handed over, bit for bit the same as they were.")
 
-    def drag_ready(self, e):
-        paths, self.helping = self.helping, None
-        if e[0] != "ok":
-            self.status.set(e[2])
-        elif dnd.held():
-            self.drag_now(paths)
-        else:
-            self.status.set("The files are ready: drag them now.")
+    def fetched(self, e):
+        then, self.helping = self.helping, None
+        self.bar.configure(value=0)
+        self.status.set(self.summary if e[0] == "ok" else e[2])
+        if e[0] == "ok":
+            then()
+
+    # -- opening one file
+    PROGRAMS = (".exe", ".com", ".bat", ".cmd", ".ps1", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".hta", ".msi", ".msp", ".scr", ".cpl", ".lnk", ".url", ".reg", ".jar", ".msc", ".pif", ".appref-ms", ".py", ".pyw")
+
+    def double(self, e):
+        row = self.tree.identify_row(e.y)
+        if row and self.kinds[self.paths[row]] == "file" and self.tree.identify_region(e.x, e.y) in ("tree", "cell"):
+            self.press = None
+            self.open(self.paths[row])
+            return "break"
+
+    def open(self, path):
+        """A temporary copy opens in the program that Windows uses for it."""
+        if self.busy:
+            self.status.set("Open it again when the current work is done.")
+            return
+        name = path.rpartition("\\")[2]
+        if name.lower().endswith(self.PROGRAMS) and style.ask(self, TITLE, f'"{name}" is a program or can start one. Open it only if you know where it comes from.', ["Open it"]) != 0:
+            return
+        if self.there((path,)):
+            self.start_file(path)
+            return
+        try:
+            d, tops = self.new_place((path,))
+        except OSError as e:
+            self.status.set(f"This file can't be opened: {e.strerror}")
+            return
+        self.fetch((path,), d, tops, lambda: self.start_file(path))
+
+    def start_file(self, path):
+        top = self.copies[(path,)][1][0]
+        try:
+            os.startfile(top)
+            self.status.set(f"Opened a temporary copy: {top}\nWhat you change in it stays in the copy. To keep that, add the file to the archive again.")
+        except OSError as e:
+            self.status.set(f"Windows can't open this file: {e.strerror}. It is here: {top}")
 
     def close(self):
         """Restored copies that Explorer didn't take away are still there. Another program may need them."""
         if self.busy or self.sending:
             super().close()
             return
-        left = {f: s for _, files in self.made for f, s in files.items() if self.same(f, s)}
+        there = {f: s for _, files in self.made for f, s in files.items() if os.path.exists(f)}
+        left = {f: s for f, s in there.items() if self.same(f, s)}
+        if len(there) > len(left):
+            new = [f.removeprefix("\\\\?\\") for f in there if f not in left]
+            messagebox.showinfo(TITLE, f"{len(new)} temporary copies were changed. They are not in the archive, and stay where they are:\n\n" + "\n".join(new[:5]) + ("\n..." if len(new) > 5 else ""), parent=self)
         if left:
-            k = style.ask(self, TITLE, f"{len(left)} restored copies from dragging, {size(sum(s[0] for s in left.values()))}, are still in\n{os.path.dirname(self.made[0][0])}\n\n"
-                          "Keep them if the program where you dropped them works with these files, or if copying isn't finished yet. The archive has all of them in any case.", ["Keep them", "Delete the copies"])
+            k = style.ask(self, TITLE, f"{len(left)} temporary copies, {size(sum(s[0] for s in left.values()))}, are still in\n{os.path.dirname(self.made[0][0])}\n\n"
+                          "Keep them if a program still has them open or works with them, or if copying isn't finished yet. The archive has all of them in any case.", ["Keep them", "Delete the copies"])
             if k is None:
                 return
             if k == 1:
@@ -482,6 +586,9 @@ class Contents(Work):
                             os.unlink(f)
                     except OSError:
                         pass
+        elif not self.made:
+            self.destroy()
+            return
         for d, _ in self.made:
             for a, _, _ in os.walk(long(d), topdown=False):
                 try:
@@ -644,7 +751,7 @@ class Contents(Work):
             return
         self.working(False)
         if self.helping:
-            self.drag_ready(e)
+            self.fetched(e)
             return
         if self.changing:
             self.after_change(e)

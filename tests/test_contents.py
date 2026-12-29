@@ -178,41 +178,172 @@ if c.map:
     check("a click chooses it in the list", [c.paths[r] for r in c.tree.selection()] == [p] and c.map.find_withtag("mark"), c.tree.selection())
 picture("contents_sizes")
 
-# -- dragged out
-handed, down_now = [], [True]
-folders.dnd.held = lambda: down_now[0]
-folders.dnd.drag_files = lambda w, paths, away=False: (handed.append((paths, away)), True)[1]
-cache = os.path.join(WORK, "Fotarka cache")
+# -- the percentage counts what is chosen, not the whole archive
+long_one = os.path.join(WORK, "Long.dra")
+os.makedirs(long_one)
+for k in range(3):
+    with open(os.path.join(long_one, f"{k}.bin"), "wb") as f:
+        f.write(os.urandom(90_000_000))
+fka("archive", long_one)
+v = folders.Contents(root, EXE, app.set, long_one + ".fka")
+wait(lambda: not v.busy)
+said = []
+v.status.trace_add("write", lambda *_: said.append(v.status.get()))
+v.wanted = None
+v.ready("Restoring", ["0.bin"])
+v.begin(v.pick, ["0.bin"], os.path.join(WORK, "part"))
+wait(lambda: not v.busy)
+seen_ = [int(t.split(": ")[1][:-1]) for t in said if t.startswith("Restoring: ")]
+check("one of three files: it goes up to the end", seen_ and max(seen_) >= 90 and seen_ == sorted(seen_), seen_)
+v.close()
+
+# -- dragged out: dropped in a real folder by the same part of Windows that Explorer uses, only without a mouse
+import dnd
+from ctypes import wintypes
+temp = os.path.join(WORK, "temp")
+os.makedirs(temp)
+folders.tempfile.tempdir = temp
+goal = os.path.join(WORK, "goal")
+os.makedirs(goal)
+shell = ctypes.windll.shell32
+shell.SHBindToObject.argtypes = [ctypes.c_void_p] * 5
+handed, during, let_go = [], [], [True]
+
+
+def shell_drop(window, paths, away=False, before=None):
+    data, item, folder, target, effect = dnd.data_of(paths), ctypes.c_void_p(dnd.shell.ILCreateFromPathW(goal)), ctypes.c_void_p(), ctypes.c_void_p(), wintypes.DWORD(3 if away else 1)
+    shell.SHBindToObject(None, item, None, dnd._guid("{000214E6-0000-0000-C000-000000000046}"), ctypes.cast(ctypes.byref(folder), ctypes.c_void_p))
+    assert data and dnd._call(folder, 8, int(window.wm_frame(), 16), dnd._guid("{00000122-0000-0000-C000-000000000046}"), ctypes.cast(ctypes.byref(target), ctypes.c_void_p)) == 0
+    call = lambda n, *kinds: ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, *kinds)(ctypes.cast(target, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents[n])
+    V, U, L = ctypes.c_void_p, wintypes.DWORD, ctypes.c_longlong
+    call(3, V, U, L, V)(target, data, 1, 0, ctypes.byref(effect))
+    call(4, U, L, V)(target, 1, 0, ctypes.byref(effect))
+    during.append(({p: os.path.getsize(p) if os.path.isfile(p) else None for p in paths}, effect.value))
+    if before:
+        s = dnd.Source(before)
+        ask = lambda escape, keys: ctypes.WINFUNCTYPE(ctypes.c_long, V, wintypes.BOOL, U)(ctypes.cast(s.it, ctypes.POINTER(ctypes.POINTER(V))).contents[3])(s.it, escape, keys)
+        ctypes.WINFUNCTYPE(ctypes.c_long, V, U)(ctypes.cast(s.it, ctypes.POINTER(ctypes.POINTER(V))).contents[4])(s.it, effect.value if let_go[0] else 0)
+        assert ask(0, 1) == 0
+        if ask(0, 0) != s.DROP:
+            call(5)(target)
+            return False
+    handed.append({p: sha(p) if os.path.isfile(p) else None for p in paths})
+    call(6, V, U, L, V)(target, data, 0, 0, ctypes.byref(effect))
+    dnd._call(data, 2)
+    return True
+
+
+real_drag, folders.dnd.drag_files = folders.dnd.drag_files, shell_drop
+c.winfo_containing = lambda x, y: None  # wherever the mouse of this computer is just now
 state = sha(file)
 box = lambda p: (c.tree.see(c.rows[p]), root.update(), c.tree.bbox(c.rows[p], "#0"))[2]
-c.tree.selection_set(c.rows["Media\\big.png"], c.rows["project.drp"], c.rows["Media\\big.jpg"])
-x, y, w, h = box("Media\\big.png")
+three = ["Media\\big.jpg", "Media\\big.png", "project.drp"]
+c.tree.selection_set(*(c.rows[p] for p in three))
+x, y, w, h = box(three[1])
 c.tree.event_generate("<ButtonPress-1>", x=x + 60, y=y + 8), c.tree.event_generate("<B1-Motion>", x=x + 90, y=y + 30), root.update()
-wait(lambda: handed, 30)
-got = handed[-1][0] if handed else []
-check("three files are dragged with the mouse, restored", len(got) == 3 and all(sha(p) == sha(os.path.join(top, "Media" if "big" in p else "", os.path.basename(p))) for p in got) and handed[-1][1], got)
-check("they are in the folder for such copies", all(p.startswith(cache) for p in got), got)
-n = len(handed)
-c.drag(["Media\\big.jpg", "project.drp", "Media\\big.png"])
-check("again: at once, nothing is restored twice", len(handed) == n + 1 and not c.busy and handed[-1][0] == got)
-with open(got[0], "ab") as f:
-    f.write(b"changed")
-c.drag(["Media\\big.jpg", "project.drp", "Media\\big.png"])
-wait(idle), wait(lambda: False, .1)
-check("a copy that was changed is not given again", handed[-1][0] != got and sha(handed[-1][0][0]) != sha(got[0]), handed[-1])
-down_now[0] = False
-n = len(handed)
-c.drag(["Media", "Media\\big.png", "empty"])
-wait(idle)
-check("the button is up already: said", len(handed) == n and "drag them now" in c.status.get(), c.status.get())
-c.drag(["Media", "empty"])
-tops = handed[-1][0]
-check("whole folders, empty ones too", [os.path.basename(p) for p in tops] == ["Media", "empty"] and os.path.isdir(tops[1]) and sum(len(f) for _, _, f in os.walk(tops[0])) == len(inner), tops)
-drop(c, tops[0])
-n = len(asked)
+check("the drag begins at once, with empty files", during and len(during[0][0]) == 3 and not any(during[0][0].values()) and during[0][1], during)
+check("the real files are there before the other program hears of the drop", handed and sorted(handed[0].values()) == sorted(sha(os.path.join(top, p)) for p in three), handed)
+arrived = lambda *names: wait(lambda: all(os.path.exists(os.path.join(goal, n)) for n in names), 15)
+check("Windows put them where they were dropped", arrived("big.jpg", "big.png", "project.drp") and all(sha(os.path.join(goal, os.path.basename(p))) == sha(os.path.join(top, p)) for p in three), os.listdir(goal))
 wait(lambda: False, .3)
-check("dropped on its own window: nothing", len(asked) == n, asked[n:])
+check("moved, so nothing is left in the temporary folder", not [f for _, _, fs in os.walk(temp) for f in fs], list(os.walk(temp)))
+check("and that is said", "3 file(s) or folder(s) handed over" in c.status.get(), c.status.get())
+c.drag(["Media", "Media\\big.png", "empty"])
+check("whole folders, empty ones too", arrived("Media", "empty") and sum(len(f) for _, _, f in os.walk(os.path.join(goal, "Media"))) == len(inner) and all(sha(os.path.join(goal, p)) == sha(os.path.join(top, p)) for p in inner if os.path.exists(os.path.join(top, p))), list(os.walk(goal)))
+let_go[0] = False
+n = len(handed)
+c.drag(["Media\\big.bmp"])
+check("let go where nothing takes it: nothing is restored, nothing stays", len(handed) == n and not c.busy and not [f for _, _, fs in os.walk(temp) for f in fs])
+let_go[0] = True
+c.winfo_containing = lambda x, y: c.tree
+c.drag(["Media\\big.bmp"])
+check("on its own window: nothing", len(handed) == n and not [f for _, _, fs in os.walk(temp) for f in fs])
+c.winfo_containing = lambda x, y: None
+c.after(30, c.halted)
+c.drag(["Media"])
+check("stopped while the files are made: nothing is dropped, nothing stays", len(handed) == n and not c.busy and "Stopped" in c.status.get() and not [f for _, _, fs in os.walk(temp) for f in fs], (c.status.get(), list(os.walk(temp))))
+c.after(1000, lambda: None)
 wait(lambda: not c.sending, 3)
+
+# the real one of Windows, which asks our side whether to go on: that always says no here, so nothing is dropped anywhere
+asked_us = []
+source_was = dnd.Source.go_on
+
+
+def let_go_now(self, this, escape, keys):
+    """As if the button was let go over a place that takes the files. What comes after is ours."""
+    asked_us.append(keys)
+    self.effect = 1
+    return source_was(self, this, 0, 0)
+
+
+def makes():
+    """The files are being made for a while, and the window answers meanwhile. In the end: no, so nothing is dropped."""
+    until = time.time() + 2
+    while time.time() < until:
+        c.update()
+        time.sleep(.01)
+    during_.append(len(asked_us))
+    return False
+
+
+during_ = []
+dnd.Source.go_on = let_go_now
+
+
+class Thread(ctypes.Structure):
+    _fields_ = [("size", wintypes.DWORD), ("flags", wintypes.DWORD), *((n, wintypes.HWND) for n in ("active", "focus", "capture", "menu", "moving", "caret")), ("place", wintypes.RECT)]
+
+
+def nudge(thread, end):
+    """Windows only asks when the mouse moves: this says so to our own window. No answer for long: the test ends."""
+    user, stop = ctypes.WinDLL("user32"), time.time() + 20
+    user.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, ctypes.c_size_t, ctypes.c_ssize_t]
+    while not end.wait(.05):
+        t = Thread(ctypes.sizeof(Thread))
+        user.GetGUIThreadInfo(thread, ctypes.byref(t))
+        if t.capture:
+            user.PostMessageW(t.capture, 0x200, 1, 0)
+        if time.time() > stop:
+            print("FAIL   the drag of Windows never asks", flush=True)
+            os._exit(1)
+
+
+import threading
+end = threading.Event()
+threading.Thread(target=nudge, args=(ctypes.windll.kernel32.GetCurrentThreadId(), end), daemon=True).start()
+gone_ = real_drag(c, [os.path.join(goal, "big.png")], True, makes)
+end.set()
+check("the drag of Windows works with our side of it, and waits while the files are made", gone_ is False and during_ == [1] and len(asked_us) == 1 and os.path.exists(os.path.join(goal, "big.png")), (asked_us, during_))
+dnd.Source.go_on = source_was
+
+# -- opened with a double click
+opened_ = []
+folders.os.startfile = lambda p: opened_.append(p)
+c.tree.selection_set(c.rows["Media\\big.png"])
+x, y, w, h = box("Media\\big.png")
+for event in ("<ButtonPress-1>", "<ButtonRelease-1>", "<ButtonPress-1>", "<ButtonRelease-1>"):
+    c.tree.event_generate(event, x=x + 60, y=y + 8)
+wait(lambda: opened_, 20)
+check("a double click opens a temporary copy", len(opened_) == 1 and opened_[0].startswith(temp) and os.path.basename(opened_[0]) == "big.png" and sha(opened_[0]) == sha(os.path.join(top, "Media", "big.png")), (opened_, c.status.get()))
+c.open("Media\\big.png")
+check("again: the same copy, at once", len(opened_) == 2 and opened_[0] == opened_[1])
+row = c.rows["Media"]
+was_open = c.tree.item(row, "open")
+c.double(type("E", (), dict(zip("xy", (lambda b: (b[0] + 60, b[1] + 8))(box("Media")))))())
+check("a folder isn't opened that way", len(opened_) == 2 and not c.busy)
+c.kinds["Media\\setup.exe"] = "file"
+n = len(asked)
+c.open("Media\\setup.exe")
+check("a program: asked first", len(asked) == n + 1 and "program" in asked[-1] and len(opened_) == 2 and not c.busy, asked[n:])
+del c.kinds["Media\\setup.exe"]
+c.open("project.drp")
+wait(lambda: len(opened_) == 3, 20)
+with open(opened_[0], "ab") as f:
+    f.write(b"changed")
+c.open("Media\\big.png")
+wait(lambda: len(opened_) == 4, 20)
+check("a copy that was changed isn't given again", opened_[3] != opened_[0] and sha(opened_[3]) == sha(os.path.join(top, "Media", "big.png")), opened_)
 check("the archive is as it was", sha(file) == state)
 
 back = os.path.join(WORK, "all")
@@ -223,9 +354,10 @@ wait(idle)
 check("everything comes out", os.path.exists(os.path.join(back, "My film.dra", "Media", "song.wav")) and "Restored" in c.status.get(), c.status.get())
 answers.append(None)
 c.close()
-check("closing: the copies are asked about, and Cancel stays", c.winfo_exists() and "restored copies" in asked[-1], asked[-1])
+check("closing: the copies are asked about, and Cancel stays", c.winfo_exists() and "temporary copies" in asked[-1], asked[-1])
 answers.append(1)
 c.close()
-check("deleted, but not the one that was changed", not c.winfo_exists() and [os.path.join(a, f) for a, _, fs in os.walk(cache) for f in fs] == [got[0]], [f for _, _, f in os.walk(cache)])
+check("deleted, but not the one that was changed", not c.winfo_exists() and [os.path.join(a, f) for a, _, fs in os.walk(temp) for f in fs] == [opened_[0]], [f for _, _, f in os.walk(temp)])
+check("and that one was named", any("were changed" in t and "big.png" in t for t in asked), asked[-3:])
 root.destroy()
 done()

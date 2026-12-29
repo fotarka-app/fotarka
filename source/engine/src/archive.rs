@@ -605,7 +605,7 @@ pub fn unpack(t: &Tables, path: &Path, to: Option<&Path>, only: &[PathBuf], step
     }
     let good = Mutex::new((z, healed, false)); // the archive, healed, already tried
     let lost = Mutex::new(Vec::new());
-    let (files, done) = (AtomicUsize::new(0), AtomicU64::new(0));
+    let (files, done, parts) = (AtomicUsize::new(0), AtomicU64::new(0), AtomicU64::new(0)); // parts: of the files that are not finished
     let one = |e: &Entry, step: &dyn Fn(u64) -> bool| {
         if stopped() { return }
         let place = to.map(|t| t.join(e.path()));
@@ -634,13 +634,16 @@ pub fn unpack(t: &Tables, path: &Path, to: Option<&Path>, only: &[PathBuf], step
                 while let Some(e) = many.get(next.fetch_add(1, SeqCst)) {
                     while busy.load(SeqCst) > TOGETHER && !stopped() { std::thread::sleep(Duration::from_millis(5)) }
                     busy.fetch_add(e.size, SeqCst);
-                    one(e, &|_| !stopped());
+                    let seen = std::cell::Cell::new(0u64);
+                    let part = |n: u64| { parts.fetch_add(n.wrapping_sub(seen.replace(n)), SeqCst); };
+                    one(e, &|n| { part(n.min(e.size)); !stopped() });
+                    part(0);
                     busy.fetch_sub(e.size, SeqCst);
                 }
                 left.fetch_sub(1, SeqCst);
             });
         }
-        while left.load(SeqCst) > 0 { step(done.load(SeqCst)); std::thread::sleep(Duration::from_millis(20)) }
+        while left.load(SeqCst) > 0 { step((done.load(SeqCst) + parts.load(SeqCst)).min(total)); std::thread::sleep(Duration::from_millis(20)) }
     });
     for e in few { let n = done.load(SeqCst); one(e, &|k| step(n + k)) }
     if stopped() { return Err(STOPPED.into()) }
