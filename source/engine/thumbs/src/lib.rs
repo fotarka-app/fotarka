@@ -117,10 +117,11 @@ unsafe fn picture(stream: *mut c_void) -> Option<Vec<u8>> {
     let mut d = Vec::new();
     read(stream, &mut d, 400.min(total) as usize);
     let i = format::info(&d, total).ok()?;
-    if matches!(i.kind, format::Kind::Bits | format::Kind::Video) { return None } // a video
+    if matches!(i.kind, format::Kind::Bits | format::Kind::Video | format::Kind::Archive) { return None } // a video or a whole folder
     let small = i.small;
     // Other pictures have to be restored completely, which must not take long here.
-    if small > if i.kind == format::Kind::Picture { 8 << 20 } else { 64 << 20 } { return None }
+    use format::Kind::*;
+    if small > match i.kind { Finest | Mixed => 3 << 20, Picture | Fresh => 8 << 20, _ => 64 << 20 } { return None }
     read(stream, &mut d, small);
     format::preview(&Tables::new(), &d, total).ok()
 }

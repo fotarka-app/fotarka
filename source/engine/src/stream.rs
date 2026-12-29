@@ -37,9 +37,9 @@ impl Sets {
 }
 enum Head { A(avc::Slice), H(hevc::Slice) }
 impl Head {
-    fn read(s: &Sets, hevc: bool, raw: &[u8]) -> Option<Head> {
+    fn read(s: &Sets, hevc: bool, raw: &[u8], before: Option<&hevc::Slice>) -> Option<Head> {
         if raw.len() < 4 { return None }
-        if hevc { matches!(raw[0] >> 1 & 63, 0..=9 | 16..=21).then(|| hevc::header(raw, &s.c, &s.d))?.map(Head::H) } else { matches!(raw[0] & 31, 1 | 5).then(|| avc::header(raw, &s.a, &s.b))?.map(Head::A) }
+        if hevc { matches!(raw[0] >> 1 & 63, 0..=9 | 16..=21).then(|| hevc::header(raw, &s.c, &s.d, before))?.map(Head::H) } else { matches!(raw[0] & 31, 1 | 5).then(|| avc::header(raw, &s.a, &s.b))?.map(Head::A) }
     }
     /// Its size in bytes, with the part of a byte that belongs to the pictures already.
     fn size(&self) -> usize { match self { Head::A(s) => s.head.div_ceil(8), Head::H(s) => s.head / 8 } }
@@ -93,16 +93,17 @@ fn sizes(raw: &mut [u8], s: &hevc::Slice, cuts: &[usize]) -> bool {
 
 /// With `G` = 1 every picture is read, packed and rebuilt in one go, and what the rebuilding shows is written after it. With 2, the way of older versions,
 /// it is written before, so that takes a trial first.
-pub struct Stream<C: Coder, const AVX: bool, const G: usize> { pub m: Real<C, AVX, G>, pub careful: bool, pub failed: bool, hevc: bool, wide: usize, sets: Sets, tried: Views, views: Views, last: Vec<u8>, seen: usize, show: Option<watch::Claim>, half: bool, small: Vec<u8>, room: Box<[i32; 1024]> }
+pub struct Stream<C: Coder, const AVX: bool, const G: usize> { pub m: Real<C, AVX, G>, pub careful: bool, pub failed: bool, hevc: bool, wide: usize, sets: Sets, tried: Views, views: Views, last: Vec<u8>, /* the slice that parts of it may follow */ before: Option<Box<hevc::Slice>>, seen: usize, show: Option<watch::Claim>, half: bool, small: Vec<u8>, room: Box<[i32; 1024]> }
 
 impl<C: Coder, const AVX: bool, const G: usize> Stream<C, AVX, G> {
     /// `setup`: the descriptions from the index of the file.
     pub fn new(c: C, hevc: bool, wide: usize, setup: &[Vec<u8>]) -> Self {
         let mut sets = Sets::default();
         for s in setup { sets.learn(hevc, &bare(s)) }
-        Stream { m: Real::new(c), careful: true, failed: false, hevc, wide, sets, tried: Views::default(), views: Views::default(), last: Vec::new(), seen: 0, show: None, half: false, small: Vec::new(), room: Box::new([0; 1024]) }
+        Stream { m: Real::new(c), careful: true, failed: false, hevc, wide, sets, tried: Views::default(), views: Views::default(), last: Vec::new(), before: None, seen: 0, show: None, half: false, small: Vec::new(), room: Box::new([0; 1024]) }
     }
     pub fn finish(mut self) -> C { self.shown(); self.m.c }
+    fn remember(&mut self, h: &Head) { if let Head::H(s) = h { if !s.joined && s.can_go_on() { self.before = Some(Box::new(s.clone())) } } }
     /// A new picture starts: is it one for the window?
     fn look(&mut self, h: &Head) {
         let (w, rows, new) = h.area();
@@ -163,7 +164,7 @@ impl<C: Coder, const AVX: bool, const G: usize> Stream<C, AVX, G> {
     fn part(&mut self, nal: &[u8]) {
         let mut raw = bare(nal);
         let mut some = None;
-        if let Some(h) = Head::read(&self.sets, self.hevc, &raw) {
+        if let Some(h) = Head::read(&self.sets, self.hevc, &raw, self.before.as_deref()) {
             if G == 1 && !self.careful { return self.once(nal, raw, &h) }
             // First without a model: is the result the same to the last bit?
             if let Some((end, mut out, cuts)) = walk::<Nothing, true, true>(&h, &raw, &mut Nothing, &mut self.tried, &mut self.room) {
@@ -189,6 +190,7 @@ impl<C: Coder, const AVX: bool, const G: usize> Stream<C, AVX, G> {
             return;
         };
         if G == 1 { return self.once(nal, raw, &h) }
+        self.remember(&h);
         self.m.count(1, 2);
         let mut derived = false;
         if let Head::H(s) = &h {
@@ -204,6 +206,7 @@ impl<C: Coder, const AVX: bool, const G: usize> Stream<C, AVX, G> {
     }
     /// Reads, packs and rebuilds a slice at the same time. If it is not the same then, `failed` says that this group must be packed again, with care.
     fn once(&mut self, nal: &[u8], mut raw: Vec<u8>, h: &Head) {
+        self.remember(h);
         self.m.count(1, 2);
         let (was, body) = (raw[..h.size()].to_vec(), h.body());
         if let Head::H(s) = h { sizes_away(&mut raw, s) }
@@ -287,8 +290,9 @@ impl<C: Coder, const AVX: bool, const G: usize> Stream<C, AVX, G> {
                 let mut derived = G == 2 && self.m.count(0, 7) == 1;
                 self.last = raw.clone();
                 let before = if G == 2 { Some(self.tail_back(most)?) } else { None };
-                let h = Head::read(&self.sets, self.hevc, &raw)?;
+                let h = Head::read(&self.sets, self.hevc, &raw, self.before.as_deref())?;
                 if h.size() != raw.len() { return None }
+                self.remember(&h);
                 self.look(&h);
                 let (_, body, cuts) = walk::<_, false, true>(&h, &raw, &mut self.m, &mut self.views, &mut self.room)?;
                 if G == 1 && h.sized() {

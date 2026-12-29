@@ -190,7 +190,7 @@ pub fn cut(i: &Index, size: u64) -> Vec<Piece> {
 }
 
 /// What the header says about the methods, so that older versions know that they can't read a file.
-pub fn note(i: &Index) -> usize { match i.method() { Some(PRORES_RAW) => 5, Some(m) if m >= AVC => if SMALLEST.load(Relaxed) { 3 } else { 4 }, Some(m) if m > PRORES => 2, _ => 1 } }
+pub fn note(i: &Index) -> usize { match i.method() { Some(HEVC) if i.setup.sets.iter().any(|s| s.len() > 4 && s[0] >> 1 & 63 == 34 && crate::hevc::pps(&crate::stream::bare(s)).is_some_and(|p| p.parts())) => 6, Some(PRORES_RAW) => 5, Some(m) if m >= AVC => if SMALLEST.load(Relaxed) { 3 } else { 4 }, Some(m) if m > PRORES => 2, _ => 1 } }
 
 /// Can the models read this video? Tries three of its frames. Interlaced ProRes, for example, is left to the other methods.
 pub fn fits(i: &Index, from: &mut (impl Read + Seek)) -> bool {
@@ -285,7 +285,7 @@ impl Models {
 
 /// A picture of Motion JPEG. Some leave out the usual code tables: then they are added for the model (and true is returned).
 fn jpeg_pack(t: &Tables, d: &[u8], show: bool) -> Option<(Vec<u8>, bool)> {
-    if let Ok(z) = jpeg::pack_shown(t, d, if show { watch::claim() } else { None }) { return Some((z, false)) }
+    if let Ok(z) = jpeg::pack_shown(t, d, if show { watch::claim() } else { None }, false) { return Some((z, false)) }
     if !d.starts_with(&[0xFF, 0xD8]) { return None }
     let full = [&d[..2], &usual_tables(), &d[2..]].concat();
     jpeg::pack(t, &full).ok().map(|z| (z, true))

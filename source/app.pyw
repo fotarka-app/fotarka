@@ -2,14 +2,14 @@
 import glob, io, json, os, queue, re, subprocess, sys, tempfile, threading, time, tkinter as tk, traceback
 from tkinter import filedialog, messagebox, ttk
 from PIL import Image, ImageOps, ImageTk
-import access, backup, dnd, first, jobs, options, plugin, style, survey, tools, versions, watch
+import access, backup, dnd, first, folders, jobs, options, plugin, style, survey, tools, versions, watch
 
 HERE = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
 EXE = os.path.join(HERE, "fka.exe")
 DRAGGER = os.path.join(HERE, "fotarka-drag.exe")
 OPENER = os.path.join(HERE, "fotarka-open.exe")
 HIDE = subprocess.CREATE_NO_WINDOW
-TITLE = "Fotarka 1.5.0"
+TITLE = "Fotarka 1.6.0"
 PHOTOS = (*options.RAWS, *options.KINDS["take_jpeg"], *options.KINDS["take_other"])
 VIDEOS = options.KINDS["take_video"]
 DOWNLOADS = "https://github.com/fotarka-app/fotarka/releases/latest"
@@ -149,7 +149,8 @@ class App:
         self.pause_button.pack(side="right", padx=(0, 6))
         more = ttk.Menubutton(bar, text="Tools")
         menu = tk.Menu(more, tearoff=False)
-        for item in (("Free up space: remove packed originals...", lambda: self.begin("compare")), ("Backup to a server or drive...", lambda: backup.Backups(root, EXE)), ("Cache manager...", lambda: tools.Cache(root, EXE)), None,
+        for item in (("Archive a whole folder...", self.archive), ("Open an archive of a folder...", self.open_archive), None,
+                             ("Free up space: remove packed originals...", lambda: self.begin("compare")), ("Backup to a server or drive...", lambda: backup.Backups(root, EXE)), ("Cache manager...", lambda: tools.Cache(root, EXE)), None,
                              ("What isn't packed yet...", self.overview),
                              ("Estimate the savings...", self.estimate), ("Statistics...", lambda: tools.Statistics(root)), ("Test with your own photos...", self.trial), None,
                              ("Repair damaged .fka files", lambda: self.begin("repair")), ("Add repair data to older files", lambda: self.begin("protect")), ("Rename .arwz files to .fka...", self.rename), None,
@@ -255,6 +256,17 @@ class App:
             return "" if self.tip.fits(row, column, 30 + self.side) else self.path_of(row) or self.tree.item(row, "text")
         return "" if column != "#4" or self.tip.fits(row, column) and not self.tags(row) else self.tree.set(row, "state")
 
+    # -- whole folders
+    def archive(self, folder=""):
+        return folders.Make(self.root, EXE, self.set, folder, self.where())
+
+    def open_archive(self):
+        path = filedialog.askopenfilename(parent=self.root, title="Open an archive of a folder", filetypes=[("Archives of folders", "*.fka")], initialdir=self.last_folder())
+        if path and not folders.is_archive(path):
+            messagebox.showinfo(TITLE, "This is no archive of a folder. Add it to the list to restore it.")
+        elif path:
+            folders.Contents(self.root, EXE, self.set, os.path.normpath(path))
+
     # -- the window itself
     def place(self, wide, high):
         """Where it was last time, if that is still on a screen."""
@@ -290,6 +302,14 @@ class App:
     # -- list
     def add(self, paths):
         """Folders are read in the background: that can take minutes on a slow drive. Small ones are there at once."""
+        if one := next((p for p in paths if folders.project(p)), None):
+            k = style.ask(self.root, TITLE, f"{os.path.basename(one)} is the archive of a DaVinci Resolve project. It is only of use as a whole.\n\nOne archive keeps all of it together in one file, and restoring gives the same folder again.", ("One archive", "Only its photos and videos"))
+            if k != 1:
+                paths = [p for p in paths if p != one]
+                if k == 0:
+                    self.archive(one)
+                if not paths:
+                    return
         if self.proc:
             self.later += [os.path.abspath(p) for p in paths]
             self.note_work()
@@ -1375,13 +1395,15 @@ class App:
     # -- viewer
     def view(self, row):
         path = next((p for p, i in self.items.items() if i[0] == row), None)
-        if path and is_video(path):
+        if path and folders.is_archive(path):
+            folders.Contents(self.root, EXE, self.set, path)
+        elif path and is_video(path):
             try:
                 subprocess.Popen([OPENER, path]) if options.packed(path) else os.startfile(path)
             except OSError as e:
                 messagebox.showerror(TITLE, f"This video can't be opened: {e}")
         elif path:
-            Viewer(self.root, [p for p in self.items if not is_video(p)], path)
+            Viewer(self.root, [p for p in self.items if not is_video(p) and not folders.is_archive(p)], path)
 
 
 class Viewer(tk.Toplevel):
@@ -1484,8 +1506,15 @@ def begin(args):
             os.unlink(args[3])
         except OSError:
             paths = []
-        app.add([p for p in paths if os.path.exists(p)])
+        paths = [p for p in paths if os.path.exists(p)]
+        if args[1] == "archive":
+            root.after(200, lambda: [app.archive(p) for p in paths if os.path.isdir(p)])
+            root.mainloop()
+            return
+        app.add(paths)
         root.after(200, lambda: app.when_added(lambda: app.start(args[1])))
+    elif args[:1] == ["--open"] and len(args) > 1:
+        root.after(200, lambda: folders.Contents(root, EXE, app.set, args[1]))
     elif args:
         app.add(args)
     elif first.needed():

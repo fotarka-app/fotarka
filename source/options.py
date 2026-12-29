@@ -47,18 +47,20 @@ RUN = r"Software\Microsoft\Windows\CurrentVersion\Run"
 PROGRAMS = "lightroom.exe; lightroomcc.exe; photoshop.exe; bridge.exe; resolve.exe; adobe premiere pro.exe; afterfx.exe; captureone.exe; darktable.exe; dxo photolab.exe; affinity photo 2.exe"
 DEFAULTS = dict(viewer="", program="", quick="0", folder="1", ahead="1", behind="0", view_threads="0", threads="", low="1", space_gb="3",
                 thumbnails="", pack_low="1", skip="1", remember="1", out="", list_size="0", watch="0",
-                drag_out="", cache="beside", explorer_drag="1", startup="0", drag_programs=PROGRAMS, take_jpeg="1", take_other="1", take_video="1", repair="1", smallest="0", offer_free="0", menu="1", theme="auto", window="", last="")
+                drag_out="", cache="beside", explorer_drag="1", startup="0", drag_programs=PROGRAMS, take_jpeg="1", take_other="1", take_video="1", repair="1", smallest="0", smallest_jpeg="0", offer_free="0", menu="1", theme="auto", window="", last="")
 RAWS = (".arw", ".arq", ".sr2", ".srf", ".dng", ".nef", ".nrw", ".cr2", ".cr3", ".crw", ".raf", ".orf", ".rw2",
         ".rwl", ".raw", ".pef", ".srw", ".3fr", ".fff", ".iiq", ".mos", ".mef", ".mrw", ".erf", ".kdc", ".dcr",
         ".k25", ".gpr", ".x3f")
 KINDS = {"take_jpeg": (".jpg", ".jpeg", ".jpe", ".jfif", ".jif", ".mpo", ".insp"),
          "take_other": (".png", ".apng", ".gif", ".tif", ".tiff", ".bmp", ".dib", ".tga", ".psd", ".psb", ".webp", ".heic", ".heif",
                         ".hif", ".avif", ".jxl", ".jp2", ".j2k", ".jpf", ".jpx", ".ppm", ".pgm", ".pbm", ".pnm", ".pam", ".pfm",
-                        ".dpx", ".cin", ".exr", ".hdr", ".ico", ".dds", ".qoi", ".pcx", ".sgi"),
+                        ".dpx", ".cin", ".exr", ".hdr", ".ico", ".dds", ".qoi", ".pcx", ".sgi",
+                        ".fits", ".fts"),
          "take_video": (".r3d", ".nev", ".braw", ".crm", ".ari", ".arx", ".mlv", ".mov", ".qt", ".mp4", ".m4v", ".avi", ".mkv",
                         ".webm", ".mts", ".m2ts", ".mxf", ".mpg", ".mpeg", ".m2v", ".m2t", ".vob", ".tod", ".wmv", ".asf", ".flv",
                         ".f4v", ".3gp", ".3g2", ".ogv", ".dv", ".dif", ".y4m", ".yuv", ".insv", ".lrv", ".360", ".rm", ".rmvb",
-                        ".ts", ".h264", ".264", ".avc", ".h265", ".265", ".hevc")}
+                        ".ts", ".h264", ".264", ".avc", ".h265", ".265", ".hevc",
+                        ".ser", ".cine")}
 THREADS = max(1, os.cpu_count() or 8)
 VIEWERS = {"imageglass": "ImageGlass", "default": "The Windows default program", "program": "Another program:", "off": "Nothing (not set up)"}
 CACHES = {"beside": "In a folder named \"Fotarka cache\" next to the packed files", "same": "In the same folder as the packed files", "folder": "In one folder for everything:"}
@@ -207,7 +209,7 @@ def kinds(v):
 
 def pack_choices(v):
     """What the packed files are like. For fka pack only."""
-    return ([] if v["repair"] == "1" else ["--no-repair"]) + (["--smallest"] if v["smallest"] == "1" else [])
+    return ([] if v["repair"] == "1" else ["--no-repair"]) + (["--smallest"] if v["smallest"] == "1" else []) + (["--smallest-jpeg"] if v["smallest_jpeg"] == "1" else [])
 
 
 def pack_arguments(v):
@@ -273,6 +275,7 @@ class Options(tk.Toplevel):
                   "smaller, but take long; R3D gets 16 to 20% smaller, PNG and HAP often half, ProRes RAW about a third, and ProRes 20% to much more.").pack(anchor="w", padx=20)
         self.check(page, "skip", "Leave out files that are already done", "Off: they are reported as failed. Existing files are never overwritten either way.")
         self.check(page, "repair", "Add repair data", "Small damage by a bad disk or copy can then be put right completely. Takes about 1.8% of the .fka file. Versions before 0.13 can't open these files.")
+        self.check(page, "smallest_jpeg", "Smallest files for JPEG photos", "5 to 7% smaller still, but takes about 10 times as long to pack and to open. Versions before 1.6 can't open these files.")
         self.check(page, "smallest", "Smallest files for H.264 and H.265 videos", "Only 0.1 to 0.3% smaller, but takes about 1.4 times as long. Off: versions before 1.4 can't open the packed videos.")
         self.check(page, "offer_free", "Afterwards, offer to move the originals to the Recycle Bin", "Every packed file is tested once more first, and you are asked before anything is removed.")
         self.check(page, "remember", "Remember the \"Save in\" folder")

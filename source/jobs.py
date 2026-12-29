@@ -10,9 +10,12 @@ REPORTS = os.path.join(options.FOLDER, "reports")
 KEPT = os.path.join(options.FOLDER, "kept.tsv")  # files that can't be made smaller: not tried again every time
 
 
+AGAIN = (".mov", ".png", ".cr3", ".raf", ".rw2", ".orf", ".ori", ".pef")
+
+
 def kept_line(p, s):
-    """How such a file is remembered. Version 1.5 learned ProRes RAW, so MOV files that older versions left get another try: theirs have no number at the end."""
-    return f"{p}\t{s.st_size}\t{s.st_mtime_ns}" + ("\t5" if p.lower().endswith(".mov") else "")
+    """How such a file is remembered. Version 1.6 learned more about these kinds, so what older versions left gets another try: theirs have no 6 at the end."""
+    return f"{p}\t{s.st_size}\t{s.st_mtime_ns}" + ("\t6" if p.lower().endswith(AGAIN) else "")
 
 GROUP = os.environ.get("FOTARKA_TASKS") or "Fotarka"
 OLD_GROUP = os.environ.get("FOTARKA_TASKS_OLD") or "ARW Packer"

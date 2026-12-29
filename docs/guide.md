@@ -1,6 +1,6 @@
 # Fotarka guide
 
-[Compress and restore](#compress-and-restore) · [Look at packed photos](#look-at-packed-photos) · [Use them in other programs](#use-them-in-other-programs) · [Lightroom Classic](#lightroom-classic) ·
+[Compress and restore](#compress-and-restore) · [Whole folders in one file](#whole-folders-in-one-file) · [Look at packed photos](#look-at-packed-photos) · [Use them in other programs](#use-them-in-other-programs) · [Lightroom Classic](#lightroom-classic) ·
 [Keep the archive healthy](#keep-the-archive-healthy) · [Backup to a server or drive](#backup-to-a-server-or-drive) · [Free up space](#free-up-space) · [Scheduled work](#scheduled-work) · [See what you save](#see-what-you-save) ·
 [Command line](#command-line) · [Options](#options) · [Several versions](#several-versions) · [Speed](#speed) · [Where things are kept](#where-things-are-kept) · [Coming from ARW Packer](#coming-from-arw-packer)
 
@@ -31,13 +31,32 @@ This looks at how the file is built, not at every pixel: no message is no proof 
 **Watch prediction** shows how the compressor predicts a photo or video. It replays a recording of the real work and never changes the result.
 Files that are packed with a general method have no view.
 
+## Whole folders in one file
+
+![The contents of an archive of a folder](archive-dark.png)
+
+Some folders are only of use as a whole. A project archive of DaVinci Resolve, for example, is a folder that ends in `.dra`, with the project and all of its media.
+**Tools > Archive a whole folder** puts such a folder in one file, such as `My film.dra.fka`, and restoring gives back the same folder. In Explorer it is "Archive in one file with Fotarka" in the right-click menu of a folder.
+
+- **Everything is in it:** files of any kind, hidden ones too, subfolders and empty folders, with their names, dates and attributes. Nothing is left out in silence: if a file can't be read, no archive is made, and you hear which file it was.
+- Photos and videos in the folder are compressed with the same methods as always, everything else with a general one. Files that are there twice take space only once.
+- **It is checked twice:** every compressed file is restored and compared while the archive is made, and the finished archive is read again from the disk. The original folder is never changed or deleted.
+- The folder must stand still. If a file changes while the archive is made, Fotarka stops and tells you. Close Resolve first.
+- Double-click the archive, or use **Tools > Open an archive of a folder**, to see what is in it. You can restore everything, or only some files or folders.
+- Check, repair and the backup work as for other `.fka` files. If an archive is damaged beyond repair, all files that are still good are restored in a folder with "(incomplete)" in its name.
+- Dropping a `.dra` folder on the window asks whether you want one archive or only its photos and videos.
+
+Links to other places are refused, because what they lead to would be missing. Extra data streams of Windows, such as the mark on downloaded files, and permissions are not kept.
+This was tested with folders that are built like a Resolve archive, not yet in Resolve itself: before you delete a project, restore its archive once and open it there.
+Versions before 1.6 can't open these archives.
+
 ## Look at packed photos
 
 Double-click a `.fka` file in Explorer or in the window. It is restored in a temporary folder and opens in your viewer.
 
 - The arrow keys go through the whole folder, and the next photos are prepared in advance. This needs Windows 10 1809 or later and an NTFS disk; otherwise only the photo you opened is restored.
 - "Quick preview" shows the JPEG that the camera put in the RAW file, which opens at once. Photos without one, such as DNG from the Sigma fp, always open in full.
-- Explorer can show thumbnails of `.fka` files, but not of videos.
+- Explorer can show thumbnails of `.fka` files, but not of videos, of archives of folders, and of JPEG photos over 3 MB that were packed with "Smallest files for JPEG photos": reading those takes too long.
 - Opened photos are read-only copies, and are removed after the viewer closes.
 
 ## Use them in other programs
@@ -144,11 +163,14 @@ fka check --quick E:\Archive         # much faster: only reads files that have r
 fka unpack -o D:\Restored E:\Archive # restores the exact files
 fka repair E:\Archive                # mends small damage
 fka compare D:\Photos                # are they packed, and does that restore exactly these files?
+fka archive -o E:\Archive "D:\My film.dra"    # a whole folder in one file
+fka list "E:\Archive\My film.dra.fka"        # what is in it
+fka unpack --only "project.drp" "E:\Archive\My film.dra.fka"   # takes one file out of it
 fka estimate D:\Photos               # packs a few files to see how much would be saved
 ```
 
 `--threads N` sets the processor threads (0 = all), `--low` gives way to other programs, `--skip` leaves out files that are done, `--no-repair` packs without repair data,
-`--smallest` packs H.264 and H.265 videos with the slower method,
+`--smallest` packs H.264 and H.265 videos with the slower method, `--smallest-jpeg` does the same for JPEG photos,
 and `--types arw,jpg` takes only these kinds from folders. Run `fka` without arguments for all of it.
 
 ## Options
@@ -202,7 +224,9 @@ Measured on a computer with 16 threads:
 - A long H.264 or H.265 video that would not get 3% smaller is left as it is after a few seconds, because five short parts of it are tried first.
 - **Smallest files for H.264 and H.265 videos** (Options > Compressing) uses the method of versions before 1.4: 0.1 to 0.3% smaller, but it takes about 1.4 times as long.
 - Versions before 1.4 can't open videos that were packed with the faster method. They say that a newer version is needed. Photos and other videos are the same as before.
-- Versions before 1.5 can't open packed ProRes RAW videos, and say so too. Everything else is the same as in 1.4.
+- **Smallest files for JPEG photos** (Options > Compressing) makes them 5 to 7% smaller still, but packing takes about 10 times as long, and opening them takes long too: about a second per MB. It is for photos that you keep but rarely look at.
+- Versions before 1.5 can't open packed ProRes RAW videos, and say so too. Versions before 1.6 can't open what that version learned:
+  JPEG photos with the option above, many PNG files (those written by Windows 11, for example), many small files, H.265 videos of Nikon Z cameras, compressed RAW photos of Canon CR3, Fujifilm, Panasonic, OM System and Pentax, and archives of folders.
 - If Fotarka has no method for a kind of video, and general methods don't help either, the list says that it is **not supported yet**.
 - Files that end in `.ts` are taken only if they are videos, because source code often has this name. `.mod` videos are not taken from folders; name the file on the command line.
 - HAP Alpha, HAP Q and interlaced ProRes are packed with a general method.

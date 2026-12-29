@@ -1,5 +1,5 @@
 //! Fotarka: packs photos and videos without losing anything.
-use fotarka::{camera, repair::{self, Healed}, watch, blocks, coder::Tables, format, look, kinds::*, pool::{self, STOP}, settings::{self, Settings}, sha256::Sha256};
+use fotarka::{archive, camera, repair::{self, Healed}, watch, blocks, coder::Tables, format, look, kinds::*, pool::{self, STOP}, settings::{self, Settings}, sha256::Sha256};
 use std::fs;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::os::windows::fs::FileTimesExt;
@@ -10,7 +10,7 @@ use std::time::Instant;
 /// A line for whoever listens. If the window is gone, the work must end properly, not with a crash that leaves half a file.
 macro_rules! say { ($($a:tt)*) => {{ let _ = writeln!(std::io::stdout(), $($a)*); }} }
 
-const HELP: &str = "Fotarka 1.5.0 - packs photos and videos without losing anything
+const HELP: &str = "Fotarka 1.6.0 - packs photos and videos without losing anything
 
   fka pack    [-o folder] photos or folders...   makes photo.arw.fka files
   fka unpack  [-o folder] files or folders...    restores the exact files
@@ -20,6 +20,8 @@ const HELP: &str = "Fotarka 1.5.0 - packs photos and videos without losing anyth
   fka protect files or folders...                adds repair data to files of older versions
   fka compare [-o folder] photos or folders...   are they packed, and does that restore exactly these photos?
   fka estimate photos or folders...              packs a few of them to see how much would be saved
+  fka archive [-o folder] folders...             puts each folder with all that is in it in one file: Name.fka
+  fka list    file.fka                           shows what is in such an archive (unpack restores the folder)
   fka watch   file output.trace                  records how the pixels are predicted, for the window
   fka preview file output.jpg                    saves the preview picture of a photo
 
@@ -29,15 +31,18 @@ Options:  --threads N  processor threads to use in all (0 = all of this computer
 
           --no-repair  pack without repair data (it takes about 1.6% of the packed size)
           --smallest   H.264 and H.265 videos: 0.1 to 0.3% smaller, but about 1.4 times slower; versions before 1.4 can open them
+          --smallest-jpeg   JPEG photos: 5 to 7% smaller, but about 10 times slower; versions before 1.6 can't open them
+          --only PATH  unpack: only this file or folder of an archive (can be given more than once)
           --quick      check: only read the files with repair data, which is much faster than restoring them
           --cache X    where the cache is: beside (a folder Fotarka cache next to the files, the usual), same
                        (the same folder), or the path of one folder for everything
           --types a,b    only take these kinds from folders, for example arw,jpg
 
-It takes the photos of cameras (ARW, DNG, NEF, CR2, RAF and others), JPEG, PNG, GIF, TIFF, BMP, TGA, DPX, EXR and nearly
-all other pictures, and videos: R3D, MOV, MP4, AVI, MKV, MXF, MTS, WebM, Y4M, BRAW and many others.
+It takes the photos of cameras (ARW, DNG, NEF, CR2, RAF and others), JPEG, PNG, GIF, TIFF, BMP, TGA, DPX, EXR, FITS and
+nearly all other pictures, and videos: R3D, MOV, MP4, AVI, MKV, MXF, MTS, WebM, Y4M, SER, BRAW and many others.
 RAW photos, JPEG, PNG, GIF, TIFF, RED, HAP, ProRes, H.264, H.265, Motion JPEG and video without compression have
-methods of their own. Files that would not get at least 3% smaller, repair data included, are left as they are; HEIC, WebP and CR3 are like that.
+methods of their own. Files that would not get at least 3% smaller, repair data included, are left as they are; HEIC and
+WebP are like that.
 
 Folders keep their name and their subfolders inside the output folder.
 
@@ -52,6 +57,7 @@ fn gains(packed: u64, original: u64) -> bool {
 }
 
 thread_local! { static SHOWN: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) }; } // compare: the original whose .fka is tested
+thread_local! { static ONLY: std::cell::RefCell<Vec<PathBuf>> = const { std::cell::RefCell::new(Vec::new()) }; } // unpack: only these files of an archive
 static PROTECT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 static BIN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false); // compare: only for drives with a Recycle Bin
 static QUICK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -74,8 +80,9 @@ fn collect(p: &Path, base: &Path, take: &dyn Fn(&Path) -> bool, out: &mut Vec<(P
 }
 
 /// Is `place` really the finished result of `source`? Its name alone does not prove that. An error says that one can't be read.
-fn finished(mode: &str, source: &Path, place: &Path) -> Result<bool, String> {
+fn finished(t: &Tables, mode: &str, source: &Path, place: &Path) -> Result<bool, String> {
     let (original, packed) = if mode != "unpack" { (source, place) } else { (place, source) };
+    if original.is_dir() { return if packed.is_file() && is_archive(packed) { archive::same(t, packed, original) } else { Ok(false) } }
     let mut start = Vec::new();
     let no = |p: &Path, e: std::io::Error| if p == source { format!("Can't read this file: {e}") } else { format!("Can't read {}: {e}", p.display()) };
     let total = fs::metadata(packed).map_err(|e| no(packed, e))?.len();
@@ -83,6 +90,78 @@ fn finished(mode: &str, source: &Path, place: &Path) -> Result<bool, String> {
     let size = fs::metadata(original).map_err(|e| no(original, e))?.len();
     let Ok(i) = format::info(&start, total) else { return Ok(false) };
     Ok(size == i.size && checksum(original).map_err(|e| no(original, e))? == i.hash)
+}
+
+fn is_archive(p: &Path) -> bool {
+    let mut b = Vec::new();
+    fs::File::open(p).and_then(|f| Ok((f.metadata()?.len(), f.take(400).read_to_end(&mut b)?))).is_ok_and(|(n, _)| format::info(&b, n).is_ok_and(|i| i.kind == format::Kind::Archive))
+}
+
+/// A whole folder becomes one file.
+fn pack_folder(t: &Tables, source: &Path, place: &Path) -> Result<(usize, usize, PathBuf), String> {
+    let full = |p: &Path| fs::canonicalize(p).unwrap_or_else(|_| std::path::absolute(p).unwrap_or_else(|_| p.into()));
+    let to = place.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    if to.ancestors().find(|p| p.exists()).is_some_and(|p| full(p).starts_with(full(source))) { return Err("The archive can't be saved inside of the folder that is archived. Choose another place.".into()) }
+    let step = |done: u64| { say!("part\t{}\t{done}", source.display()); !STOP.load(SeqCst) };
+    let all = std::cell::RefCell::new((0u64, Vec::new()));
+    fotarka::video::ENOUGH.store(970, SeqCst);
+    save(source, place, |f| {
+        *all.borrow_mut() = archive::pack(t, source, f, place, &step)?;
+        if PROTECT.load(SeqCst) { repair::protect_file(f).map_err(|e| format!("Can't write {}: {e}", place.display()))?; }
+        Ok(())
+    }, |tmp| {
+        // Every file inside was restored and compared one by one already: only the disk can still be wrong.
+        let whole = !PROTECT.load(SeqCst) || fs::File::open(tmp).ok().and_then(|f| repair::examine_file(&f)).is_some_and(|r| r.bad == 0 && r.more == 0);
+        Ok(whole && archive::verify(t, tmp, &all.borrow().1, &|_| !STOP.load(SeqCst))?)
+    })?;
+    let n = fs::metadata(place).map_err(|e| format!("Can't read {}: {e}", place.display()))?.len();
+    let total = all.borrow().0;
+    Ok((total as usize, n as usize, place.to_path_buf()))
+}
+
+/// And back. The folder gets its name only when everything is in it.
+fn unpack_folder(t: &Tables, source: &Path, place: Option<&Path>, only: &[PathBuf]) -> Result<(usize, usize, PathBuf), String> {
+    let total = fs::metadata(source).map_err(|e| format!("Can't read this file: {e}"))?.len();
+    let size = { let mut b = Vec::new(); let _ = fs::File::open(source).and_then(|f| f.take(400).read_to_end(&mut b)); format::info(&b, total).map_or(1, |i| i.size) };
+    let step = |done: u64| { say!("part\t{}\t{}", source.display(), (done as u128 * total as u128 / size.max(1) as u128) as u64); !STOP.load(SeqCst) };
+    let told = |d: &archive::Done| if d.healed { say!("healed\t{}", source.display()) };
+    let names = |l: &[String]| { let more = l.len().saturating_sub(5); format!("{}{}", l[..l.len() - more].join("; "), if more > 0 { format!("; and {more} more") } else { String::new() }) };
+    let Some(place) = place else {
+        let d = archive::unpack(t, source, None, only, &step)?;
+        told(&d);
+        return if d.lost.is_empty() { Ok((total as usize, d.bytes as usize, PathBuf::new())) } else { Err(format!("{} of {} files in this archive are damaged: {}", d.lost.len(), d.lost.len() + d.files, names(&d.lost))) };
+    };
+    let tmp = unfinished(place)?;
+    // Windows and antivirus programs may still look at the new files for a moment.
+    let gone = |p: &Path| { for _ in 0..20 { if fs::remove_dir_all(p).is_ok() || !p.exists() { break } std::thread::sleep(std::time::Duration::from_millis(100)) } };
+    let moved = |a: &Path, b: &Path| { let mut r = Ok(()); for _ in 0..50 { if b.exists() { return Err(format!("{TAKEN}{} already exists.", b.display())) } r = fs::rename(a, b); if r.is_ok() { break } std::thread::sleep(std::time::Duration::from_millis(100)) } r.map_err(|e| format!("Can't write {}: {e}", b.display())) };
+    let d = match archive::unpack(t, source, Some(&tmp), only, &step) { Ok(d) => d, Err(e) => { gone(&tmp); return Err(e) } };
+    told(&d);
+    if !only.is_empty() {
+        // Some files: they are put where they belong, next to what may be there already. Nothing is overwritten.
+        let mut all = Vec::new();
+        let mut failed = 0;
+        collect(&tmp, &tmp, &|_| true, &mut all, &mut failed);
+        let mut there = 0;
+        for (p, rel) in &all {
+            let to = place.join(rel);
+            if to.exists() { there += 1; continue }
+            fs::create_dir_all(to.parent().unwrap()).map_err(|e| format!("Can't write {}: {e}", to.display()))?;
+            moved(p, &to)?;
+        }
+        gone(&tmp);
+        if !d.lost.is_empty() { return Err(format!("Not restored: {}", names(&d.lost))) }
+        if there > 0 { return Err(format!("{EXISTS}{there} of {} files exist already in {}.", all.len(), place.display())) }
+        return Ok((total as usize, d.bytes as usize, place.to_path_buf()));
+    }
+    if !d.lost.is_empty() {
+        if d.files == 0 { gone(&tmp); return Err(format!("This archive is damaged: {}", names(&d.lost))) }
+        let name = (1..).map(|k| { let mut n = place.as_os_str().to_owned(); n.push(if k > 1 { format!(" (incomplete {k})") } else { " (incomplete)".into() }); PathBuf::from(n) }).find(|p| !p.exists()).unwrap();
+        moved(&tmp, &name)?;
+        return Err(format!("{} of {} files are damaged and could not be restored: {}. All others are in {}", d.lost.len(), d.lost.len() + d.files, names(&d.lost), name.display()));
+    }
+    if let Err(e) = moved(&tmp, place) { gone(&tmp); return Err(e) }
+    Ok((total as usize, d.bytes as usize, place.to_path_buf()))
 }
 
 /// The checksum of a file on the disk, whatever its size.
@@ -177,7 +256,7 @@ fn pack_blocks(t: &Tables, source: &Path, place: &Path) -> Result<(usize, usize,
         let (h, n, kind, note) = blocks::pack(t, &mut from, size, &mut to, &step(0, 90)).map_err(|e| if e == blocks::NO_GAIN || e.starts_with(blocks::NO_METHOD) { format!("{KEEP}{e}") } else { e })?;
         let total = start.len() as u64 + n;
         known.set((total, h, to.1.finish()));
-        proven.set(kind == format::Kind::Video);
+        proven.set(matches!(kind, format::Kind::Video | format::Kind::Mixed));
         if !gains(total, size) { return Err(format!("{KEEP}{}", blocks::NO_GAIN)) }
         f.seek(SeekFrom::Start(0)).and_then(|_| f.write_all(&format::blocks_header(kind, note, size, &h))).map_err(text)?;
         inner.set(total);
@@ -196,7 +275,7 @@ fn pack_blocks(t: &Tables, source: &Path, place: &Path) -> Result<(usize, usize,
         z.seek(SeekFrom::Start(i.start as u64)).map_err(no)?;
         if z.metadata().map_err(no)?.len() != total { return Ok(false) }
         if i.repair && !fs::File::open(tmp).ok().and_then(|f| repair::examine_file(&f)).is_some_and(|r| r.bad == 0) { return Ok(false) }
-        // The pieces of a video were restored and compared one by one already: only the disk can still be wrong.
+        // The pieces of these were restored and compared one by one already: only the disk can still be wrong.
         if proven.get() { let mut s = Summed(&mut std::io::sink(), Sha256::new()); std::io::copy(&mut z.take(inner.get() - i.start as u64), &mut s).map_err(no)?; return Ok(i.hash == hash && i.size == size && s.1.finish() == sum) }
         Ok(blocks::unpack(t, i.kind, &mut z, size, &mut std::io::sink(), &step(size / 10 * 9, 10))? == i.hash && i.hash == hash)
     })?;
@@ -244,6 +323,9 @@ fn pack_picture(t: &Tables, source: &Path, place: &Path) -> Result<(usize, usize
     // The name may be wrong.
     let jpeg = if data.starts_with(&[0xFF, 0xD8]) { format::pack(t, &data).ok() } else { None };
     let Some(out) = jpeg.or_else(|| format::pack_picture(t, &data)) else { if pool::stopped() { return Err(pool::STOPPED.into()) } notice(source, look::jpeg(&data)); drop(data); return pack_blocks(t, source, place) };
+    // Pictures that repeat, or that are mostly something else, may be smaller in another way.
+    let out = match blocks::better(t, &data, out.len()) { Some(z) => [format::blocks_header(format::Kind::Mixed, blocks::MIXED_BLOCK, size, &fotarka::sha256::sha256(&data)), z].concat(), None => out };
+    if pool::stopped() { return Err(pool::STOPPED.into()) }
     if !gains(out.len() as u64, size) { drop(data); return pack_blocks(t, source, place) }
     let n = save_packed(source, place, out)?;
     Ok((data.len(), n, place.to_path_buf()))
@@ -353,7 +435,7 @@ fn protect_one(t: &Tables, source: &Path) -> Result<(usize, usize, PathBuf), Str
 /// Deletes a restored copy that another program doesn't need any more: only if it is exact, and can be restored again.
 fn uncache_one(t: &Tables, copy: &Path, packed: &Path) -> Result<(usize, usize, PathBuf), String> {
     let no = |e: std::io::Error| format!("Can't delete this copy: {e}");
-    if !finished("unpack", packed, copy)? { return Err(format!("{KEEP}changed since it was restored, or another file")) }
+    if !finished(t, "unpack", packed, copy)? { return Err(format!("{KEEP}changed since it was restored, or another file")) }
     one(t, "check", packed, packed, None).map_err(|e| format!("Not deleted, because the packed file has a problem: {}", e.trim_start_matches(MEND)))?;
     let m = fs::metadata(copy).map_err(no)?;
     #[allow(clippy::permissions_set_readonly_false)]
@@ -425,6 +507,11 @@ fn one(t: &Tables, mode: &str, source: &Path, relative: &Path, folder: Option<&P
         _ => {}
     }
     let place = match mode {
+        "archive" => {
+            let mut n = target(relative).into_os_string();
+            n.push(".fka");
+            n.into()
+        }
         "pack" | "compare" => packed_name(&target(relative)),
         "unpack" => {
             if !is_packed(relative) { return Err("This is not a .fka or .arwz file.".into()) }
@@ -434,14 +521,14 @@ fn one(t: &Tables, mode: &str, source: &Path, relative: &Path, folder: Option<&P
         _ => PathBuf::new(),
     };
     // Said before the work instead of after it: a large file takes minutes.
-    if matches!(mode, "pack" | "unpack") && folder.is_some_and(|f| !reachable(f)) {
+    if matches!(mode, "pack" | "archive" | "unpack") && folder.is_some_and(|f| !reachable(f)) {
         return Err(format!("Can't write {}: this drive or server can't be reached. Is it connected?", place.display()));
     }
     if mode == "compare" {
         if BIN.load(SeqCst) && !has_bin(source) { return Err(format!("{KEEP}this drive has no Recycle Bin")) }
         if BIN.load(SeqCst) && !place.is_file() { return Err(format!("{KEEP}not packed yet")) }
         if !place.is_file() { return Err(format!("Not packed yet: there is no {}", place.display())) }
-        if !finished(mode, source, &place)? { return Err(format!("This is not what is in {}", place.display())) }
+        if !finished(t, mode, source, &place)? { return Err(format!("This is not what is in {}", place.display())) }
         let n = |p: &Path| fs::metadata(p).map_or(0, |m| m.len() as usize);
         // Version 1.0.0 made some small files larger. Nothing is won when such an original goes.
         if BIN.load(SeqCst) && n(&place) >= n(source) { return Err(format!("{KEEP}its packed file is not smaller")) }
@@ -454,8 +541,9 @@ fn one(t: &Tables, mode: &str, source: &Path, relative: &Path, folder: Option<&P
         notice(source, damaged(source, true));
         return Ok((n(source), n(&place), place));
     }
-    if mode != "check" && mode != "cache" && place.exists() {
-        let done = finished(mode, source, &place)?;
+    let some = mode == "unpack" && ONLY.with_borrow(|o| !o.is_empty());
+    if mode != "check" && mode != "cache" && !some && place.exists() {
+        let done = finished(t, mode, source, &place)?;
         return Err(if done { format!("{EXISTS}{} already exists.", place.display()) } else { format!("A different or damaged file is in the way: {}", place.display()) });
     }
     if mode == "cache" {
@@ -466,6 +554,7 @@ fn one(t: &Tables, mode: &str, source: &Path, relative: &Path, folder: Option<&P
         }
         if place.exists() { return Err(format!("Another file with this name is in the way: {}", place.display())) }
     }
+    if mode == "archive" { return pack_folder(t, source, &place) }
     let size = fs::metadata(source).map_err(|e| format!("Can't read this file: {e}"))?.len();
     let jpeg = jpeg_name(source);
     if mode == "pack" {
@@ -483,6 +572,13 @@ fn one(t: &Tables, mode: &str, source: &Path, relative: &Path, folder: Option<&P
             if healed { damage(source)?; }
             if i.repair && QUICK.load(SeqCst) { return damage(source).map(|_| (size as usize, i.size as usize, place)) }
         }
+        if i.kind == format::Kind::Archive {
+            if mode == "cache" { return Err("This is an archive of a whole folder. Restore it to use what is in it.".into()) }
+            let r = unpack_folder(t, source, (mode != "check").then_some(&*place), &ONLY.with_borrow(|o| o.clone()));
+            if mode == "check" && i.repair && !pool::stopped() { damage(source)?; }
+            return r;
+        }
+        if some { return Err("This is not an archive of a folder.".into()) }
         if i.kind.large() {
             let to = (mode != "check").then_some(&*place);
             let mut r = unpack_blocks(t, source, &mut z, &i, to);
@@ -519,7 +615,7 @@ fn one(t: &Tables, mode: &str, source: &Path, relative: &Path, folder: Option<&P
     // Camera photos with pixels that we can't predict are treated like any other file too.
     if mode == "pack" && !format::is_known(&data) { drop(data); return pack_picture(t, source, &place) }
     // One camera photo at a time is recorded, and only when the last recording was taken.
-    let raw = mode == "pack" || format::info(&data, size).is_ok_and(|i| !matches!(i.kind, format::Kind::Jpeg | format::Kind::Picture));
+    let raw = mode == "pack" || format::info(&data, size).is_ok_and(|i| !matches!(i.kind, format::Kind::Jpeg | format::Kind::Finest | format::Kind::Picture | format::Kind::Fresh));
     let claim = if raw { watch::claim() } else { None };
     let mut seen = Vec::new();
     let record = claim.is_some().then_some(&mut seen);
@@ -572,7 +668,7 @@ fn watch_one(t: &Tables, source: &Path, to: &Path) -> Result<(), String> {
         return if fotarka::video::index(&mut f, size).is_some_and(|i| i.method().is_some()) { blocks::pack(t, &mut f, size, &mut std::io::sink(), &|_| true).map(|_| ()) } else { Ok(()) };
     }
     let d = fs::read(source).map_err(no)?;
-    let raw = kind.map_or(!d.starts_with(&[0xFF, 0xD8]) && format::is_known(&d), |i| !matches!(i.kind, format::Kind::Jpeg | format::Kind::Picture));
+    let raw = kind.map_or(!d.starts_with(&[0xFF, 0xD8]) && format::is_known(&d), |i| !matches!(i.kind, format::Kind::Jpeg | format::Kind::Finest | format::Kind::Picture | format::Kind::Fresh));
     if raw {
         let mut seen = Vec::new();
         let _ = if packed { format::unpack_with(t, &d, Some(&mut seen))? } else { format::pack_with(t, &d, Some(&mut seen))? };
@@ -601,7 +697,17 @@ fn main() {
         eprintln!("{}", r.err().unwrap_or_else(|| "There is no prediction view for this file: it is packed with a general method that doesn't know its pixels.".into()));
         std::process::exit(1);
     }
-    if !["pack", "unpack", "check", "cache", "repair", "protect", "compare", "estimate", "uncache", "camera"].contains(&mode.as_str()) || args.len() < 2 {
+    if mode == "list" && args.len() == 2 {
+        // What is in an archive: folder or file, its size, what it takes, and its path.
+        let p = Path::new(&args[1]);
+        let r = repair::Healed::open(p).map_err(|e| format!("Can't read this file: {e}")).and_then(|mut z| { let n = z.size(); archive::list(&t, &mut z, n).or_else(|e| if z.heal() { let n = z.size(); archive::list(&t, &mut z, n) } else { Err(e) }) });
+        match r {
+            Ok(all) => for e in &all { say!("{}\t{}\t{}\t{}", if e.is_folder() { "folder" } else { "file" }, e.size, e.len, e.path().display()) },
+            Err(e) => { eprintln!("{e}"); std::process::exit(1) }
+        }
+        return;
+    }
+    if !["archive", "pack", "unpack", "check", "cache", "repair", "protect", "compare", "estimate", "uncache", "camera"].contains(&mode.as_str()) || args.len() < 2 {
         say!("{HELP}");
         std::process::exit(if mode.is_empty() || mode == "--help" { 0 } else { 2 });
     }
@@ -613,6 +719,7 @@ fn main() {
     let mut types: Option<Vec<String>> = None;
     pool::set_limit(0);
     let mut i = 1;
+    let mut only = Vec::new();
     while i < args.len() {
         if args[i] == if mode == "cache" { "--cache" } else { "-o" } && i + 1 < args.len() {
             folder = Some(PathBuf::from(&args[i + 1]));
@@ -623,10 +730,18 @@ fn main() {
         } else if args[i] == "--types" && i + 1 < args.len() {
             types = Some(args[i + 1].to_string_lossy().split(',').map(|t| t.trim().trim_start_matches('.').to_string()).collect());
             i += 1;
+        } else if args[i] == "--only" && i + 1 < args.len() {
+            only.push(PathBuf::from(args[i + 1].to_string_lossy().replace('/', "\\").trim_matches('\\')));
+            i += 1;
+        } else if args[i] == "--only-list" && i + 1 < args.len() {
+            match fs::read_to_string(&args[i + 1]) { Ok(text) => only.extend(text.lines().filter(|l| !l.is_empty()).map(PathBuf::from)), Err(e) => { eprintln!("Can't read the list: {e}"); std::process::exit(2) } }
+            i += 1;
         } else if args[i] == "--no-repair" {
             PROTECT.store(false, SeqCst);
         } else if args[i] == "--smallest" {
             fotarka::video::SMALLEST.store(true, SeqCst);
+        } else if args[i] == "--smallest-jpeg" {
+            fotarka::jpeg::SMALLEST.store(true, SeqCst);
         } else if args[i] == "--bin" {
             BIN.store(true, SeqCst);
         } else if args[i] == "--quick" {
@@ -648,6 +763,11 @@ fn main() {
             let p = std::path::absolute(&args[i]).unwrap_or_else(|_| PathBuf::from(&args[i]));
             // The folder that was given keeps its own name in the output.
             let base = p.parent().unwrap_or(&p).to_path_buf();
+            if mode == "archive" {
+                if p.is_dir() && p.file_name().is_some() { list.push((p.clone(), p.file_name().unwrap().into())) } else { say!("fail\t{}\tThis is not a folder.", p.display()); failed += 1 }
+                i += 1;
+                continue;
+            }
             let take = |p: &Path| match &types {
                 _ if !["pack", "compare", "estimate"].contains(&mode.as_str()) => is_packed(p),
                 Some(t) => t.iter().any(|t| has_ext(p, t)),
@@ -659,7 +779,7 @@ fn main() {
     }
     let mut seen = std::collections::HashSet::new();
     list.retain(|i| seen.insert(i.clone())); // given twice
-    if list.is_empty() && failed == 0 { eprintln!("Nothing to do: there are no {} here.", if ["pack", "compare", "estimate"].contains(&mode.as_str()) { "photos or videos" } else { ".fka files" }) }
+    if list.is_empty() && failed == 0 { eprintln!("Nothing to do: there are no {} here.", if ["pack", "compare", "estimate"].contains(&mode.as_str()) { "photos or videos" } else if mode == "archive" { "folders" } else { ".fka files" }) }
     if lines {
         std::thread::spawn(|| {
             for l in std::io::stdin().lines().map_while(Result::ok) {
@@ -683,6 +803,7 @@ fn main() {
     // to fill the gaps while others are read, written or finished.
     let weight = |p: &Path| {
         let size = fs::metadata(p).map_or(0, |m| m.len());
+        if mode == "archive" { return 1000 }
         if is_raw(p) || (mode != "pack" && size > 8 << 20) { 16 } else if !jpeg_name(p) { size.div_ceil(blocks::BLOCK as u64).clamp(4, 1000) as usize } else { (size as usize / 600_000).clamp(1, 16) }
     };
     let room = |threads: usize| if threads < 3 { 1 } else { threads + 32 };
@@ -693,9 +814,9 @@ fn main() {
     say!("start\t{}", list.len());
     std::thread::scope(|s| {
         for _ in 0..workers {
-            let (t, mode, list, folder, room, weight, busy) = (&t, &mode, &list, &folder, &room, &weight, &busy);
+            let (t, mode, list, folder, room, weight, busy, only) = (&t, &mode, &list, &folder, &room, &weight, &busy, &only);
             let (next, bad, sum_in, sum_out) = (&next, &bad, &sum_in, &sum_out);
-            s.spawn(move || while !STOP.load(SeqCst) {
+            s.spawn(move || { ONLY.set(only.clone()); while !STOP.load(SeqCst) {
                 if pool::paused() { std::thread::sleep(std::time::Duration::from_millis(50)); continue }
                 let (item, load) = {
                     let mut b = busy.lock().unwrap();
@@ -721,7 +842,7 @@ fn main() {
                 match r {
                     Ok((a, b, out)) => {
                         let full = |p: &Path| std::path::absolute(p).unwrap_or_else(|_| p.into()).display().to_string();
-                        if mode == "pack" {
+                        if mode == "pack" || mode == "archive" {
                             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
                             settings::note("history.tsv", &format!("{now}\t{a}\t{b}\t{:.2}\t{}\t{}", began.elapsed().as_secs_f32(), camera_of(p), full(p)));
                         }
@@ -743,7 +864,7 @@ fn main() {
                         say!("fail\t{}\t{e}", p.display());
                     }
                 }
-            });
+            } });
         }
     });
     let (a, b) = (sum_in.into_inner(), sum_out.into_inner());

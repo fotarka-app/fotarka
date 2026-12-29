@@ -1,6 +1,9 @@
 //! JPEG photos: undoes their last step (Huffman coding) and stores the same numbers with better predictions.
 //! The original file is rebuilt to the last bit. Anything unusual gives an error, and the caller stores it another way.
-use crate::{watch, bytes, coder::*, pool::{inside, parallel, work}};
+use crate::{watch, bytes, jmodel, coder::*, pool::{inside, parallel, work}};
+
+/// Pack JPEG with the strongest method: about 10 times slower, and only v1.6 and later can open it.
+pub static SMALLEST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 const ZIGZAG: [usize; 64] = [0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5, 12, 19, 26, 33, 40, 48, 41, 34, 27, 20, 13, 6, 7, 14, 21, 28, 35, 42, 49, 56,
     57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51, 58, 59, 52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63];
@@ -600,7 +603,11 @@ impl Model {
 }
 
 /// Codes the rows from..to (in groups) of all components in place.
-fn code<C: Coder>(c: &mut C, l: &Headers, blocks: &mut [&mut [Block]]) {
+fn code<C: Coder>(c: &mut C, t: &Tables, l: &Headers, blocks: &mut [&mut [Block]], best: bool) {
+    if best {
+        let mut parts: Vec<_> = blocks.iter_mut().zip(&l.parts).map(|(b, p)| jmodel::Part { wide: p.wide, h: p.h, v: p.v, quant: p.quant, blocks: b }).collect();
+        return jmodel::code(c, t, &mut parts);
+    }
     #[cfg(target_arch = "x86_64")]
     if is_x86_feature_detected!("avx2") && std::env::var_os("FOTARKA_NO_AVX2").is_none() {
         // SAFETY: the processor has AVX2. Whole numbers and single steps give the same result either way.
@@ -780,7 +787,7 @@ fn bands<'a>(l: &Headers, mut rest: Vec<&'a mut [Block]>, count: usize) -> Vec<V
 }
 
 /// The size of the headers, a flag, the number of bands; then the sizes of the streams and the streams.
-pub fn pack(t: &Tables, d: &[u8]) -> Result<Vec<u8>, String> { pack_shown(t, d, None) }
+pub fn pack(t: &Tables, d: &[u8]) -> Result<Vec<u8>, String> { pack_shown(t, d, None, false) }
 
 /// Some rows of the picture, for the window. A cell is a block of brightness.
 fn sheet(l: &Headers, begun: std::time::Instant, k: usize, count: usize) -> watch::Sheet {
@@ -790,7 +797,7 @@ fn sheet(l: &Headers, begun: std::time::Instant, k: usize, count: usize) -> watc
 }
 fn how(l: &Headers, d: &[u8]) -> watch::How { watch::How { yuv: l.parts.len() == 3, gain: 4.0, turn: turn(d).max(1), ..Default::default() } }
 
-pub fn pack_shown(t: &Tables, d: &[u8], show: Option<watch::Claim>) -> Result<Vec<u8>, String> {
+pub fn pack_shown(t: &Tables, d: &[u8], show: Option<watch::Claim>, best: bool) -> Result<Vec<u8>, String> {
     let begun = std::time::Instant::now();
     if !d.starts_with(&[0xFF, 0xD8]) { return Err(ODD.into()) }
     let (mut l, mut blocks, mut other, mut pad) = (Headers::default(), Vec::new(), d[..2].to_vec(), None);
@@ -811,7 +818,7 @@ pub fn pack_shown(t: &Tables, d: &[u8], show: Option<watch::Claim>) -> Result<Ve
     if blocks.is_empty() { return Err(ODD.into()) }
     other.extend_from_slice(&d[at..]);
     let pad = pad.unwrap_or(true);
-    let count = (coded / 300_000).clamp(1, 16).min(l.down);
+    let count = (coded / if best { 600_000 } else { 300_000 }).clamp(1, 16).min(l.down);
     let headers = other.len();
     // The proof has two parts: the numbers lead to the exact file, and every band leads back to the same numbers.
     let blocks = &blocks;
@@ -823,10 +830,10 @@ pub fn pack_shown(t: &Tables, d: &[u8], show: Option<watch::Claim>) -> Result<Ve
             let mut own: Vec<Vec<Block>> = l.parts.iter().zip(blocks).map(|(p, b)| b[l.down * k / count * p.v * p.wide..l.down * (k + 1) / count * p.v * p.wide].to_vec()).collect();
             let slices = |v: &mut Vec<Vec<Block>>, f: &mut dyn FnMut(&mut [&mut [Block]])| f(&mut v.iter_mut().map(|b| &mut b[..]).collect::<Vec<_>>());
             let mut e = Encoder::new();
-            slices(&mut own, &mut |b| match show { Some(s) => s.run(k, sheet(l, begun, k, count), || code(&mut e, l, b)), None => code(&mut e, l, b) });
+            slices(&mut own, &mut |b| match show { Some(s) => s.run(k, sheet(l, begun, k, count), || code(&mut e, t, l, b, best)), None => code(&mut e, t, l, b, best) });
             let z = e.finish();
             let mut again: Vec<Vec<Block>> = own.iter().map(|b| vec![[0; 64]; b.len()]).collect();
-            slices(&mut again, &mut |b| code(&mut Decoder::new(&z), l, b));
+            slices(&mut again, &mut |b| code(&mut Decoder::new(&z), t, l, b, best));
             (again.iter().zip(&l.parts).zip(blocks).all(|((x, p), b)| x[..] == b[l.down * k / count * p.v * p.wide..l.down * (k + 1) / count * p.v * p.wide])).then_some(z)
         } }).collect());
         (same.map_or(now, |s| s.join().unwrap_or(false)), streams)
@@ -866,8 +873,8 @@ fn rebuild(other: &[u8], blocks: &[Vec<Block>], pad: bool, size: usize) -> Resul
     Ok(out)
 }
 
-pub fn unpack(t: &Tables, z: &[u8], size: usize) -> Result<Vec<u8>, String> { unpack_shown(t, z, size, None) }
-pub fn unpack_shown(t: &Tables, z: &[u8], size: usize, show: Option<watch::Claim>) -> Result<Vec<u8>, String> {
+pub fn unpack(t: &Tables, z: &[u8], size: usize) -> Result<Vec<u8>, String> { unpack_shown(t, z, size, None, false) }
+pub fn unpack_shown(t: &Tables, z: &[u8], size: usize, show: Option<watch::Claim>, best: bool) -> Result<Vec<u8>, String> {
     let begun = std::time::Instant::now();
     let bad = || String::from("This file is damaged.");
     let get = |k: usize| z.get(4 * k..4 * k + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize).ok_or_else(bad);
@@ -888,7 +895,7 @@ pub fn unpack_shown(t: &Tables, z: &[u8], size: usize, show: Option<watch::Claim
     let mut blocks = l.empty();
     let list = bands(&l, blocks.iter_mut().map(|b| &mut b[..]).collect(), count);
     let seen = &show;
-    parallel(list.into_iter().zip(&streams[1..]).enumerate().map(|(k, (mut b, s))| { let l = &l; move || match seen { Some(c) => c.run(k, sheet(l, begun, k, count), || code(&mut Decoder::new(s), l, &mut b)), None => code(&mut Decoder::new(s), l, &mut b) } }).collect());
+    parallel(list.into_iter().zip(&streams[1..]).enumerate().map(|(k, (mut b, s))| { let l = &l; move || match seen { Some(c) => c.run(k, sheet(l, begun, k, count), || code(&mut Decoder::new(s), t, l, &mut b, best)), None => code(&mut Decoder::new(s), t, l, &mut b, best) } }).collect());
     if let Some(s) = show { s.show(how(&l, &other)) }
     work(|| rebuild(&other, &blocks, pad, size))
 }

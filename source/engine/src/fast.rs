@@ -215,6 +215,65 @@ fn first_shape() -> Shape {
 const BAYER: u8 = 0;
 const XTRANS: u8 = 1;
 const SONY: u8 = 2;
+/// Panasonic's lossy numbers: most are differences to the pixel before, in steps of 1, 2, 4... See `Steps`.
+const STEPS: u8 = 3;
+
+/// How Panasonic packs its pixels: in groups that begin with one full number for both colours of the row; then come
+/// differences, and every three of them share a step size. `px` has the numbers of the file; the step size (2 bits) is
+/// above the number of every third pixel.
+#[derive(Clone, Copy)]
+pub struct Steps { group: usize, old: bool, full: i32, last: [i32; 2], begun: [bool; 2], size: usize }
+
+impl Steps {
+    /// Version 4 (12 bits, 14 pixels), or version 6 with 12 bits (14 pixels) or 14 bits (11 pixels).
+    pub fn new(version: usize, bits: usize) -> Self {
+        Steps { group: if bits == 14 { 11 } else { 14 }, old: version == 4, full: if bits == 14 { 1 << 14 } else { 1 << 12 }, last: [0; 2], begun: [false; 2], size: 0 }
+    }
+    fn shift(&self) -> i32 { if self.size == 3 { 4 } else { self.size as i32 } }
+    #[inline(always)]
+    fn start(&mut self, x: usize) -> usize {
+        let p = x % self.group;
+        if p == 0 { self.last = [0; 2]; self.begun = [false; 2]; self.size = 0 }
+        p
+    }
+    /// The value of number 0, the step, and how many numbers there are.
+    #[inline(always)]
+    fn grid(&self, p: usize) -> (i32, i32, i32) {
+        let c = p & 1;
+        let s = self.shift();
+        if !self.begun[c] { return if self.old { (0, 1, self.full) } else { (-15, 1, self.full) } }
+        if self.old {
+            let mut from = self.last[c] - (0x80 << s);
+            if from < 0 || s == 4 { from &= (1 << s) - 1 }
+            (from, 1 << s, 256)
+        } else {
+            let half = (self.full >> 5) << s;
+            ((if half < self.full >> 1 && self.last[c] > half { self.last[c] - half } else { 0 }) - 15, 1 << s, self.full >> 4)
+        }
+    }
+    /// The value of a number, which is then known for the next ones.
+    #[inline(always)]
+    fn take(&mut self, p: usize, q: i32) -> i32 {
+        let c = p & 1;
+        let (from, step, _) = self.grid(p);
+        let mut v = from + q * step;
+        if self.old {
+            if self.begun[c] { if q == 0 { v = self.last[c] } } else { self.begun[c] = q >> 4 > 0; if !self.begun[c] && p <= 11 { v = self.last[c] } }
+            self.last[c] = v;
+        } else {
+            if self.begun[c] { self.last[c] = v + 15 } else if q > 0 { self.begun[c] = true; self.last[c] = q } else { v = self.last[c] - 15 }
+        }
+        v.max(0)
+    }
+    /// The pixels of a row.
+    pub fn row(mut self, px: &mut [u16]) {
+        for (x, v) in px.iter_mut().enumerate() {
+            let p = self.start(x);
+            if p % 3 == 2 { self.size = (*v >> 14) as usize }
+            *v = self.take(p, (*v & if p % 3 == 2 { 0x3FFF } else { 0xFFFF }) as i32) as u16;
+        }
+    }
+}
 
 /// Sony's lossy format: 16 pixels of a colour share their largest and smallest value. All others are 0 to 127 steps
 /// above the smallest. In the pixels, 128 stands for the largest and 129 for the smallest.
@@ -253,7 +312,7 @@ impl Small {
 /// # Safety
 /// `V` must suit the processor. All unchecked places are limited where they are calculated, also for damaged files.
 #[inline(always)]
-unsafe fn strip<C: Coder, V: Lanes, const WATCH: bool, const MODE: u8>(c: &mut C, px: &mut [u16], heads: &mut [[u16; 2]], width: usize, max: i32, mut watch: Option<&mut Strip>) {
+unsafe fn strip<C: Coder, V: Lanes, const WATCH: bool, const MODE: u8>(c: &mut C, px: &mut [u16], heads: &mut [[u16; 2]], width: usize, max: i32, mut watch: Option<&mut Strip>, mut steps_: Steps) {
     let rows = px.len() / width;
     let stride = width + 2 * M;
     let start = (max as f32 * 0.03).min(512.0);
@@ -285,6 +344,7 @@ unsafe fn strip<C: Coder, V: Lanes, const WATCH: bool, const MODE: u8>(c: &mut C
     let brightest = max as f32;
     let mut small = Small::new();
     let mut flags = vec![NEW; 2 * 16 * 16];
+    let (mut sizes, mut odds, mut size_before) = (vec![NEW; 4 * 64 * 4], [NEW; 16], 0usize);
     let mut open = [0u32; 2]; // Sony: which of the two are still to come, for both colours of a row
     let mut group = [[0i32; 3]; 2];
     for y in 0..rows {
@@ -347,11 +407,30 @@ unsafe fn strip<C: Coder, V: Lanes, const WATCH: bool, const MODE: u8>(c: &mut C
             let rough = (((qs + qf) * is) as usize).min(7);
             let sa: *mut Shape = shapes_a.get_unchecked_mut(g * 128 + sq);
             let sb: *mut Shape = shapes_b.get_unchecked_mut((lean * 8 + rough) * 4 + (((mu - mu.floor()) * 4.0) as usize).min(3));
+            let (mu0, mut grid, mut raw, mut p) = (mu, (0, 1, 0), 0, 0);
+            let (mut mu, mut s, mut is) = (mu, s, is);
+            if MODE == STEPS {
+                p = steps_.start(x);
+                raw = *px.get_unchecked(y * width + x) as i32;
+                if p % 3 == 2 {
+                    // Large differences need large steps.
+                    let far = ((log8((mu - steps_.last[p & 1] as f32).abs() + s) >> 1) + 8).clamp(0, 63) as usize;
+                    let at = (size_before * 64 + far) * 4;
+                    let high = Small::bit(c, &mut sizes[at], raw >> 15 & 1 == 1) as usize;
+                    let low = Small::bit(c, &mut sizes[at + 1 + high], raw >> 14 & 1 == 1) as usize;
+                    steps_.size = high * 2 + low;
+                    size_before = steps_.size;
+                    raw &= 0x3FFF;
+                }
+                grid = steps_.grid(p);
+                let unit = grid.1 as f32;
+                (mu, s, is) = ((mu - grid.0 as f32) / unit, s / unit, is * unit);
+            }
             let place = |q: i32| {
                 let z = (q as f32 - 0.5 - mu) * is;
                 z / BEND.mul_add(z.abs(), 1.0) * PER + 16.0
             };
-            let mut value = *px.get_unchecked(y * width + x) as i32;
+            let mut value = if MODE == STEPS { raw } else { *px.get_unchecked(y * width + x) as i32 };
             let before = if WATCH { c.bits() } else { 0.0 };
             let (mut top, mut full) = (max + 1, false);
             let mut span = (0.0f32, 0.0f32); // the values that the coded number stands for
@@ -423,6 +502,25 @@ unsafe fn strip<C: Coder, V: Lanes, const WATCH: bool, const MODE: u8>(c: &mut C
                     span = (whole(q), whole(q + 1));
                 }
                 full = true;
+            } else if MODE == STEPS {
+                let c1_ = steps_.begun[p & 1];
+                top = grid.2;
+                // Number 0 can mean that nothing changes, and small first numbers are special.
+                let odd = if steps_.old { value == 0 } else { !c1_ && value < 16 };
+                if (steps_.old || !c1_) && Small::bit(c, &mut odds[(steps_.old && c1_) as usize * 8 + (mu0 < 4.0 + 2.0 * s * grid.1 as f32) as usize], odd) {
+                    value = if steps_.old { 0 } else { c.uniform(value as u32, 16) as i32 };
+                    full = true;
+                } else {
+                    // Completely white parts.
+                    let q = (max - grid.0) / grid.1;
+                    if mu0 + 4.0 * s * grid.1 as f32 + 1.0 > brightest && grid.0 + q * grid.1 == max && q < top && q > 0 {
+                        let n = [w2, n2, n2w, n2e, b1, c1].iter().filter(|&&v| v == brightest).count();
+                        let slot = white.get_unchecked_mut(n * 8 + (((brightest - mu0) / (s * grid.1 as f32) * 2.0).max(0.0) as usize).min(7));
+                        full = c.bit(value == q, (slot.p as u32).clamp(16, 65520));
+                        slot.update(full, 400);
+                        if full { value = q }
+                    }
+                }
             } else if mu + 4.0 * s + 1.0 > brightest {
                 // Completely white parts: the sensor can't show more, so many pixels have exactly this value.
                 let n = [w2, n2, n2w, n2e, b1, c1].iter().filter(|&&v| v == brightest).count();
@@ -431,7 +529,7 @@ unsafe fn strip<C: Coder, V: Lanes, const WATCH: bool, const MODE: u8>(c: &mut C
                 slot.update(full, 400);
                 top = max;
             }
-            if MODE == SONY {} else if full {
+            if MODE == SONY || MODE == STEPS && full {} else if full {
                 value = max;
             } else {
                 // Every value from lo to hi gets a share of `total`; all others are together at the ends.
@@ -505,7 +603,27 @@ unsafe fn strip<C: Coder, V: Lanes, const WATCH: bool, const MODE: u8>(c: &mut C
             }
 
             // Learn from the true value.
-            if MODE != SONY { *px.get_unchecked_mut(y * width + x) = value as u16 }
+            if MODE == STEPS {
+                // (Learn the shapes from the number, everything else from the pixel.)
+                if !full && value > 0 && value < top - 1 {
+                    let (p0, p1) = (place(value), place(value + 1));
+                    let (from, slope) = (V::all(p0), V::all(1.0 / (p1 - p0).max(0.02)));
+                    for d in [sa, sb] {
+                        let r = V::all(*rate.get_unchecked((*d).n));
+                        (*d).n = ((*d).n + 1).min(SLOWEST);
+                        for q in 0..K / 8 {
+                            let p = (*d).below.as_mut_ptr().add(q * 8);
+                            let old = V::load(p);
+                            let goal = V::load(steps.as_ptr().add(q * 8)).minus(from).times(slope).within_0_1();
+                            goal.minus(old).times_plus(r, old).store(p);
+                        }
+                        (*d).below[0] = 0.0;
+                    }
+                }
+                *px.get_unchecked_mut(y * width + x) = value as u16 | if p % 3 == 2 { (steps_.size as u16) << 14 } else { 0 };
+                value = steps_.take(p, value);
+            } else if MODE != SONY { *px.get_unchecked_mut(y * width + x) = value as u16 }
+            let (mu, s) = if MODE == STEPS { (mu0, s * grid.1 as f32) } else { (mu, s) };
             let val = value as f32;
             if WATCH {
                 if let Some(w) = watch.as_deref_mut() {
@@ -521,7 +639,7 @@ unsafe fn strip<C: Coder, V: Lanes, const WATCH: bool, const MODE: u8>(c: &mut C
                     }
                 }
             }
-            if if MODE == SONY { span.1 > span.0 } else { value > 0 && value < max } {
+            if MODE != STEPS && if MODE == SONY { span.1 > span.0 } else { value > 0 && value < max } {
                 // Move both distributions towards this value.
                 let (p0, p1) = if MODE == SONY { span } else { (place(value), place(value + 1)) };
                 let (from, slope) = (V::all(p0), V::all(1.0 / (p1 - p0).max(0.02)));
@@ -581,34 +699,41 @@ unsafe fn strip<C: Coder, V: Lanes, const WATCH: bool, const MODE: u8>(c: &mut C
 
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2,fma")]
-unsafe fn strip_avx2<C: Coder, const WATCH: bool, const MODE: u8>(c: &mut C, px: &mut [u16], heads: &mut [[u16; 2]], width: usize, max: i32, watch: Option<&mut Strip>) {
-    strip::<C, Avx, WATCH, MODE>(c, px, heads, width, max, watch)
+unsafe fn strip_avx2<C: Coder, const WATCH: bool, const MODE: u8>(c: &mut C, px: &mut [u16], heads: &mut [[u16; 2]], width: usize, max: i32, watch: Option<&mut Strip>, steps: Steps) {
+    strip::<C, Avx, WATCH, MODE>(c, px, heads, width, max, watch, steps)
 }
 
-fn run<C: Coder, const WATCH: bool, const MODE: u8>(c: &mut C, px: &mut [u16], heads: &mut [[u16; 2]], width: usize, max: i32, watch: Option<&mut Strip>) {
+fn run<C: Coder, const WATCH: bool, const MODE: u8>(c: &mut C, px: &mut [u16], heads: &mut [[u16; 2]], width: usize, max: i32, watch: Option<&mut Strip>, steps: Steps) {
     // SAFETY: the AVX2 version is only used when the processor has it.
     unsafe {
         #[cfg(target_arch = "x86_64")]
         if is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma") && std::env::var_os("FOTARKA_NO_AVX2").is_none() {
-            return strip_avx2::<C, WATCH, MODE>(c, px, heads, width, max, watch);
+            return strip_avx2::<C, WATCH, MODE>(c, px, heads, width, max, watch, steps);
         }
-        strip::<C, Plain, WATCH, MODE>(c, px, heads, width, max, watch)
+        strip::<C, Plain, WATCH, MODE>(c, px, heads, width, max, watch, steps)
     }
 }
 
 pub fn code<C: Coder>(c: &mut C, px: &mut [u16], width: usize, max: i32, watch: Option<&mut Strip>) {
-    if watch.is_some() { run::<C, true, BAYER>(c, px, &mut [], width, max, watch) } else { run::<C, false, BAYER>(c, px, &mut [], width, max, None) }
+    if watch.is_some() { run::<C, true, BAYER>(c, px, &mut [], width, max, watch, NOT) } else { run::<C, false, BAYER>(c, px, &mut [], width, max, None, NOT) }
 }
 
 /// The same for the colours of a Fujifilm X-Trans sensor. Strips must begin at a multiple of 6 rows.
 pub fn code_xtrans<C: Coder>(c: &mut C, px: &mut [u16], width: usize, max: i32) {
-    run::<C, false, XTRANS>(c, px, &mut [], width, max, None)
+    run::<C, false, XTRANS>(c, px, &mut [], width, max, None, NOT)
 }
 
 /// Sony's lossy numbers. `heads` has the largest and the smallest value of every 16 pixels; `width` is a multiple of 32.
 pub fn code_sony<C: Coder>(c: &mut C, px: &mut [u16], heads: &mut [[u16; 2]], width: usize) {
     assert!(width % 32 == 0 && heads.len() == px.len() / 16);
-    run::<C, false, SONY>(c, px, heads, width, 2047, None)
+    run::<C, false, SONY>(c, px, heads, width, 2047, None, NOT)
+}
+
+const NOT: Steps = Steps { group: 1, old: true, full: 0, last: [0; 2], begun: [false; 2], size: 0 };
+
+/// Panasonic's numbers; `max` is the largest pixel. The width is a multiple of the group.
+pub fn code_steps<C: Coder>(c: &mut C, px: &mut [u16], width: usize, max: i32, steps: Steps) {
+    run::<C, false, STEPS>(c, px, &mut [], width, max, None, steps)
 }
 
 /// How many bits Sony leaves out for this difference between the largest and the smallest value.

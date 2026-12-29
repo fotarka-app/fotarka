@@ -18,7 +18,7 @@ const OLD_NAME: &str = "ARWPacker"; // before 1.0: the menu would have everythin
 
 fn keys(name: &str) -> impl Iterator<Item = String> + '_ {
     RAWS.iter().chain(&JPEGS).chain(&PICTURES).chain(&VIDEOS).map(move |e| format!("Software\\Classes\\SystemFileAssociations\\.{e}\\shell\\{name}"))
-        .chain(["", ".Check"].iter().map(move |k| format!("Software\\Classes\\Directory\\shell\\{name}{k}")))
+        .chain(["", ".Archive", ".Check"].iter().map(move |k| format!("Software\\Classes\\Directory\\shell\\{name}{k}")))
 }
 
 pub fn register() -> Result<(), String> {
@@ -26,11 +26,11 @@ pub fn register() -> Result<(), String> {
     let app = me.parent().and_then(|p| p.parent()).map(|p| p.join("Fotarka.exe")).filter(|p| p.exists()).unwrap_or_else(|| me.clone());
     remove(OLD_NAME);
     for k in keys(NAME) {
-        let check = k.ends_with(".Check");
-        set(&k, if check { "Check .fka files with Fotarka" } else { "Compress with Fotarka" })?;
+        let (text, mode) = if k.ends_with(".Check") { ("Check .fka files with Fotarka", "check") } else if k.ends_with(".Archive") { ("Archive in one file with Fotarka", "archive") } else { ("Compress with Fotarka", "pack") };
+        set(&k, text)?;
         set_name(&k, Some("Icon"), &app.display().to_string())?;
         set_name(&k, Some("MultiSelectModel"), "Player")?;
-        set(&format!("{k}\\command"), &format!("\"{}\" --menu {} \"%1\"", me.display(), if check { "check" } else { "pack" }))?;
+        set(&format!("{k}\\command"), &format!("\"{}\" --menu {} \"%1\"", me.display(), mode))?;
     }
     Ok(())
 }
@@ -44,7 +44,7 @@ fn remove(name: &str) {
 /// --menu MODE file...
 pub fn collect(args: &[OsString]) {
     let mode = args.get(1).map_or("pack".into(), |m| m.to_string_lossy().into_owned());
-    if !["pack", "check", "repair"].contains(&mode.as_str()) { return }
+    if !["pack", "archive", "check", "repair"].contains(&mode.as_str()) { return }
     let folder = std::env::temp_dir();
     let list = folder.join(format!("fotarka_menu_{mode}.txt"));
     unsafe {

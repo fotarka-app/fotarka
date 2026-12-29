@@ -305,6 +305,14 @@ fn main() {
         unregister()
     } else if let Some(file) = file {
         unsafe { CoInitializeEx(std::ptr::null_mut(), 2 | 4) };
+        // A whole folder is no photo: our window shows what is in it.
+        let first = || { let mut z = Vec::new(); let f = fs::File::open(file).ok()?; let n = f.metadata().ok()?.len(); f.take(400).read_to_end(&mut z).ok()?; format::info(&z, n).ok() };
+        if first().is_some_and(|i| i.kind == format::Kind::Archive) {
+            let app = std::env::current_exe().ok().and_then(|m| Some(m.parent()?.parent()?.join("Fotarka.exe"))).filter(|a| a.exists());
+            let started = test || app.is_some_and(|a| std::process::Command::new(a).arg("--open").arg(file).spawn().is_ok());
+            if !started { unsafe { MessageBoxW(std::ptr::null_mut(), wide("This is an archive of a whole folder. Open Fotarka, then Tools, Open an archive of a folder.").as_ptr(), wide("Fotarka").as_ptr(), 0x40) }; }
+            return;
+        }
         // A damaged file is not listed in the folder view; restoring it alone tells the user what is wrong.
         if s.low { low_priority() }
         // The folder view is for picture viewers. A video opens in its own default program.

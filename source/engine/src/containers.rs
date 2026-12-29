@@ -1,4 +1,4 @@
-//! Finds the frames in video files that are no MOV or MP4: RED R3D, AVI, Y4M, MKV, transport streams, plain H.264 and H.265, and Apple ProRes in MXF or MKV.
+//! Finds the frames in video files that are no MOV or MP4: RED R3D, AVI, Y4M, SER, MKV, transport streams, plain H.264 and H.265, and Apple ProRes in MXF or MKV.
 use crate::{flat, red, video::{number, Index, Setup}};
 use std::io::{Read, Seek, SeekFrom};
 
@@ -16,6 +16,7 @@ pub fn index(from: &mut (impl Read + Seek), size: u64) -> Option<Index> {
         _ if &start[4..7] == b"RED" => r3d(from, size),
         b"RIFF" | b"RIFX" if &start[8..11] == b"AVI" => avi(from, size),
         b"YUV4" => y4m(from, size),
+        b"LUCA" => ser(from, size),
         b"\x1A\x45\xDF\xA3" => mkv(from, size).or_else(|| prores(from, size)),
         b"\x06\x0E\x2B\x34" => prores(from, size),
         [0, 0, 1, _] | [0, 0, 0, 1] => plain(from, size),
@@ -82,6 +83,25 @@ fn avi(from: &mut (impl Read + Seek), size: u64) -> Option<Index> {
         setup.sets = described(&codec == b"HEVC", &d, &marks);
     }
     (!frames.is_empty()).then_some(Index { codec, across: w.div_ceil(4).max(1), frames, planes, setup })
+}
+
+/// Videos of planets: pictures without compression, and at the end the time of each.
+fn ser(from: &mut (impl Read + Seek), size: u64) -> Option<Index> {
+    let h = read(from, 0, 178)?;
+    if !h.starts_with(b"LUCAM-RECORDER") { return None }
+    let word = |at: usize| u32::from_le_bytes(h[at..at + 4].try_into().unwrap()) as usize;
+    let (kind, width, rows, depth, count) = (word(18), word(26), word(30), word(34), word(38));
+    if width == 0 || rows == 0 || width > 1 << 16 || rows > 1 << 16 || !(1..=16).contains(&depth) || count == 0 { return None }
+    let (channels, bytes) = (if kind >= 100 { 3 } else { 1 }, if depth > 8 { 2 } else { 1 });
+    let row = width * channels * bytes;
+    let all = row.checked_mul(rows).filter(|a| *a < 1 << 30)?;
+    // Programs don't agree on what the note about the order of the bytes means: the smoother picture is right.
+    let some = read(from, 178, all)?;
+    let rough = |big: bool| some.chunks_exact(2 * channels * bytes).map(|b| { let v = |k: usize| if big { u16::from_be_bytes([b[k], b[k + 1]]) } else { u16::from_le_bytes([b[k], b[k + 1]]) }; v(0).abs_diff(v(channels * 2)) as u64 }).sum::<u64>();
+    let big = bytes == 2 && rough(true) < rough(false);
+    let frames: Vec<_> = (0..count as u64).map(|k| (178 + k * all as u64, all as u32)).take_while(|f| f.0 + all as u64 <= size).collect();
+    let planes = vec![flat::Plane { width, channels, bits: bytes * 8, big, row, rows }];
+    (!frames.is_empty()).then_some(Index { codec: *b"SER ", across: 1, frames, planes, setup: Default::default() })
 }
 
 fn y4m(from: &mut (impl Read + Seek), size: u64) -> Option<Index> {

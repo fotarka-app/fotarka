@@ -66,13 +66,13 @@ fn turn(d: &[u8]) -> u32 {
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Kind { Arw = 0, Jpeg = 1, Blocks = 2, Camera = 3, Bits = 4, Video = 5, Picture = 6 }
+pub enum Kind { Arw = 0, Jpeg = 1, Blocks = 2, Camera = 3, Bits = 4, Video = 5, Picture = 6, /** JPEG with the strongest method (v1.6) */ Finest = 7, /** Camera photos that v1.6 learned */ Later = 8, /** Pictures with Deflate made by zlib-ng (v1.6) */ Fresh = 9, /** Blocks with the model for any kind of bytes (v1.6) */ Mixed = 10, /** A whole folder (v1.6): archive.rs */ Archive = 11 }
 
 impl Kind {
     /// Files of any size, that are never in memory as a whole.
-    pub fn large(self) -> bool { matches!(self, Kind::Blocks | Kind::Bits | Kind::Video) }
+    pub fn large(self) -> bool { matches!(self, Kind::Blocks | Kind::Bits | Kind::Video | Kind::Mixed | Kind::Archive) }
     /// Photos with a preview that is found without unpacking the pixels.
-    pub fn has_preview(self) -> bool { matches!(self, Kind::Arw | Kind::Camera) }
+    pub fn has_preview(self) -> bool { matches!(self, Kind::Arw | Kind::Camera | Kind::Later) }
 }
 
 fn header(kind: Kind, size: u64, a: [usize; 8], streams: &[Vec<u8>], hash: &[u8; 32]) -> Vec<u8> {
@@ -87,8 +87,8 @@ fn header(kind: Kind, size: u64, a: [usize; 8], streams: &[Vec<u8>], hash: &[u8;
     out
 }
 
-/// The size of the blocks. The pieces of a video say their own size: 1 for the methods of v0.9, 2 for those that came later, 3 for H.264 and H.265, 4 for their faster method (v1.4), 5 for ProRes RAW (v1.5).
-fn known_note(kind: Kind, note: usize) -> bool { match kind { Kind::Bits => note == blocks::BITS_BLOCK, Kind::Video => (1..=5).contains(&note), _ => note == blocks::BLOCK } }
+/// The size of the blocks. The pieces of a video say their own size: 1 for the methods of v0.9, 2 for those that came later, 3 for H.264 and H.265, 4 for their faster method (v1.4), 5 for ProRes RAW (v1.5), 6 for H.265 with slices in parts (v1.6).
+fn known_note(kind: Kind, note: usize) -> bool { match kind { Kind::Bits => note == blocks::BITS_BLOCK, Kind::Mixed => note == blocks::MIXED_BLOCK, Kind::Archive => note == crate::archive::NOTE, Kind::Video => (1..=6).contains(&note), _ => note == blocks::BLOCK } }
 
 /// The header of a file that is written block by block (blocks.rs). It always has the same size.
 pub fn blocks_header(kind: Kind, note: usize, size: u64, hash: &[u8; 32]) -> Vec<u8> {
@@ -113,12 +113,13 @@ pub fn is_known(d: &[u8]) -> bool { find(d).is_ok() || !camera::find(d).is_empty
 pub fn pack(t: &Tables, d: &[u8]) -> Result<Vec<u8>, String> {
     if d.starts_with(&[0xFF, 0xD8]) {
         if d.len() as u64 > MAX_FILE { return Err("This photo is too large.".into()) }
+        let best = crate::jpeg::SMALLEST.load(std::sync::atomic::Ordering::Relaxed);
         let (z, hash) = std::thread::scope(|s| {
             let hash = s.spawn(|| sha256(d));
-            (jpeg::pack_shown(t, d, watch::claim()), hash.join().unwrap())
+            (jpeg::pack_shown(t, d, watch::claim(), best), hash.join().unwrap())
         });
         let z = [z?];
-        let mut out = header(Kind::Jpeg, d.len() as u64, [0; 8], &z, &hash);
+        let mut out = header(if best { Kind::Finest } else { Kind::Jpeg }, d.len() as u64, [0; 8], &z, &hash);
         out.extend_from_slice(&z[0]);
         return Ok(out);
     }
@@ -128,8 +129,8 @@ pub fn pack(t: &Tables, d: &[u8]) -> Result<Vec<u8>, String> {
 /// Packs a picture file, such as PNG or TIFF. None if we don't understand it, or if another method is better.
 pub fn pack_picture(t: &Tables, d: &[u8]) -> Option<Vec<u8>> {
     if d.len() as u64 > MAX_FILE { return None }
-    let streams = catch_unwind(AssertUnwindSafe(|| picture::pack(t, d))).ok().flatten()?;
-    let mut out = header(Kind::Picture, d.len() as u64, [0; 8], &streams, &work(|| sha256(d)));
+    let (streams, new) = catch_unwind(AssertUnwindSafe(|| picture::pack(t, d))).ok().flatten()?;
+    let mut out = header(if new { Kind::Fresh } else { Kind::Picture }, d.len() as u64, [0; 8], &streams, &work(|| sha256(d)));
     streams.iter().for_each(|s| out.extend_from_slice(s));
     head(&out, out.len() as u64).ok()?;
     Some(out)
@@ -156,10 +157,10 @@ pub fn pack_with(t: &Tables, d: &[u8], mut show: Option<&mut Vec<u8>>) -> Result
         let done = std::thread::scope(|s| {
             let hash = s.spawn(|| sha256(d));
             let z = catch_unwind(AssertUnwindSafe(|| photo::pack(t, d, show.as_deref_mut()))).ok().flatten();
-            z.map(|(a, s)| (a, s, hash.join().unwrap()))
+            z.map(|(a, s, new)| (a, s, new, hash.join().unwrap()))
         });
-        if let Some((a, streams, hash)) = done {
-            let mut out = header(Kind::Camera, d.len() as u64, a, &streams, &hash);
+        if let Some((a, streams, new, hash)) = done {
+            let mut out = header(if new { Kind::Later } else { Kind::Camera }, d.len() as u64, a, &streams, &hash);
             streams.iter().for_each(|s| out.extend_from_slice(s));
             head(&out, out.len() as u64).map_err(|_| CHECK)?;
             return Ok(out);
@@ -257,20 +258,20 @@ fn head(z: &[u8], total: u64) -> Result<Head, String> {
     if let Some(f) = first { streams.insert(0, f) }
     let mut hash = [0u8; 32];
     hash.copy_from_slice(&z[at..at + 32]);
-    let kind = if old { Kind::Arw } else { match v[0] { 0 => Kind::Arw, 1 => Kind::Jpeg, 2 => Kind::Blocks, 3 => Kind::Camera, 4 => Kind::Bits, 5 => Kind::Video, 6 => Kind::Picture, _ => return Err("This file needs a newer version of Fotarka.".into()) } };
+    let kind = if old { Kind::Arw } else { match v[0] { 0 => Kind::Arw, 1 => Kind::Jpeg, 2 => Kind::Blocks, 3 => Kind::Camera, 4 => Kind::Bits, 5 => Kind::Video, 6 => Kind::Picture, 7 => Kind::Finest, 8 => Kind::Later, 9 => Kind::Fresh, 10 => Kind::Mixed, 11 => Kind::Archive, _ => return Err("This file needs a newer version of Fotarka.".into()) } };
     let end = from as u64 + if z[7] == b'4' && !kind.large() { crate::repair::extra(from as u64) } else { 0 };
     if !kind.large() && (end != total || size > MAX_FILE) { return Err("This file is incomplete or damaged.".into()) }
     let mut h = Head { kind, size, raw: Raw { offset: 0, width: 0, height: 0 }, values: 0, small: (0, 0), side: 0..0, preview: 0..0, aside: (0, 0), rows: 0, strips: Vec::new(), hash, old, start: at + 64 };
     match kind {
-        Kind::Camera => {
+        Kind::Camera | Kind::Later => {
             if count < 5 || v[2] == 0 && v[1] > 0 { return Err(bad.into()) }
             (h.small, h.preview, h.strips) = ((v[1], v[2]), streams[1].clone(), streams);
             h.aside = (v[4], v[5]);
             h.values = v[3]; // here: how the camera was held
         }
-        Kind::Blocks | Kind::Bits | Kind::Video => if !known_note(kind, v[1]) || count != 0 { return Err("This file needs a newer version of Fotarka.".into()) },
-        Kind::Picture => if count == 2 { h.strips = streams } else { return Err(bad.into()) },
-        Kind::Jpeg => if count == 1 { h.strips = streams } else { return Err(bad.into()) },
+        Kind::Blocks | Kind::Bits | Kind::Video | Kind::Mixed | Kind::Archive => if !known_note(kind, v[1]) || count != 0 { return Err("This file needs a newer version of Fotarka.".into()) },
+        Kind::Picture | Kind::Fresh => if count == 2 { h.strips = streams } else { return Err(bad.into()) },
+        Kind::Jpeg | Kind::Finest => if count == 1 { h.strips = streams } else { return Err(bad.into()) },
         Kind::Arw => {
             let a = if old { &v[..3] } else { &v[1..] };
             let (offset, width, height) = (a[0], a[1], a[2]);
@@ -305,10 +306,10 @@ pub struct Info {
 pub fn info(z: &[u8], total: u64) -> Result<Info, String> {
     let h = head(z, total)?;
     let all = !h.kind.has_preview();
-    let other = h.kind == Kind::Camera && h.small.1 == 0 && h.aside.1 > 0;
+    let other = matches!(h.kind, Kind::Camera | Kind::Later) && h.small.1 == 0 && h.aside.1 > 0;
     let small = if all { total.min(MAX_FILE) as usize } else if other { h.strips[h.strips.len().min(photo::FIRST) - 1].end } else { h.side.end.max(h.preview.end) };
-    Ok(Info { kind: h.kind, size: h.size, hash: h.hash, quick: if all { h.size as usize } else if h.kind == Kind::Camera { h.small.1.max(h.aside.1) + 64 } else { (h.size as usize).saturating_sub(h.raw.width * h.raw.height * 2) + 64 }, small, start: h.start,
-              preview: h.kind == Kind::Arw || h.kind == Kind::Camera && (h.small.1 > 0 || other), repair: z[7] == b'4' })
+    Ok(Info { kind: h.kind, size: h.size, hash: h.hash, quick: if all { h.size as usize } else if matches!(h.kind, Kind::Camera | Kind::Later) { h.small.1.max(h.aside.1) + 64 } else { (h.size as usize).saturating_sub(h.raw.width * h.raw.height * 2) + 64 }, small, start: h.start,
+              preview: h.kind == Kind::Arw || matches!(h.kind, Kind::Camera | Kind::Later) && (h.small.1 > 0 || other), repair: z[7] == b'4' })
 }
 
 /// Everything but the pixels: the table of used values, then the camera data with the previews.
@@ -333,10 +334,11 @@ pub fn unpack_with(t: &Tables, z: &[u8], show: Option<&mut Vec<u8>>) -> Result<V
     let damaged = || "This file is damaged: the photo can't be restored exactly.".to_string();
     let out = catch_unwind(AssertUnwindSafe(|| match h.kind {
         Kind::Arw => photo(t, z, &h, show),
-        Kind::Jpeg => jpeg::unpack_shown(t, &z[h.strips[0].clone()], h.size as usize, watch::claim()),
-        Kind::Picture => picture::unpack(t, &z[h.strips[0].clone()], &z[h.strips[1].clone()], h.size as usize).ok_or(String::new()),
-        Kind::Camera => photo::unpack(t, z, &h.strips, h.size as usize, show),
-        Kind::Blocks | Kind::Bits | Kind::Video => {
+        Kind::Jpeg | Kind::Finest => jpeg::unpack_shown(t, &z[h.strips[0].clone()], h.size as usize, watch::claim(), h.kind == Kind::Finest),
+        Kind::Picture | Kind::Fresh => picture::unpack(t, &z[h.strips[0].clone()], &z[h.strips[1].clone()], h.size as usize).ok_or(String::new()),
+        Kind::Camera | Kind::Later => photo::unpack(t, z, &h.strips, h.size as usize, show),
+        Kind::Archive => Err(String::new()),
+        Kind::Blocks | Kind::Bits | Kind::Video | Kind::Mixed => {
             if h.size > MAX_FILE { return Err(String::new()) }
             let mut out = Vec::with_capacity(h.size as usize);
             blocks::unpack(t, h.kind, &mut &z[h.start..], h.size, &mut out, &|_| true).map(|_| out)
@@ -417,7 +419,7 @@ pub fn preview(t: &Tables, d: &[u8], total: u64) -> Result<Vec<u8>, String> {
     let data = if d.starts_with(&MAGIC[..7]) {
         let h = head(d, total)?;
         if !h.kind.has_preview() { return unpack(t, d) }
-        if h.kind == Kind::Camera {
+        if matches!(h.kind, Kind::Camera | Kind::Later) {
             if h.small.1 == 0 {
                 if h.aside.1 == 0 { return Err("This photo has no preview.".into()) }
                 let j = catch_unwind(AssertUnwindSafe(|| photo::aside(t, d, &h.strips, h.aside))).ok().flatten().filter(|j| j.starts_with(&[0xFF, 0xD8])).ok_or("This file is damaged.")?;

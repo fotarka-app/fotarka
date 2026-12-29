@@ -1,7 +1,7 @@
-//! Picture files: PNG, GIF, TIFF, BMP, TGA, PNM, DPX and EXR. Finds the pixels, undoes the compression of the file (Deflate or
+//! Picture files: PNG, GIF, TIFF, BMP, TGA, PNM, DPX, EXR and FITS. Finds the pixels, undoes the compression of the file (Deflate or
 //! LZW) so that it can be done again exactly, and gives the pixels to the models in raster.rs. Whatever is unusual stays as it
 //! is or gives None, and then the file is treated in another way.
-use crate::{watch, blocks::{expand, squeeze}, bytes, camera, coder::*, deflate::{self, Way}, lzw, pool::{parallel, stopped, work}, raster::{self, Shape}, video::{get, put}};
+use crate::{any, watch, blocks::{expand, squeeze}, bytes, camera, coder::*, deflate::{self, Way}, lzw, pool::{parallel, stopped, work}, raster::{self, Shape}, video::{get, put}};
 
 const PLAIN: u32 = 0;
 const PNG: u32 = 1;    // Deflate, in chunks with checksums
@@ -12,6 +12,7 @@ const GIF: u32 = 4;    // LZW, in blocks of 255 bytes
 const NONE: u32 = 0;
 const FILTERS: u32 = 1; // of PNG, one for every row
 const STEPS: u32 = 2;   // of TIFF: differences between neighbours
+const SIGNED: u32 = 4;  // of FITS: numbers from -32768 (v1.6)
 const HALVES: u32 = 3;  // of EXR: differences between bytes, and first all lower halves
 
 /// Pictures of one kind, and how they are stored. All of this is saved, so that restoring needs nothing else.
@@ -39,6 +40,7 @@ fn find(d: &[u8]) -> Vec<Plan> {
         Some(b"II*\0") | Some(b"MM\0*") => tiff(d),
         Some(b"SDPX") | Some(b"XPDS") => one(dpx(d)),
         Some(b"v/1\x01") => one(exr(d)),
+        Some(b"SIMP") => one(fits(d)),
         Some([b'B', b'M', ..]) => one(bmp(d)),
         Some([b'P', b'5' | b'6', ..]) => one(pnm(d)),
         Some(_) => one(tga(d)),
@@ -162,6 +164,30 @@ fn dpx(d: &[u8]) -> Option<Plan> {
     Some(Plan { width, channels, bits: if bits == 12 { 16 } else { bits }, big: !little, row, areas: vec![[at, row * height, row * height]], ..Default::default() })
 }
 
+/// Pictures of telescopes, without compression. A cube has several of them, one after the other.
+fn fits(d: &[u8]) -> Option<Plan> {
+    let (mut bits, mut size, mut at) = (0i32, [1usize; 4], 0);
+    loop {
+        let card = d.get(at..at + 80)?;
+        at += 80;
+        let value = || std::str::from_utf8(&card[10..]).ok()?.split('/').next()?.trim().parse::<i32>().ok();
+        match &card[..8] {
+            b"BITPIX  " => bits = value()?,
+            b"NAXIS   " => if !(2..=4).contains(&value()?) { return None },
+            b"END     " => break,
+            c if c.starts_with(b"NAXIS") && c[6] == b' ' => *size.get_mut((c[5] as usize).checked_sub(b'1' as usize)?)? = usize::try_from(value()?).ok()?,
+            _ => {}
+        }
+    }
+    let at = at.div_ceil(2880) * 2880;
+    let [width, height, a, b] = size;
+    if !matches!(bits, 8 | 16) || width == 0 || height == 0 || width > 1 << 20 || height > 1 << 20 { return None }
+    let row = width * bits as usize / 8;
+    let all = row.checked_mul(height)?.checked_mul(a)?.checked_mul(b)?;
+    if all == 0 || at + all > d.len() { return None }
+    Some(Plan { before: if bits == 16 { SIGNED } else { NONE }, width, channels: 1, bits: bits as usize, big: true, row, areas: vec![[at, all, all]], ..Default::default() })
+}
+
 fn exr(d: &[u8]) -> Option<Plan> {
     if num(d, 4, 4, true)? != 2 { return None } // tiles, several parts and so on
     let text = |at: usize| -> Option<(&[u8], usize)> { let n = d.get(at..)?.iter().take(256).position(|b| *b == 0)?; Some((&d[at..at + n], at + n + 1)) };
@@ -224,11 +250,12 @@ fn open(p: &Plan, a: &[usize; 3], d: &[u8], way: &mut Option<Way>) -> Option<(Ve
         let (raw, used) = deflate::inflate(body, all)?;
         if raw.len() != all || body.get(used..used + 4)? != deflate::adler(&raw).to_be_bytes() { return None }
         let body = &body[..used];
-        let w = *way.get_or_insert_with(|| deflate::settle(&raw, body, window));
+        let w = *way.get_or_insert_with(|| deflate::settle(&raw, body, window, p.row));
         let mut e = Encoder::new();
         if deflate::code(&mut e, &raw, body, w, window, None)? != body { return None }
         let tail = &z[2 + used + 4..];
-        n.extend([z[0] as u32, z[1] as u32, w.level as u32 | (w.filtered as u32) << 4 | (w.wide as u32) << 5, tail.len() as u32]);
+        n.extend([z[0] as u32, z[1] as u32, w.level as u32 | (w.filtered as u32) << 4 | (w.wide as u32) << 5 | (w.ng as u32) << 6, tail.len() as u32]);
+        if w.ng > 0 { n.push(w.feed) }
         n.extend(tail.iter().map(|b| *b as u32));
         if tail.len() > 64 { return None }
         Some((raw, e.finish()))
@@ -286,8 +313,8 @@ fn open(p: &Plan, a: &[usize; 3], d: &[u8], way: &mut Option<Way>) -> Option<(Ve
 fn close(p: &Plan, raw: &[u8], n: &mut std::slice::Iter<u32>, notes: &[u8]) -> Option<Vec<u8>> {
     let zlib = |a: u32, n: &mut std::slice::Iter<u32>| -> Option<Vec<u8>> {
         let (b, w, tail) = (*n.next()?, *n.next()?, *n.next()? as usize);
-        let way = Way { level: (w & 15) as u8, filtered: w & 16 > 0, wide: w & 32 > 0 };
-        if way.level > 9 || tail > 64 { return None }
+        let way = Way { level: (w & 15) as u8, filtered: w & 16 > 0, wide: w & 32 > 0, ng: (w >> 6 & 7) as u8, feed: if w >> 6 > 0 { *n.next()? } else { 0 } };
+        if way.level > 9 || w > 511 || way.ng > 0 && !(3..7).contains(&way.level) || tail > 64 { return None }
         let mut z = vec![a as u8, b as u8];
         z.extend(deflate::code(&mut Decoder::new(notes), raw, &[], way, 1 << (8 + (a as u8 >> 4).min(7)), None)?);
         z.extend(deflate::adler(raw).to_be_bytes());
@@ -359,6 +386,7 @@ fn undo(p: &Plan, d: &mut [u8]) -> Option<()> {
             if p.bits == 8 { for k in p.channels..row.len() { row[k] = row[k].wrapping_add(row[k - p.channels]) } }
             else { for k in (p.channels * 2..row.len()).step_by(2) { let v = two(row, k, p.big).wrapping_add(two(row, k - p.channels * 2, p.big)); set(row, k, v, p.big) } }
         },
+        SIGNED => for v in d.iter_mut().step_by(2) { *v ^= 128 },
         HALVES => {
             for k in 1..d.len() { d[k] = d[k - 1].wrapping_add(d[k]).wrapping_sub(128) }
             let (a, b) = d.split_at(d.len().div_ceil(2));
@@ -394,6 +422,7 @@ fn redo(p: &Plan, d: &mut [u8]) -> Option<()> {
             if p.bits == 8 { for k in (p.channels..row.len()).rev() { row[k] = row[k].wrapping_sub(row[k - p.channels]) } }
             else { for k in (p.channels * 2..row.len()).step_by(2).collect::<Vec<_>>().into_iter().rev() { let v = two(row, k, p.big).wrapping_sub(two(row, k - p.channels * 2, p.big)); set(row, k, v, p.big) } }
         },
+        SIGNED => for v in d.iter_mut().step_by(2) { *v ^= 128 },
         HALVES => {
             let half = d.len().div_ceil(2);
             let mut all = vec![0u8; d.len()];
@@ -505,7 +534,9 @@ fn model(t: &Tables, p: &Plan, px: &mut [u16], max: i32, show: &Option<watch::Cl
 }
 
 /// All streams of a picture file: first the notes and what isn't pixels, then the rest.
-pub fn pack(t: &Tables, d: &[u8]) -> Option<Vec<Vec<u8>>> {
+/// Also says whether only v1.6 and later can open it.
+pub fn pack(t: &Tables, d: &[u8]) -> Option<(Vec<Vec<u8>>, bool)> {
+    let mut new = false;
     let mut plans: Vec<Plan> = work(|| find(d)).into_iter().filter(|p| p.good() && !p.areas.is_empty() && p.areas.iter().all(|a| a[1] > 0 && a[0].checked_add(a[1]).is_some_and(|e| e <= d.len()))).collect();
     // Every byte may only belong to one of them.
     let clash = |all: &[Plan]| { let mut v: Vec<_> = all.iter().flat_map(|p| p.areas.iter().map(|a| (a[0], a[0] + a[1]))).collect(); v.sort(); v.windows(2).any(|w| w[0].1 > w[1].0) };
@@ -516,6 +547,7 @@ pub fn pack(t: &Tables, d: &[u8]) -> Option<Vec<Vec<u8>>> {
         let mut way = None;
         let first = work(|| open(&p, &p.areas[0], d, &mut way));
         let Some(first) = first else { continue };
+        let ng = way.is_some_and(|w| w.ng > 0);
         let rest = parallel(p.areas[1..].iter().map(|a| { let (p, mut way) = (&p, way); move || if stopped() { None } else { open(p, a, d, &mut way) } }).collect());
         let Some(mut parts) = std::iter::once(Some(first)).chain(rest).collect::<Option<Vec<_>>>() else { continue };
         let ready = parallel(parts.iter_mut().map(|a| { let p = &p; move || { let real = a.0.clone(); undo(p, &mut a.0)?; let mut again = a.0.clone(); redo(p, &mut again)?; (again == real).then_some(()) } }).collect());
@@ -544,6 +576,7 @@ pub fn pack(t: &Tables, d: &[u8]) -> Option<Vec<Vec<u8>>> {
         pieces.extend(parts.into_iter().map(|a| a.2).filter(|_| p.wrap == PNG || p.wrap == ZLIB));
         pieces.extend(streams);
         extra.extend(own);
+        new |= ng || p.before == SIGNED;
         done.push(p);
     }
     if done.is_empty() || stopped() { return None }
@@ -568,14 +601,19 @@ pub fn pack(t: &Tables, d: &[u8]) -> Option<Vec<Vec<u8>>> {
         let b = if text.len() < 4 << 20 { let mut x = text.clone(); work(|| crate::format::sure(&mut x, |e, d| bytes::code(e, t, d), |c, d| bytes::code(c, t, d))) } else { None };
         (a.join().ok().flatten(), b)
     });
-    let (how, z) = [(1u8, a), (2, b)].into_iter().filter_map(|(k, z)| z.map(|z| (k, z))).min_by_key(|z| z.1.len()).filter(|z| z.1.len() < text.len()).unwrap_or((0, text));
+    let (how, z) = [(1u8, a), (2, b)].into_iter().filter_map(|(k, z)| z.map(|z| (k, z))).min_by_key(|z| z.1.len()).filter(|z| z.1.len() < text.len()).unwrap_or((0, text.clone()));
+    // The strongest model came with v1.6: others can't open it, so it must be worth it for the whole file.
+    let whole = z.len() + pieces.iter().map(|p| p.len()).sum::<usize>();
+    // Even half the size of so little would not be.
+    let c = if z.len() * 100 > whole && text.len() < 4 << 20 { work(|| any::pack(t, &text)) } else { None };
+    let (how, z) = match c.filter(|c| (whole - z.len() + c.len()) * 200 < whole * 199) { Some(c) => { new = true; (3, c) } None => (how, z) };
     head.push(how);
     head.extend(z);
     let mut data = (pieces.len() as u32).to_le_bytes().to_vec();
     pieces.iter().for_each(|p| data.extend_from_slice(&(p.len() as u32).to_le_bytes()));
     pieces.iter().for_each(|p| data.extend_from_slice(p));
     let out = vec![head, data];
-    (unpack(t, &out[0], &out[1], d.len())? == d).then_some(out)
+    (unpack(t, &out[0], &out[1], d.len())? == d).then_some((out, new))
 }
 
 pub fn unpack(t: &Tables, head: &[u8], data: &[u8], size: usize) -> Option<Vec<u8>> {
@@ -587,6 +625,7 @@ pub fn unpack(t: &Tables, head: &[u8], data: &[u8], size: usize) -> Option<Vec<u
         0 => head[9..].to_vec(),
         1 => work(|| expand(&head[9..], all))?,
         2 => { let mut v = vec![0; all]; work(|| bytes::code(&mut Decoder::new(&head[9..]), t, &mut v)); v }
+        3 => work(|| any::unpack(t, &head[9..], all))?,
         _ => return None,
     };
     if text.len() != all { return None }

@@ -187,7 +187,7 @@ pub fn protect_file(f: &File) -> std::io::Result<bool> {
 pub struct Report { pub total: u64, pub more: u64, pub blocks: u64, pub bad: u64, pub lost: u64, pub patches: BTreeMap<u64, Vec<u8>> }
 
 /// The size of the file itself, from the size with repair data.
-fn sizes(total: u64) -> Vec<u64> {
+pub(crate) fn sizes(total: u64) -> Vec<u64> {
     let mut out = Vec::new();
     let mut from = 1;
     for (to, _) in SIZES {
@@ -357,6 +357,8 @@ impl Healed {
         match examine_file(&self.file) { Some(r) if r.lost == 0 && r.bad > 0 => { (self.patches, self.size) = (r.patches, r.total); true } _ => false }
     }
     pub fn size(&self) -> u64 { self.size }
+    /// The same file, for another thread.
+    pub fn again(&self) -> std::io::Result<Healed> { Ok(Healed { file: self.file.try_clone()?, at: 0, size: self.size, patches: self.patches.clone() }) }
 }
 
 impl Read for Healed {

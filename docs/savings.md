@@ -4,6 +4,9 @@ Measured in December 2026 with version 1.2.0 on about 1,300 files: 380 RAW photo
 499 photos and videos from one person's phones and cameras, and pictures and videos made from real camera files and
 [public test clips](https://media.xiph.org/video/derf/). Every file that was packed was restored and compared: all were identical.
 
+The tables below are from that version. Version 1.6.0 has better methods for PNG, small files and H.265 videos of Nikon Z cameras (see [below](#new-in-version-160)), and first methods for compressed RAW photos of
+Canon CR3, Fujifilm RAF, Panasonic RW2, OM System ORF and Pentax PEF. Those could only be tested with generated files so far, so their old numbers are still here.
+
 "Size left" is what remains: 45% means that a 50 MB photo becomes 22 MB. It includes the repair data. "Mostly" leaves out the best and the worst files.
 
 ## RAW photos
@@ -54,6 +57,44 @@ Measured in December 2026 with version 1.2.0 on about 1,300 files: 380 RAW photo
 | Video without compression (AVI, MOV) | 25 to 54% | 28% | 4 clips, 2 formats |
 | CineForm, DNxHR | 84 to 87%, 92 to 96% | 84%, 95% | 4 clips each |
 | VP9 | left as they are | 100% | 4 clips |
+
+## Compared with other programs
+
+Measured in December 2026 with version 1.6.0. Every number is the average size left. Lower is better, and the best one is bold.
+
+| Program | JPEG photos (24) | RAW without compression, Hasselblad 3FR (3) | Phone videos (8) | PNG (6) | TIFF without compression (6) |
+|---|---|---|---|---|---|
+| ZIP (7-Zip 26.06, `-mx9`) | 99.0% | 79.8% | 99.7% | 99.4% | 46.7% |
+| Zstandard 1.6.0 (`--ultra -22 --long=27`) | 98.9% | 77.3% | 99.6% | 99.2% | 43.6% |
+| Brotli (`-q 11 -w 24`) | 98.8% | 68.0% | 99.7% | 99.5% | 40.3% |
+| 7-Zip 26.06 (LZMA2, `-mx9`, 256 MB) | 99.0% | 65.5% | 99.7% | 99.2% | 39.7% |
+| RAR (WinRAR 7.13, `-m5 -md256m`) | 99.2% | 62.6% | 99.8% | 99.5% | 41.3% |
+| ZPAQ 7.15 (`-m5`) | 96.3% | 54.8% | 99.6% | 98.5% | 31.3% |
+| JPEG XL (`-j 1 -e 9`) | 79.9% | | | not the same file ¹ | |
+| packJPG | 77.3% | | | | |
+| **Fotarka 1.6.0** | 77.2% | **50.4%** | **91.0%** | **56.8%** | **23.2%** |
+| **Fotarka 1.6.0, smallest files for JPEG** | 72.4% | | | | |
+| paq8px 218 (`-7`) | **70.5%** | not tested ² | not tested ² | not tested ² | not tested ² |
+
+¹ JPEG XL keeps the pixels of a PNG, but can't give back the same PNG file. Its files were 62.2% of the total size of these six.
+² Too slow for files of this size: about 0.01 MB per second for JPEG. ZPAQ made about 0.3 MB per second, Fotarka with 4 threads 2.4 with JPEG photos, and 0.2 with the smallest setting. Restoring takes paq8px just as long.
+
+- These are few files, from one person and a handful of devices. The PNG and TIFF files are photos that were saved in these formats. The large tables here have many more cameras, but only for Fotarka.
+- Fotarka was measured without repair data, because the others have none. With it, its files are about 1.6% larger.
+- Not compared here: the RAW photos of other brands, because no samples could be had for this measurement.
+
+
+## New in version 1.6.0
+
+| Files | Before | Version 1.6.0 |
+|---|---|---|
+| PNG of Windows 11 (made pictures) | 59% | 51% |
+| PNG of programs with zlib-ng, fastest setting (made pictures) | 80% | 36% |
+| H.265 of Nikon Z cameras (3 [clips from Nikon](https://www.nikonusa.com/content/Zcinema-raw-file-downloads), 100 to 490 MB) | 100%, left as they are | 95.4% |
+| RED R3D of a KOMODO and of a Nikon ZR (one clip each, the first 600 MB) | | 95% |
+| 526 very different test files of [FFmpeg](https://fate-suite.ffmpeg.org/), together in one archive | | 59.5% (7-Zip: 60.7%) |
+
+All of these were restored and compared too: they were identical.
 
 ## Older measurements
 

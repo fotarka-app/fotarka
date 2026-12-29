@@ -34,12 +34,26 @@ Every photo or video becomes one `.fka` file, and restoring gives back **exactly
   <img src="docs/savings-light.svg" width="820" alt="Typical size left: Sony ARW 45%, Fujifilm RAF 52%, Hasselblad 3FR 53%, Nikon NEF 56%, Leica DNG 64%, compressed Sony ARW 72%, lossless Nikon NEF 76%, JPEG 78%, Canon CR2 81%, phone videos 93%">
 </picture>
 
-Some files hardly get smaller because the camera compressed them well already: Canon CR3, compressed Fujifilm RAF, Panasonic RW2, OM System ORF, HEIC and AV1. Fotarka leaves those as they are.
+### Compared with other programs
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/compare-dark.svg">
+  <img src="docs/compare-light.svg" width="820" alt="Size left. JPEG photos: ZIP, RAR and 7-Zip 99%, ZPAQ 96%, JPEG XL 80%, packJPG 77%, Fotarka 77%, Fotarka with its smallest setting 72%, paq8px 71%. RAW photos without compression: ZIP 80%, 7-Zip 66%, RAR 63%, ZPAQ 55%, Fotarka 50%. Phone videos: others 100%, Fotarka 91%. PNG: others 99%, Fotarka 57%. TIFF: ZIP 47%, RAR 41%, 7-Zip 40%, ZPAQ 31%, Fotarka 23%">
+</picture>
+
+Fotarka is made to keep an archive that you still open every day. For JPEG there is one smaller method, paq8px, but it needs minutes for a single photo.
+**Smallest files for JPEG photos** (in the options) comes close to it at about 20 times its speed. [How this was measured](docs/savings.md#compared-with-other-programs)
+
+Some files hardly get smaller because they were compressed very well already, such as HEIC and AV1. Fotarka leaves those as they are.
+New in 1.6 are methods for compressed RAW photos of Canon CR3, Fujifilm RAF, Panasonic RW2, OM System ORF and Pentax PEF. So far they were only tested with generated files, not with real photos: every file is still
+restored and compared before it is saved, but how much smaller they get isn't measured yet.
+
 [All measurements](docs/savings.md), from about 1,300 files and 289 RAW cameras.
 
 ## Features
 
 - 📦 **Lossless:** every file is tested before it is saved, and originals are never changed or overwritten.
+- 🗂️ **Whole folders in one file:** keeps everything together that must stay together, such as the `.dra` archive of a DaVinci Resolve project, and gives back the same folder. [More](docs/guide.md#whole-folders-in-one-file)
 - 🖼️ **Opens like a photo:** double-click a `.fka` to view it, with thumbnails in Explorer and the arrow keys for the whole folder.
 - 🎞️ **Works with other programs:** drag packed files onto Lightroom, Photoshop and others. There is a plug-in for Lightroom Classic, tested with JPEG, TIFF and PNG but not yet with RAW photos.
 - 🩹 **Can be repaired:** small damage by a bad disk or copy can be put right with the repair data in every file.
@@ -53,7 +67,7 @@ Some files hardly get smaller because the camera compressed them well already: C
 
 You need 64-bit Windows 10 or 11.
 
-1. Download `Fotarka-Setup-1.5.0.exe` from the [latest release](https://github.com/fotarka-app/fotarka/releases/latest).
+1. Download `Fotarka-Setup-1.6.0.exe` from the [latest release](https://github.com/fotarka-app/fotarka/releases/latest).
 2. Run it. The setup is not signed, so Windows may warn about an unknown publisher: choose "More info", then "Run anyway".
 3. Choose what you want: opening `.fka` files with a double-click, dragging them into other programs, a desktop icon, and `fka` on the command line.
 4. The first time you open Fotarka, a short setup asks where packed files should go, what to pack, and what to set up in Windows.
@@ -88,6 +102,7 @@ On the command line:
 fka pack -o E:\Archive D:\Photos       # compress a folder
 fka check E:\Archive                   # test the archive
 fka unpack -o D:\Restored E:\Archive   # restore the exact files
+fka archive -o E:\Archive "D:\My film.dra"   # a whole folder in one file
 ```
 
 ## Backups
@@ -105,10 +120,10 @@ Fotarka compares your archive with a copy on a server, a network drive or anothe
 | Kind | Files |
 |---|---|
 | **RAW photos** | ARW, NEF, CR2, RAF, DNG, PEF, ORF, RW2, SRW, 3FR, IIQ, X3F and others |
-| **Pictures** | JPEG, PNG, GIF, TIFF, BMP, TGA, PPM, DPX, EXR and others |
-| **Videos** | H.264, H.265, ProRes, ProRes RAW, HAP, RED R3D, Motion JPEG and video without compression, in MOV, MP4, MKV, AVI, MTS, MXF and others |
+| **Pictures** | JPEG, PNG, GIF, TIFF, BMP, TGA, PPM, DPX, EXR, FITS and others |
+| **Videos** | H.264, H.265, ProRes, ProRes RAW, HAP, RED R3D, Motion JPEG, SER and video without compression, in MOV, MP4, MKV, AVI, MTS, MXF and others |
 
-Other photo and video files are accepted too. BRAW, CRM, NEV and MLV videos were not tested with real files yet. If a file would not get at least 3% smaller, it is left as it is.
+Other photo and video files are accepted too, and [archives of whole folders](docs/guide.md#whole-folders-in-one-file) take files of any kind. BRAW, CRM, NEV and MLV videos were not tested with real files yet. If a file would not get at least 3% smaller, it is left as it is.
 
 ## Questions
 
@@ -177,6 +192,8 @@ Copyright (C) 2026 the Fotarka authors.
 
 Fotarka is free software: you can redistribute it and modify it under the terms of the [GNU General Public License, version 3](LICENSE), as published by the Free Software Foundation. It comes without any warranty.
 
+The methods for compressed RAW photos of Canon, Fujifilm, Panasonic, Olympus and Pentax follow what [LibRaw](https://www.libraw.org) and [rawspeed](https://github.com/darktable-org/rawspeed) (both LGPL 2.1) show about these formats,
+and the one for PNG files of newer programs follows [zlib-ng](https://github.com/zlib-ng/zlib-ng) (zlib license).
 The method for ProRes RAW builds on what the decoder of [FFmpeg](https://ffmpeg.org) (LGPL 2.1 or later, by Paul B Mahol and Lynne) shows about this format.
 
 The setup also contains Python, Tcl/Tk, Pillow, parts of PyInstaller and the Rust standard library, each under its own license. Their texts are in the folder `licenses` of the installed program.

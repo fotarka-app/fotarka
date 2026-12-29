@@ -254,7 +254,7 @@ fn update(api: &Api, state: &State, source: &Path, folder: &Path, shown: &mut Ha
         if shown.contains_key(&k) { continue }
         let Some(Ok(info)) = start(&photo.source, 400).map(|z| format::info(&z, photo.length)) else { continue };
         (photo.quick, photo.small) = (info.quick, info.small);
-        if info.size > 2 << 30 { continue }
+        if info.size > 2 << 30 || info.kind == format::Kind::Archive { continue }
         if state.quick && !info.preview && is_raw(Path::new(photo.source.file_stem().unwrap_or_default())) { continue }
         let size = if state.quick { info.quick } else { info.size as usize };
         let index = { let mut p = state.photos.lock().unwrap(); p.push(photo.clone()); p.len() - 1 };
@@ -353,7 +353,7 @@ pub fn open(file: &Path, quick: bool, set: &Settings, test: Option<u64>) -> bool
 #[allow(clippy::too_many_arguments)]
 fn show(api: &Api, source: &Path, folder: &Path, target: &Path, quick: bool, set: &Settings, test: Option<u64>, event: *mut c_void) -> Result<(), String> {
     fs::create_dir_all(folder).map_err(|e| e.to_string())?;
-    let (path, name, version) = (wide(folder), wide("Fotarka"), wide("1.5.0"));
+    let (path, name, version) = (wide(folder), wide("Fotarka"), wide("1.6.0"));
     let r = Registration { size: std::mem::size_of::<Registration>() as u32, name: name.as_ptr(), version: version.as_ptr(), root_id: std::ptr::null(),
                            root_len: 0, file_id: std::ptr::null(), file_len: 0, provider: *b"Fotarka-view-001" };
     // Whole photos on demand; the list of photos is always complete.

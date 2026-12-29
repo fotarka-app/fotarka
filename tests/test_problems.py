@@ -70,7 +70,7 @@ app.events.put(["part"]), app.dropped.put([None])
 wait(lambda: alive, 3)
 with open(os.path.join(os.environ["FOTARKA_SETTINGS"], "errors.txt"), encoding="utf-8") as f:
     log = f.read()
-check("errors are written down", "IndexError" in log and "TypeError" in log, log[-300:])
+check("errors are written down", "IndexError" in log and "AttributeError" in log, log[-300:])
 check("the window goes on after an error", not app.proc and str(button("Compress")["state"]) == "normal")
 app.add([p(0)]), wait(lambda: p(0) in app.items, 3)
 check("and still takes files", p(0) in app.items)

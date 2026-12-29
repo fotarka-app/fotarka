@@ -62,8 +62,8 @@ pub fn wrong(start: &[u8], ext: &str) -> Option<&'static str> {
         "bmp" => "it is not a BMP",
         _ => return None,
     };
-    const KNOWN: [&[u8]; 20] = [&[0xFF, 0xD8], b"\x89PNG", b"GIF8", b"II", b"MM", b"BM", b"BA", b"RIFF", b"RIFX", b"8BPS", &[0xFF, 0x0A], b"\0\0\0\x0CJXL", b"\0\0\0\x0CjP", &[0xFF, 0x4F, 0xFF, 0x51],
-        &[0x76, 0x2F, 0x31, 1], b"SDPX", b"XPDS", b"#?", b"DDS ", b"qoif"];
+    const KNOWN: [&[u8]; 21] = [&[0xFF, 0xD8], b"\x89PNG", b"GIF8", b"II", b"MM", b"BM", b"BA", b"RIFF", b"RIFX", b"8BPS", &[0xFF, 0x0A], b"\0\0\0\x0CJXL", b"\0\0\0\x0CjP", &[0xFF, 0x4F, 0xFF, 0x51],
+        &[0x76, 0x2F, 0x31, 1], b"SDPX", b"XPDS", b"#?", b"DDS ", b"qoif", b"SIMPLE"];
     (!start.is_empty() && !KNOWN.iter().any(|k| start.starts_with(k)) && start.get(4..8) != Some(b"ftyp")).then_some(what)
 }
 

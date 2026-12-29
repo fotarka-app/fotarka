@@ -1,0 +1,532 @@
+//! A whole folder in one .fka: every file with the best method for it, and with names, dates, attributes and empty folders.
+//! Layout: the header that every large .fka has, then the files one after the other, then the list of all of them.
+//! In front of every file is its own line of that list, so the list can be made again should its end be lost.
+//! A file inside is a complete .fka of its own, or the bytes as they are when it doesn't get smaller.
+use crate::{any, blocks, coder::Tables, format::{self, Kind}, kinds::*, pool::{self, stopped, STOPPED}, repair::Healed, sha256::{sha256, Sha256}};
+use std::collections::HashMap;
+use std::fs::{self, File};
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::os::windows::{ffi::{OsStrExt, OsStringExt}, fs::{FileTimesExt, MetadataExt, OpenOptionsExt}};
+use std::path::{Component, Path, PathBuf};
+use std::sync::{atomic::{AtomicU64, AtomicUsize, Ordering::SeqCst}, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+const BEFORE: &[u8; 8] = b"FKAENTRY";
+const END: &[u8; 8] = b"FKALIST1";
+const FOOT: u64 = 72;
+/// The note in the header: another number means that a newer version made it.
+pub const NOTE: usize = 1;
+/// Files up to this size are packed side by side, in memory.
+const SMALL: u64 = 64 << 20;
+const TOGETHER: u64 = 400 << 20;
+const DAMAGED: &str = "This archive is incomplete or damaged.";
+
+const FOLDER: u8 = 0;
+const PLAIN: u8 = 1;
+const PACKED: u8 = 2;
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Entry {
+    pub kind: u8,
+    pub attributes: u32,
+    pub created: u64,       // as Windows counts: 100 ns since 1601
+    pub modified: u64,
+    pub size: u64,
+    pub hash: [u8; 32],     // of the original
+    pub at: u64,            // place in the archive
+    pub len: u64,           // bytes there
+    pub skip: u32,          // so many of them are a header with a checksum of its own
+    pub sum: [u8; 32],      // of the others
+    pub path: Vec<u16>,     // inside the folder; empty: the folder itself
+}
+
+impl Entry {
+    pub fn is_folder(&self) -> bool { self.kind == FOLDER }
+    pub fn path(&self) -> PathBuf { std::ffi::OsString::from_wide(&self.path).into() }
+    fn write(&self) -> Vec<u8> {
+        let mut o = vec![self.kind];
+        o.extend(self.attributes.to_le_bytes());
+        for v in [self.created, self.modified, self.size] { o.extend(v.to_le_bytes()) }
+        o.extend(self.hash);
+        for v in [self.at, self.len] { o.extend(v.to_le_bytes()) }
+        o.extend(self.skip.to_le_bytes());
+        o.extend(self.sum);
+        o.extend((self.path.len() as u32).to_le_bytes());
+        for c in &self.path { o.extend(c.to_le_bytes()) }
+        o
+    }
+    fn read(d: &mut &[u8]) -> Option<Entry> {
+        let mut take = |n: usize| -> Option<&[u8]> { let (a, b) = d.split_at_checked(n)?; *d = b; Some(a) };
+        let kind = take(1)?[0];
+        let four = |b: &[u8]| u32::from_le_bytes(b.try_into().unwrap());
+        let eight = |b: &[u8]| u64::from_le_bytes(b.try_into().unwrap());
+        let attributes = four(take(4)?);
+        let (created, modified, size) = (eight(take(8)?), eight(take(8)?), eight(take(8)?));
+        let hash = take(32)?.try_into().unwrap();
+        let (at, len) = (eight(take(8)?), eight(take(8)?));
+        let skip = four(take(4)?);
+        let sum = take(32)?.try_into().unwrap();
+        let n = four(take(4)?) as usize;
+        let path = take(n.checked_mul(2)?)?.chunks(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+        let e = Entry { kind, attributes, created, modified, size, hash, at, len, skip, sum, path };
+        (kind <= PACKED && e.safe() && at.checked_add(len).is_some()).then_some(e)
+    }
+    /// Only names that stay inside of the folder. A damaged or evil archive must not write anywhere else.
+    fn safe(&self) -> bool {
+        if self.path.is_empty() { return self.kind == FOLDER }
+        self.path.split(|c| *c == b'\\' as u16).all(|p| !p.is_empty() && p != [46] && p != [46, 46] && p.iter().all(|c| *c > 31 && !b"<>:\"/|?*".iter().any(|b| *b as u16 == *c)))
+            && self.path().components().all(|c| matches!(c, Component::Normal(_)))
+    }
+}
+
+/// What a folder has. Links are refused: what they lead to belongs somewhere else, and to leave them out in silence would be wrong.
+fn look(top: &Path) -> Result<Vec<(PathBuf, Entry)>, String> {
+    let mut all = Vec::new();
+    let mut todo = vec![top.to_path_buf()];
+    while let Some(p) = todo.pop() {
+        let no = |e: std::io::Error| format!("Can't read {}: {e}", p.display());
+        let m = fs::symlink_metadata(&p).map_err(no)?;
+        if m.file_type().is_symlink() && p != top { return Err(format!("{} is a link to another place. An archive can't keep links: put the real files there, or remove the link.", p.display())) }
+        let folder = fs::metadata(&p).map_err(no)?.is_dir();
+        let path: Vec<u16> = p.strip_prefix(top).unwrap().as_os_str().encode_wide().collect();
+        let e = Entry { kind: if folder { FOLDER } else { PLAIN }, attributes: m.file_attributes() & 0x2027, created: m.creation_time(), modified: m.last_write_time(), size: if folder { 0 } else { m.len() }, hash: [0; 32], at: 0, len: 0, skip: 0, sum: [0; 32], path };
+        if !e.safe() { return Err(format!("The name of {} can't be kept in an archive.", p.display())) }
+        all.push((p.clone(), e));
+        if folder { for i in fs::read_dir(&p).map_err(no)? { todo.push(i.map_err(no)?.path()) } }
+        if stopped() { return Err(STOPPED.into()) }
+    }
+    // A few folders of Windows (for Linux programs) can hold A.txt and a.txt. Most others can't, so they could not come back everywhere.
+    let mut names = std::collections::HashSet::new();
+    if let Some((p, _)) = all.iter().find(|a| !names.insert(a.1.path().to_string_lossy().to_lowercase())) { return Err(format!("{} is there twice, with other capitals. Give one of the two another name.", p.display())) }
+    all.sort_by(|a, b| a.1.path.split(|c| *c == 92).cmp(b.1.path.split(|c| *c == 92)));
+    Ok(all)
+}
+
+pub fn checksum(p: &Path) -> std::io::Result<[u8; 32]> { sum_of(&mut File::open(p)?, u64::MAX) }
+fn sum_of(f: &mut impl Read, most: u64) -> std::io::Result<[u8; 32]> {
+    let (mut h, mut part, mut f) = (Sha256::new(), vec![0u8; 4 << 20], f.take(most));
+    loop {
+        if stopped() { return Err(std::io::Error::other(STOPPED)) }
+        match f.read(&mut part)? { 0 => return Ok(h.finish()), n => h.update(&part[..n]) }
+    }
+}
+
+struct Summed<'a, W: Write>(&'a mut W, Sha256, u64);
+impl<W: Write> Write for Summed<'_, W> {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> { let n = self.0.write(b)?; self.1.update(&b[..n]); self.2 += n as u64; Ok(n) }
+    fn flush(&mut self) -> std::io::Result<()> { self.0.flush() }
+}
+
+/// The best .fka for a file in memory. None if it doesn't get smaller.
+fn small(t: &Tables, d: &[u8], video: bool) -> Option<Vec<u8>> {
+    if d.is_empty() { return None }
+    let safe = |f: &dyn Fn() -> Option<Vec<u8>>| std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).ok().flatten();
+    let photo = safe(&|| if video { None } else if d.starts_with(&[0xFF, 0xD8]) || format::is_known(d) { format::pack(t, d).ok() } else { None });
+    let known = photo.is_some();
+    let mut z = photo.or_else(|| if video { None } else { safe(&|| format::pack_picture(t, d)) }).filter(|z| z.len() < d.len());
+    if !known && !video { if let Some(o) = safe(&|| blocks::better(t, d, z.as_ref().map_or(d.len(), |z| z.len()))) { z = Some([format::blocks_header(Kind::Mixed, blocks::MIXED_BLOCK, d.len() as u64, &sha256(d)), o].concat()) } }
+    if z.is_none() && !stopped() {
+        let mut o = Vec::new();
+        if let Ok((hash, _, kind, note)) = blocks::pack(t, &mut std::io::Cursor::new(d), d.len() as u64, &mut o, &|_| !stopped()) { z = Some([format::blocks_header(kind, note, d.len() as u64, &hash), o].concat()) }
+    }
+    z.filter(|z| z.len() < d.len())
+}
+
+/// Files that go from disk to disk: all that is large and no picture.
+fn long(p: &Path, size: u64) -> bool { size > 1 << 30 || size > SMALL && !(is_raw(p) || is_picture(p)) }
+
+struct Pen<'a> { f: &'a mut File, at: u64, target: &'a Path }
+impl Pen<'_> {
+    fn no(&self, e: std::io::Error) -> String { format!("Can't write {}: {e}", self.target.display()) }
+    fn put(&mut self, d: &[u8]) -> Result<(), String> { self.f.write_all(d).map_err(|e| self.no(e))?; self.at += d.len() as u64; Ok(()) }
+    fn go(&mut self, at: u64) -> Result<(), String> { self.f.seek(SeekFrom::Start(at)).map_err(|e| self.no(e))?; self.at = at; Ok(()) }
+    /// The line of the list that is in front of a file.
+    fn line(&mut self, e: &Entry) -> Result<(), String> { let b = e.write(); self.put(&[&BEFORE[..], &(b.len() as u32).to_le_bytes(), &b, &sha256(&b)[..8]].concat()) }
+}
+
+/// Has the file changed since we looked at the folder?
+fn same_as(p: &Path, e: &Entry) -> bool { fs::symlink_metadata(p).is_ok_and(|m| m.len() == e.size && m.last_write_time() == e.modified) }
+fn changed(p: &Path) -> String { format!("{} was changed while the archive was made. Close the programs that use this folder, then try again.", p.display()) }
+
+/// Packs the folder. Returns the bytes of all its files, and the list. `step` hears how many of these bytes are done.
+pub fn pack(t: &Tables, top: &Path, f: &mut File, target: &Path, step: &dyn Fn(u64) -> bool) -> Result<(u64, Vec<Entry>), String> {
+    let mut all = look(top)?;
+    let total: u64 = all.iter().map(|e| e.1.size).sum();
+    // Files that are there twice are kept once.
+    let mut sizes: HashMap<u64, Vec<usize>> = HashMap::new();
+    for (k, (_, e)) in all.iter().enumerate() { if e.kind != FOLDER && e.size > 0 { sizes.entry(e.size).or_default().push(k) } }
+    let twice: Vec<usize> = sizes.into_values().filter(|v| v.len() > 1).flatten().collect();
+    let next = AtomicUsize::new(0);
+    let sums: Mutex<HashMap<usize, [u8; 32]>> = Mutex::new(HashMap::new());
+    let trouble = Mutex::new(None);
+    std::thread::scope(|s| for _ in 0..4.min(twice.len()) { s.spawn(|| while let Some(&k) = twice.get(next.fetch_add(1, SeqCst)) {
+        match checksum(&all[k].0) { Ok(h) => { sums.lock().unwrap().insert(k, h); } Err(e) => { *trouble.lock().unwrap() = Some(format!("Can't read {}: {e}", all[k].0.display())); break } }
+    }); });
+    if stopped() { return Err(STOPPED.into()) }
+    if let Some(e) = trouble.into_inner().unwrap() { return Err(e) }
+    let sums = sums.into_inner().unwrap();
+    let mut first: HashMap<[u8; 32], usize> = HashMap::new();
+    let mut copy_of: HashMap<usize, usize> = HashMap::new();
+    for k in 0..all.len() { if let Some(h) = sums.get(&k) { let o = *first.entry(*h).or_insert(k); if o != k { copy_of.insert(k, o); } } }
+
+    let head = format::blocks_header(Kind::Archive, NOTE, total, &[0; 32]);
+    let mut pen = Pen { f, at: 0, target };
+    pen.put(&head)?;
+    let done = AtomicU64::new(0);
+    let mut k = 0;
+    while k < all.len() {
+        if stopped() || !step(done.load(SeqCst)) { return Err(STOPPED.into()) }
+        // As many small files at once as fit in the memory that we allow ourselves.
+        let (mut end, mut bytes, mut count) = (k, 0, 0);
+        while end < all.len() && count < 256 {
+            let (p, e) = &all[end];
+            if e.kind != FOLDER && !copy_of.contains_key(&end) {
+                if long(p, e.size) || bytes > 0 && bytes + e.size > TOGETHER { break }
+                bytes += e.size;
+                count += 1;
+            }
+            end += 1;
+        }
+        let next = AtomicUsize::new(k);
+        let ready: Mutex<HashMap<usize, Result<(Option<Vec<u8>>, Vec<u8>, [u8; 32]), String>>> = Mutex::new(HashMap::new());
+        let left = AtomicUsize::new(count.min(pool::limit() + 2));
+        let (list, copies) = (&all, &copy_of);
+        let r = std::thread::scope(|s| {
+            for _ in 0..left.load(SeqCst) {
+                s.spawn(|| {
+                    loop {
+                        let i = next.fetch_add(1, SeqCst);
+                        if i >= end || stopped() { break }
+                        let (p, e) = &list[i];
+                        if e.kind == FOLDER || copies.contains_key(&i) { continue }
+                        let r = fs::read(p).map_err(|e| format!("Can't read {}: {e}", p.display())).and_then(|d| {
+                            if d.len() as u64 != e.size || !same_as(p, e) { return Err(changed(p)) }
+                            let hash = pool::work(|| sha256(&d));
+                            let z = small(t, &d, is_video(p) && !is_text(p));
+                            // What was packed is restored and compared.
+                            if let Some(z) = &z { if !format::info(z, z.len() as u64).is_ok_and(|i| i.hash == hash && i.size == e.size) || pool::work(|| format::unpack(t, z)).as_ref() != Ok(&d) { return Err("The check failed, so nothing was saved.".into()) } }
+                            Ok(match z { Some(z) => (Some(z), Vec::new(), hash), None => (None, d, hash) })
+                        });
+                        done.fetch_add(e.size, SeqCst);
+                        ready.lock().unwrap().insert(i, r);
+                    }
+                    left.fetch_sub(1, SeqCst);
+                });
+            }
+            while left.load(SeqCst) > 0 { if !step(done.load(SeqCst)) { break } std::thread::sleep(Duration::from_millis(if count > 8 { 100 } else { 20 })) }
+        });
+        let () = r;
+        if stopped() { return Err(STOPPED.into()) }
+        let mut ready = ready.into_inner().unwrap();
+        for i in k..end {
+            if let Some(r) = ready.remove(&i) {
+                let (z, plain, hash) = r?;
+                let e = &mut all[i].1;
+                let d = z.as_ref().unwrap_or(&plain);
+                (e.kind, e.hash, e.len, e.sum) = (if z.is_some() { PACKED } else { PLAIN }, hash, d.len() as u64, pool::work(|| sha256(d)));
+                e.at = pen.at + BEFORE.len() as u64 + 4 + e.write().len() as u64 + 8;
+                let e = e.clone();
+                pen.line(&e)?;
+                pen.put(d)?;
+            } else if all[i].1.kind != FOLDER && !copy_of.contains_key(&i) { return Err(format!("Can't read {}", all[i].0.display())) }
+        }
+        k = end;
+        if k < all.len() {
+            let (p, e) = &all[k];
+            if e.kind != FOLDER && !copy_of.contains_key(&k) && long(p, e.size) {
+                let e = large(t, p, e, &mut pen, &|n| step(done.load(SeqCst) + n))?;
+                done.fetch_add(e.size, SeqCst);
+                all[k].1 = e;
+                k += 1;
+            }
+        }
+    }
+    // Copies and folders have only a line.
+    for k in 0..all.len() {
+        if let Some(&o) = copy_of.get(&k) {
+            if sums[&o] != all[o].1.hash { return Err(changed(&all[o].0)) }
+            let o = all[o].1.clone();
+            let e = &mut all[k].1;
+            (e.kind, e.hash, e.at, e.len, e.skip, e.sum) = (o.kind, o.hash, o.at, o.len, o.skip, o.sum);
+        } else if all[k].1.kind != FOLDER { if sums.get(&k).is_some_and(|h| *h != all[k].1.hash) { return Err(changed(&all[k].0)) } continue }
+        pen.line(&all[k].1.clone())?;
+    }
+    let list: Vec<Entry> = all.iter().map(|e| e.1.clone()).collect();
+    let text: Vec<u8> = list.iter().flat_map(|e| e.write()).collect();
+    let hash = sha256(&text);
+    let tight = if text.len() < 1 << 20 { any::pack(t, &text).filter(|z| any::unpack(t, z, text.len()).as_ref() == Some(&text)).map(|z| (1u64, z)) } else { blocks::squeeze(&text).filter(|z| blocks::expand(z, text.len()).as_ref() == Some(&text)).map(|z| (2, z)) };
+    let (how, z) = tight.unwrap_or((0, text.clone()));
+    let at = pen.at;
+    pen.put(&z)?;
+    pen.put(&[&at.to_le_bytes()[..], &(z.len() as u64).to_le_bytes(), &(text.len() as u64 | how << 56).to_le_bytes(), &(list.len() as u64).to_le_bytes(), &hash, END].concat())?;
+    // The folder must still be as it was at the start, or the archive would be a mix of two moments.
+    let now = look(top)?;
+    if now.len() != all.len() { return Err(format!("Files came or went in {} while the archive was made. Close the programs that use this folder, then try again.", top.display())) }
+    for (a, b) in now.iter().zip(&all) { if a.1.path != b.1.path || a.1.kind.min(1) != b.1.kind.min(1) || a.1.kind != FOLDER && (a.1.size, a.1.modified) != (b.1.size, b.1.modified) { return Err(changed(&a.0)) } }
+    pen.go(0)?;
+    pen.put(&format::blocks_header(Kind::Archive, NOTE, total, &hash))?;
+    pen.f.seek(SeekFrom::End(0)).map_err(|e| pen.no(e))?;
+    Ok((total, list))
+}
+
+/// One large file, straight from disk to disk.
+fn large(t: &Tables, p: &Path, e: &Entry, pen: &mut Pen, step: &dyn Fn(u64) -> bool) -> Result<Entry, String> {
+    let no = |e: std::io::Error| format!("Can't read {}: {e}", p.display());
+    let mut e = e.clone();
+    let mut from = File::open(p).map_err(no)?;
+    let begin = pen.at;
+    pen.line(&e)?; // written again at the end, when all is known
+    e.at = pen.at;
+    let start = format::blocks_header(Kind::Blocks, 0, e.size, &[0; 32]);
+    pen.put(&start)?;
+    let mut to = Summed(&mut *pen.f, Sha256::new(), 0);
+    match blocks::pack(t, &mut from, e.size, &mut to, step) {
+        Ok((hash, n, kind, note)) if (start.len() as u64 + n) * 100 < e.size * 99 => {
+            let sum = to.1.finish();
+            pen.go(e.at)?;
+            pen.put(&format::blocks_header(kind, note, e.size, &hash))?;
+            (e.kind, e.hash, e.len, e.skip, e.sum) = (PACKED, hash, start.len() as u64 + n, start.len() as u32, sum);
+        }
+        r => {
+            if let Err(m) = r { if m != blocks::NO_GAIN && !m.starts_with(blocks::NO_METHOD) { return Err(if m == STOPPED { m } else { format!("{}: {m}", p.display()) }) } }
+            pen.go(e.at)?;
+            pen.f.set_len(e.at).map_err(|x| pen.no(x))?;
+            from.seek(SeekFrom::Start(0)).map_err(no)?;
+            let mut to = Summed(&mut *pen.f, Sha256::new(), 0);
+            let mut part = vec![0u8; 8 << 20];
+            loop {
+                if stopped() { return Err(STOPPED.into()) }
+                let n = from.read(&mut part).map_err(no)?;
+                if n == 0 { break }
+                to.write_all(&part[..n]).map_err(|x| format!("Can't write {}: {x}", pen.target.display()))?;
+                step(to.2);
+            }
+            let (sum, n) = (to.1.finish(), to.2);
+            (e.kind, e.hash, e.len, e.skip, e.sum) = (PLAIN, sum, n, 0, sum);
+        }
+    }
+    if e.kind == PLAIN && e.len != e.size || !same_as(p, &e) { return Err(changed(p)) }
+    pen.go(begin)?;
+    pen.line(&e)?;
+    pen.go(e.at + e.len)?;
+    Ok(e)
+}
+
+/// The list of an archive. If its end is damaged, the lines in front of the files give the same.
+pub fn list(t: &Tables, z: &mut (impl Read + Seek), total: u64) -> Result<Vec<Entry>, String> {
+    let mut start = Vec::new();
+    z.seek(SeekFrom::Start(0)).and_then(|_| Read::by_ref(z).take(400).read_to_end(&mut start)).map_err(|e| format!("Can't read this file: {e}"))?;
+    let i = format::info(&start, total)?;
+    if i.kind != Kind::Archive { return Err("This is not an archive of a folder.".into()) }
+    let mut read = |at: u64, n: u64| -> Option<Vec<u8>> { if n > 1 << 32 || at.checked_add(n)? > total { return None } let mut d = vec![0; n as usize]; z.seek(SeekFrom::Start(at)).ok()?; z.read_exact(&mut d).ok()?; Some(d) };
+    let parse = |text: &[u8]| -> Option<Vec<Entry>> { let mut d = text; let mut all = Vec::new(); while !d.is_empty() { all.push(Entry::read(&mut d)?) } (sha256(text) == i.hash).then_some(all) };
+    let mut end = || -> Option<Vec<Entry>> {
+        for n in if i.repair { crate::repair::sizes(total) } else { vec![total] } {
+            let Some(f) = n.checked_sub(FOOT).and_then(|at| read(at, FOOT)).filter(|f| f.ends_with(END)) else { continue };
+            let v = |k: usize| u64::from_le_bytes(f[k * 8..k * 8 + 8].try_into().unwrap());
+            let (at, len, how, size) = (v(0), v(1), v(2) >> 56, v(2) & ((1 << 56) - 1));
+            if size > 1 << 32 { continue }
+            let d = read(at, len)?;
+            let text = match how { 0 => d, 1 => std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| any::unpack(t, &d, size as usize))).ok()??, 2 => blocks::expand(&d, size as usize)?, _ => return None };
+            return parse(&text);
+        }
+        None
+    };
+    if let Some(all) = end() { return Ok(all) }
+    // From file to file.
+    let (mut at, mut all) = (i.start as u64, Vec::new());
+    while let Some(h) = read(at, 12).filter(|h| h.starts_with(BEFORE)) {
+        let n = u32::from_le_bytes(h[8..12].try_into().unwrap()) as u64;
+        let Some(b) = read(at + 12, n + 8) else { break };
+        let (b, check) = b.split_at(n as usize);
+        if sha256(b)[..8] != *check { break }
+        let Some(e) = Entry::read(&mut &b[..]) else { break };
+        at += 20 + n;
+        if e.kind != FOLDER && e.at == at { at += e.len }
+        all.push(e);
+    }
+    all.sort_by(|a, b| a.path.split(|c| *c == 92).cmp(b.path.split(|c| *c == 92)));
+    let text: Vec<u8> = all.iter().flat_map(|e| e.write()).collect();
+    if sha256(&text) != i.hash { return Err(DAMAGED.into()) }
+    Ok(all)
+}
+
+/// Reads all from the disk again and compares it with what was meant to be written.
+pub fn verify(t: &Tables, path: &Path, wanted: &[Entry], step: &dyn Fn(u64) -> bool) -> Result<bool, String> {
+    let no = |e: std::io::Error| format!("Can't read {}: {e}", path.display());
+    let mut f = File::open(path).map_err(no)?;
+    let total = f.metadata().map_err(no)?.len();
+    if list(t, &mut f, total)? != wanted { return Ok(false) }
+    let mut seen = std::collections::HashSet::new();
+    let mut done = 0;
+    for e in wanted.iter().filter(|e| e.kind != FOLDER) {
+        if e.len > 0 && !seen.insert(e.at) { continue }
+        f.seek(SeekFrom::Start(e.at)).map_err(no)?;
+        if e.kind == PACKED {
+            let mut h = Vec::new();
+            Read::by_ref(&mut f).take(400.min(e.len)).read_to_end(&mut h).map_err(no)?;
+            if !format::info(&h, e.len).is_ok_and(|i| i.hash == e.hash && i.size == e.size) { return Ok(false) }
+            f.seek(SeekFrom::Start(e.at + e.skip as u64)).map_err(no)?;
+        }
+        if sum_of(&mut f, e.len - e.skip as u64).map_err(no)? != e.sum { return Ok(false) }
+        done += e.size;
+        if !step(done) { return Err(STOPPED.into()) }
+    }
+    Ok(true)
+}
+
+/// Does this folder have the same files, bit for bit, as the archive?
+pub fn same(t: &Tables, path: &Path, folder: &Path) -> Result<bool, String> {
+    let mut z = Healed::open(path).map_err(|e| format!("Can't read {}: {e}", path.display()))?;
+    let n = z.size();
+    let all = list(t, &mut z, n)?;
+    let now = look(folder)?;
+    if now.len() != all.len() || now.iter().zip(&all).any(|(a, b)| a.1.path != b.path || a.1.size != b.size || (a.1.kind == FOLDER) != (b.kind == FOLDER)) { return Ok(false) }
+    for ((p, _), e) in now.iter().zip(&all).filter(|e| e.1.kind != FOLDER) { if checksum(p).map_err(|e| format!("Can't read {}: {e}", p.display()))? != e.hash { return Ok(false) } }
+    Ok(true)
+}
+
+fn time(v: u64) -> SystemTime {
+    const BASE: u64 = 116_444_736_000_000_000;
+    let part = |n: u64| Duration::new(n / 10_000_000, (n % 10_000_000) as u32 * 100);
+    if v >= BASE { UNIX_EPOCH + part(v - BASE) } else { UNIX_EPOCH - part(BASE - v) }
+}
+/// Dates and attributes as they were.
+fn dress(p: &Path, e: &Entry) -> std::io::Result<()> {
+    #[link(name = "kernel32")]
+    extern "system" { fn SetFileAttributesW(path: *const u16, attributes: u32) -> i32; }
+    let f = fs::OpenOptions::new().access_mode(0x100).custom_flags(0x0200_0000).open(p)?;
+    f.set_times(fs::FileTimes::new().set_modified(time(e.modified)).set_created(time(e.created)))?;
+    drop(f);
+    let mut w: Vec<u16> = std::path::absolute(p)?.as_os_str().encode_wide().collect();
+    if w.len() > 240 && !w.starts_with(&[92, 92]) { w.splice(0..0, "\\\\?\\".encode_utf16()); }
+    w.push(0);
+    if unsafe { SetFileAttributesW(w.as_ptr(), if e.attributes == 0 { 0x80 } else { e.attributes }) } == 0 { return Err(std::io::Error::last_os_error()) }
+    Ok(())
+}
+
+/// Restores one file of the archive. With `to` = None it is only checked.
+fn restore(t: &Tables, z: &mut Healed, e: &Entry, to: Option<&Path>, step: &dyn Fn(u64) -> bool) -> Result<(), String> {
+    let bad = |_| DAMAGED.to_string();
+    let no = |x: std::io::Error| format!("Can't write it: {x}");
+    let mut f = to.map(|p| fs::OpenOptions::new().write(true).create_new(true).open(p)).transpose().map_err(no)?;
+    let mut sink = std::io::sink();
+    let out: &mut dyn Write = match &mut f { Some(f) => f, None => &mut sink };
+    z.seek(SeekFrom::Start(e.at)).map_err(bad)?;
+    if e.kind == PACKED {
+        let mut h = Vec::new();
+        Read::by_ref(z).take(400.min(e.len)).read_to_end(&mut h).map_err(bad)?;
+        let i = format::info(&h, e.len).map_err(|_| DAMAGED)?;
+        if i.size != e.size || i.hash != e.hash || i.kind == Kind::Archive { return Err(DAMAGED.into()) }
+        if i.kind.large() {
+            z.seek(SeekFrom::Start(e.at + i.start as u64)).map_err(bad)?;
+            struct All<'a>(&'a mut dyn Write);
+            impl Write for All<'_> { fn write(&mut self, b: &[u8]) -> std::io::Result<usize> { self.0.write(b) } fn flush(&mut self) -> std::io::Result<()> { self.0.flush() } }
+            if blocks::unpack(t, i.kind, z, e.size, &mut All(out), step)? != e.hash { return Err(DAMAGED.into()) }
+        } else {
+            z.seek(SeekFrom::Start(e.at)).map_err(bad)?;
+            let d = blocks::full(z, e.len as usize).map_err(bad)?;
+            out.write_all(&format::unpack(t, &d)?).map_err(no)?;
+        }
+    } else {
+        let (mut left, mut h, mut part) = (e.len, Sha256::new(), vec![0u8; (4 << 20).min(e.len.max(1)) as usize]);
+        if e.len != e.size { return Err(DAMAGED.into()) }
+        while left > 0 {
+            if stopped() { return Err(STOPPED.into()) }
+            let n = left.min(part.len() as u64) as usize;
+            z.read_exact(&mut part[..n]).map_err(bad)?;
+            h.update(&part[..n]);
+            out.write_all(&part[..n]).map_err(no)?;
+            left -= n as u64;
+            step(e.len - left);
+        }
+        if h.finish() != e.hash { return Err(DAMAGED.into()) }
+    }
+    if let (Some(f), Some(p)) = (f, to) {
+        f.sync_all().map_err(no)?;
+        drop(f);
+        // What the disk has now, not what we think we wrote.
+        if checksum(p).map_err(no)? != e.hash { return Err("Can't write it: the disk returned different data".into()) }
+        dress(p, e).map_err(no)?;
+    }
+    Ok(())
+}
+
+/// What came of it: files that are good, whether damage was put right on the way, and what could not be restored.
+pub struct Done { pub files: usize, pub bytes: u64, pub healed: bool, pub lost: Vec<String> }
+
+/// Restores the files in `to` (a new folder), or checks them all when there is none. `only`: these files, or all in these folders.
+pub fn unpack(t: &Tables, path: &Path, to: Option<&Path>, only: &[PathBuf], step: &dyn Fn(u64) -> bool) -> Result<Done, String> {
+    let no = |e: std::io::Error| format!("Can't read this file: {e}");
+    let mut z = Healed::open(path).map_err(no)?;
+    let mut healed = false;
+    let n = z.size();
+    let all = match list(t, &mut z, n) { Ok(l) => l, Err(e) => { if !z.heal() { return Err(e) } healed = true; let n = z.size(); list(t, &mut z, n)? } };
+    let lower = |p: &Path| p.to_string_lossy().to_lowercase();
+    let wanted: Vec<String> = only.iter().map(|p| lower(p)).collect();
+    let chosen: Vec<&Entry> = all.iter().filter(|e| wanted.is_empty() || { let p = lower(&e.path()); wanted.iter().any(|w| p == *w || p.strip_prefix(w.as_str()).is_some_and(|r| r.starts_with('\\'))) }).collect();
+    if let Some(w) = wanted.iter().zip(only).find(|w| !all.iter().any(|e| lower(&e.path()) == *w.0)) { return Err(format!("{} is not in this archive.", w.1.display())) }
+    let total: u64 = chosen.iter().map(|e| e.size).sum();
+    let write = |e: std::io::Error| format!("Can't write: {e}");
+    if let Some(to) = to {
+        if let Some(free) = space(to).filter(|f| *f < total + (8 << 20)) { return Err(format!("There is not enough room: {:.1} GB are needed, and {:.1} GB are free.", total as f64 / 1e9, free as f64 / 1e9)) }
+        fs::create_dir_all(to).map_err(write)?;
+        for e in &chosen { let p = to.join(e.path()); fs::create_dir_all(if e.kind == FOLDER { &p } else { p.parent().unwrap() }).map_err(write)?; }
+    }
+    let good = Mutex::new((z, healed, false)); // the archive, healed, already tried
+    let lost = Mutex::new(Vec::new());
+    let (files, done) = (AtomicUsize::new(0), AtomicU64::new(0));
+    let one = |e: &Entry, step: &dyn Fn(u64) -> bool| {
+        if stopped() { return }
+        let place = to.map(|t| t.join(e.path()));
+        let run = || -> Result<(), String> {
+            let mut z = good.lock().unwrap().0.again().map_err(no)?;
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| restore(t, &mut z, e, place.as_deref(), step))).unwrap_or(Err(DAMAGED.into()))
+        };
+        let mut r = run();
+        if r.is_err() && !stopped() {
+            if let Some(p) = &place { let _ = fs::remove_file(p); }
+            { let mut g = good.lock().unwrap(); if !g.2 { g.2 = true; if g.0.heal() { g.1 = true } } }
+            r = run();
+        }
+        match r {
+            Ok(()) => { files.fetch_add(1, SeqCst); }
+            Err(x) => { if let Some(p) = &place { let _ = fs::remove_file(p); } if x != STOPPED { lost.lock().unwrap().push(format!("{}: {}", e.path().display(), x)) } }
+        }
+        done.fetch_add(e.size, SeqCst);
+    };
+    // Small files side by side, then the large ones, which use all threads themselves.
+    let (few, many): (Vec<&Entry>, Vec<&Entry>) = chosen.iter().copied().filter(|e| e.kind != FOLDER).partition(|e| e.size > SMALL);
+    let (next, busy, left) = (AtomicUsize::new(0), AtomicU64::new(0), AtomicUsize::new(many.len().min(pool::limit() + 2)));
+    std::thread::scope(|s| {
+        for _ in 0..left.load(SeqCst) {
+            s.spawn(|| {
+                while let Some(e) = many.get(next.fetch_add(1, SeqCst)) {
+                    while busy.load(SeqCst) > TOGETHER && !stopped() { std::thread::sleep(Duration::from_millis(5)) }
+                    busy.fetch_add(e.size, SeqCst);
+                    one(e, &|_| !stopped());
+                    busy.fetch_sub(e.size, SeqCst);
+                }
+                left.fetch_sub(1, SeqCst);
+            });
+        }
+        while left.load(SeqCst) > 0 { step(done.load(SeqCst)); std::thread::sleep(Duration::from_millis(20)) }
+    });
+    for e in few { let n = done.load(SeqCst); one(e, &|k| step(n + k)) }
+    if stopped() { return Err(STOPPED.into()) }
+    // The folders last: every new file in them changes their date.
+    if let Some(to) = to { for e in chosen.iter().rev().filter(|e| e.kind == FOLDER) { dress(&to.join(e.path()), e).map_err(write)? } }
+    let healed = good.into_inner().unwrap().1;
+    Ok(Done { files: files.into_inner(), bytes: total, healed, lost: lost.into_inner().unwrap() })
+}
+
+/// Free bytes at this place. None if Windows doesn't know.
+fn space(p: &Path) -> Option<u64> {
+    #[link(name = "kernel32")]
+    extern "system" { fn GetDiskFreeSpaceExW(path: *const u16, free: *mut u64, all: *mut u64, left: *mut u64) -> i32; }
+    let p = std::path::absolute(p).ok()?;
+    let p = p.ancestors().find(|p| p.exists())?;
+    let w: Vec<u16> = p.as_os_str().encode_wide().chain([0]).collect();
+    let mut n = 0;
+    (unsafe { GetDiskFreeSpaceExW(w.as_ptr(), &mut n, std::ptr::null_mut(), std::ptr::null_mut()) } != 0).then_some(n)
+}

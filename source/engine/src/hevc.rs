@@ -116,9 +116,10 @@ pub fn pps(d: &[u8]) -> Option<Pps> {
 }
 
 #[derive(Clone, Debug)]
-pub struct Slice { pub first: bool, at: usize, pub kind: u32, pub sao: [bool; 2], pub refs: [u32; 2], pub zero: bool, pub merge: u32, pub qp: i32, start: usize, pub head: usize, pub s: Sps, pub p: Pps, across: usize, order: Vec<u32>, place: Vec<u32>, tile: Vec<u16>, /* sizes of the rows: first bit, how many, bits of each */ pub entries: Option<(usize, usize, u32)> }
+pub struct Slice { pub first: bool, /* it goes on with the slice before */ pub joined: bool, /* where the slice starts, and this part of it */ at: usize, from: usize, pub kind: u32, pub sao: [bool; 2], pub refs: [u32; 2], pub zero: bool, pub merge: u32, pub qp: i32, start: usize, pub head: usize, pub s: Sps, pub p: Pps, across: usize, order: Vec<u32>, place: Vec<u32>, tile: Vec<u16>, /* sizes of the rows: first bit, how many, bits of each */ pub entries: Option<(usize, usize, u32)> }
 
-pub fn header(d: &[u8], ss: &[Sps], ps: &[Pps]) -> Option<Slice> {
+/// `before`: the slice that a part may belong to.
+pub fn header(d: &[u8], ss: &[Sps], ps: &[Pps], before: Option<&Slice>) -> Option<Slice> {
     let nal = d[0] >> 1 & 63;
     if d[0] & 1 > 0 || *d.get(1)? >> 3 > 0 { return None }
     let mut b = Bits { d, at: 16 };
@@ -129,7 +130,15 @@ pub fn header(d: &[u8], ss: &[Sps], ps: &[Pps]) -> Option<Slice> {
     let s = ss.iter().rev().find(|s| s.id == p.sps)?;
     let (cw, ch) = (s.w.div_ceil(1 << s.ctb), s.h.div_ceil(1 << s.ctb));
     let mut at = 0;
-    if !first { if p.dependent && b.u(1) == 1 { return None } at = b.u(log2up((cw * ch) as u32)) as usize }
+    let mut joined = false;
+    if !first { joined = p.dependent && b.u(1) == 1; at = b.u(log2up((cw * ch) as u32)) as usize }
+    if joined {
+        // Some cameras make every row of blocks a part of its own. Such a part has nearly nothing in its header.
+        let o = before.filter(|o| o.p.id == p.id && o.s.id == s.id && (o.s.w, o.s.h) == (s.w, s.h) && at < cw * ch && o.at < at)?;
+        let entries = sizes(&mut b, p)?;
+        if b.over() { return None }
+        return Some(Slice { first, joined, from: at, head: b.at, entries, ..o.clone() });
+    }
     b.u(p.extra);
     let kind = b.ue();
     if kind > 2 || at >= cw * ch { return None }
@@ -177,11 +186,7 @@ pub fn header(d: &[u8], ss: &[Sps], ps: &[Pps]) -> Option<Slice> {
     let mut off = p.off;
     if p.over && b.u(1) == 1 { off = b.u(1) == 1; if !off { b.se(); b.se(); } }
     if p.across && (sao[0] || sao[1] || !off) { b.u(1); }
-    let mut entries = None;
-    if p.tiles.is_some() || p.sync { let n = b.ue(); if n > 1 << 14 { return None } if n > 0 { let k = b.ue() + 1; if k > 32 { return None } entries = Some((b.at, n as usize, k)); b.at += (n * k) as usize } }
-    if p.more { let n = b.ue(); b.at += 8 * n.min(1 << 16) as usize }
-    b.u(1);
-    b.at = b.at.div_ceil(8) * 8;
+    let entries = sizes(&mut b, p)?;
     if b.over() || !(-48..=51).contains(&qp) { return None }
     // the order of the blocks
     let n = cw * ch;
@@ -194,7 +199,16 @@ pub fn header(d: &[u8], ss: &[Sps], ps: &[Pps]) -> Option<Slice> {
     } else { order.extend(0..n as u32) }
     for (k, o) in order.iter().enumerate() { place[*o as usize] = k as u32 }
     let start = match kind { 2 => 0, 1 => 1 + init as usize, _ => 2 - init as usize };
-    Some(Slice { first, at, kind, sao, refs, zero, merge, qp, start, head: b.at, s: s.clone(), p: p.clone(), across: cw, order, place, tile, entries })
+    Some(Slice { first, joined, at, from: at, kind, sao, refs, zero, merge, qp, start, head: b.at, s: s.clone(), p: p.clone(), across: cw, order, place, tile, entries })
+}
+/// The end of a header: the sizes of the rows, and what is not known.
+fn sizes(b: &mut Bits, p: &Pps) -> Option<Option<(usize, usize, u32)>> {
+    let mut entries = None;
+    if p.tiles.is_some() || p.sync { let n = b.ue(); if n > 1 << 14 { return None } if n > 0 { let k = b.ue() + 1; if k > 32 { return None } entries = Some((b.at, n as usize, k)); b.at += (n * k) as usize } }
+    if p.more { let n = b.ue(); b.at += 8 * n.min(1 << 16) as usize }
+    b.u(1);
+    b.at = b.at.div_ceil(8) * 8;
+    Some(entries)
 }
 fn states(s: &Slice) -> [u8; 1024] {
     let mut r = [0; 1024];
@@ -206,6 +220,8 @@ fn states(s: &Slice) -> [u8; 1024] {
     }
     r
 }
+impl Slice { pub fn can_go_on(&self) -> bool { self.p.dependent } }
+impl Pps { pub fn parts(&self) -> bool { self.dependent } }
 pub fn reader<'a>(d: &'a [u8], s: &Slice) -> Reader<'a> { Reader::with(d, s.head / 8, states(s)) }
 pub fn writer(s: &Slice) -> Writer { Writer::with(states(s)) }
 
@@ -221,7 +237,7 @@ const INTRA: u8 = 1; const INTER_: u8 = 2; const SKIPPED: u8 = 3;
 #[derive(Default)]
 pub struct Pic { u: Vec<Unit>, lv: [Vec<u8>; 3] }
 #[derive(Default)]
-pub struct Pics { p: [Pic; 2], shape: (usize, usize), w4: usize }
+pub struct Pics { p: [Pic; 2], shape: (usize, usize), w4: usize, /* for the next part of a slice: what was learned in the row above, and at the end */ kept: Option<([u8; 1024], usize)>, end: Option<([u8; 1024], i32)> }
 impl Pics {
     pub fn next(&mut self, s: &Slice) {
         if !s.first && self.shape == (s.s.w, s.s.h) { return }
@@ -390,25 +406,32 @@ impl<M: Model, const READ: bool, const WRITE: bool> Walk<'_, M, READ, WRITE> {
     pub fn run(&mut self) -> Option<usize> {
         let s = self.s;
         let k = s.s.ctb;
-        self.now = State { ctb: s.place[s.at] as usize, qp: s.qp, ..State::default() };
+        self.now = State { ctb: s.place[s.from] as usize, qp: s.qp, ..State::default() };
+        let begin = self.now.ctb;
         let mut kept: Option<([u8; 1024], usize)> = None;
+        if s.joined {
+            kept = self.pics.kept.take();
+            let (st, qp) = self.pics.end.take()?;
+            if begin > 0 && s.tile[s.from] == s.tile[s.order[begin - 1] as usize] { self.r.state = st; self.w.state = st; self.now.qp = qp }
+        }
         loop {
             let t = self.now.ctb;
             let a = s.order[t] as usize;
             let (cx, cy) = (a % s.across, a / s.across);
             let row = s.p.sync && (cx == 0 || s.tile[a] != s.tile[a - 1]);
-            if row && t > s.place[s.at] as usize {
+            if row && (t > begin || s.joined) {
                 // starts with what was learned up to the second block of the row above
                 let st = match &kept { Some((st, y)) if *y + 1 == cy && self.there(((cx + 1) << k) as isize, (cy << k) as isize - 1) => *st, _ => states(s) };
                 self.r.state = st; self.w.state = st;
                 self.now.qp = s.qp;
-            } else if t > s.place[s.at] as usize && s.tile[a] != s.tile[s.order[t - 1] as usize] { let st = states(s); self.r.state = st; self.w.state = st; self.now.qp = s.qp }
+            } else if t > begin && s.tile[a] != s.tile[s.order[t - 1] as usize] { let st = states(s); self.r.state = st; self.w.state = st; self.now.qp = s.qp }
             if s.sao[0] || s.sao[1] { self.sao(cx, cy) }
             self.tree(cx << k, cy << k, k, 0)?;
             if READ && self.r.over() { return None }
             let last = t + 1 == s.order.len();
             let end = el!(self, v, self.m.flag(X_END, [last as i32, 0, 0, 0], v), |p| p.stop(v));
             if s.p.sync && (if cx > 0 { s.tile[a] == s.tile[a - 1] && (cx == 1 || s.tile[a] != s.tile[a - 2]) } else { false }) { kept = Some((if READ { self.r.state } else { self.w.state }, cy)) }
+            if end && s.p.dependent { self.pics.kept = kept; self.pics.end = Some((if READ { self.r.state } else { self.w.state }, self.now.qp)) }
             if end { return Some(if READ { self.r.place() } else { 0 }) }
             if last { return None }
             self.now.ctb += 1;

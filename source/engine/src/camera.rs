@@ -1,9 +1,17 @@
 //! Camera photos of many makers: finds the pixels, undoes the way the camera stored them, and can store them again in
 //! exactly that way. Anything unusual gives None, and the file is treated in another way.
-use crate::{pool::parallel, fast::{LARGEST, SMALLEST}, jpeg::{codes, quick_table, Bits}};
+use crate::{crx, fuji, more, pool::parallel, fast::{LARGEST, SMALLEST}, jpeg::{codes, quick_table, Bits}};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum How { Ljpeg = 0, Nikon = 1, Packed = 2, Plain = 3, Sony = 4 }
+pub enum How { Ljpeg = 0, Nikon = 1, Packed = 2, Plain = 3, Sony = 4,
+    // Since v1.6:
+    Panasonic = 5, Steps = 6, Pentax = 7, Olympus = 8, Canon = 9, Wavelet = 10, Fuji = 11 }
+
+impl How {
+    /// Files with these need v1.6.
+    pub fn new(self) -> bool { self as usize > 4 }
+    pub fn from(v: usize) -> Option<How> { use How::*; [Ljpeg, Nikon, Packed, Plain, Sony, Panasonic, Steps, Pentax, Olympus, Canon, Wavelet, Fuji].into_iter().find(|&h| h as usize == v) }
+}
 
 /// How the pixels are stored. All of this is saved in the file, so that restoring needs nothing else.
 #[derive(Clone, PartialEq, Debug)]
@@ -57,7 +65,7 @@ const NIKON: [[u8; 32]; 6] = [
     [0, 1, 4, 2, 2, 3, 1, 2, 0, 0, 0, 0, 0, 0, 0, 0, 7, 6, 8, 5, 9, 4, 10, 3, 11, 12, 2, 0, 1, 13, 14, 0],
 ];
 
-fn nikon_tree(k: usize) -> ([u8; 17], Vec<u8>) {
+pub(crate) fn nikon_tree(k: usize) -> ([u8; 17], Vec<u8>) {
     let t = &NIKON[k];
     let mut n = [0u8; 17];
     n[1..].copy_from_slice(&t[..16]);
@@ -118,7 +126,7 @@ fn nikon_start(d: &[u8], dirs: &[usize], little: bool) -> Option<[usize; 4]> {
 pub fn find(d: &[u8]) -> Vec<Plan> {
     let mut out = Vec::new();
     if d.starts_with(b"FUJIFILMCCD-RAW ") {
-        let look = || {
+        let mut look = || {
             let (at, len) = (num(d, 100, 4, false)?, num(d, 104, 4, false)?);
             let little = num(d, at, 2, true)? == 0x4949;
             let dir = at + num(d, at + 4, 4, little)?;
@@ -126,6 +134,7 @@ pub fn find(d: &[u8]) -> Vec<Plan> {
             let get = |t| tag(d, sub, t, little).map(|v| v[0]);
             let (width, height, start) = (get(0xF001)?, get(0xF002)?, at + get(0xF007)?);
             let bytes = (at + len).checked_sub(start)?;
+            if let Some(p) = fuji::find(d, start, bytes, width, height) { out.push(p) }
             (bytes == width * height * 2 && start + bytes <= d.len()).then_some((width, height, start))
         };
         if let Some((width, height, start)) = look() {
@@ -133,8 +142,10 @@ pub fn find(d: &[u8]) -> Vec<Plan> {
         }
         return out;
     }
-    let little = match d.get(..4) { Some(b"II*\0") | Some(b"IIRO") | Some(b"IIU\0") => true, Some(b"MM\0*") => false, _ => return out };
+    if d.get(4..11) == Some(b"ftypcrx") { crx::find(d, &mut out); return out }
+    let little = match d.get(..4) { Some(b"II*\0") | Some(b"IIRO") | Some(b"IIRS") | Some(b"IIU\0") => true, Some(b"MM\0*") => false, _ => return out };
     let dirs = directories(d, little);
+    more::find(d, little, &dirs, &mut out);
     for &a in &dirs {
         let get = |t| tag(d, a, t, little);
         let one = |t| get(t).and_then(|v| v.first().copied());
@@ -368,6 +379,12 @@ fn place(p: &Plan, k: usize, i: usize) -> usize {
 
 // ----
 
+/// The Huffman tree, and the values before the first two rows.
+fn tree(p: &Plan) -> (([u8; 17], Vec<u8>), [i32; 4]) {
+    if p.how == How::Pentax { return (more::pentax_tree(p.a), [0; 4]) }
+    (nikon_tree(p.a[0]), [p.a[1] as i32, p.a[2] as i32, p.a[3] as i32, p.a[4] as i32])
+}
+
 /// The pixels, and the few bytes that they don't explain.
 pub fn read(d: &[u8], p: &Plan) -> Option<(Vec<u16>, Vec<u8>)> {
     let mut px = vec![0u16; p.width * p.height];
@@ -379,6 +396,10 @@ pub fn read(d: &[u8], p: &Plan) -> Option<(Vec<u16>, Vec<u8>)> {
             if p.a[0] == 1 { px.iter_mut().for_each(|p| *p = p.swap_bytes()) }
         }
         How::Sony => return None, // see read_sony
+        How::Panasonic | How::Steps | How::Olympus => left = more::read(d, p, &mut px)?,
+        How::Canon => left = crx::read(d, p, &mut px)?,
+        How::Fuji => left = fuji::read(d, p, &mut px)?,
+        How::Wavelet => return None, // see crx.rs
         How::Packed => {
             let [bits, order, row, ..] = p.a;
             let b = &d[p.areas[0].0..][..p.areas[0].1];
@@ -410,12 +431,11 @@ pub fn read(d: &[u8], p: &Plan) -> Option<(Vec<u16>, Vec<u8>)> {
                 for (i, &v) in v.iter().enumerate() { px[place(p, k, i)] = v }
             }
         }
-        How::Nikon => {
+        How::Nikon | How::Pentax => {
             let d = &d[p.areas[0].0..][..p.areas[0].1];
-            let t = nikon_tree(p.a[0]);
+            let (t, mut up) = tree(p);
             let quick = quick_table(&t).ok()?;
             let (mut bits, mut n, mut at) = (0u64, 0u32, 0);
-            let mut up = [p.a[1] as i32, p.a[2] as i32, p.a[3] as i32, p.a[4] as i32];
             for y in 0..p.height {
                 let mut last = [0i32; 2];
                 for x in 0..p.width {
@@ -444,11 +464,21 @@ pub fn read(d: &[u8], p: &Plan) -> Option<(Vec<u16>, Vec<u8>)> {
 
 /// The bytes of all areas, one after the other.
 pub fn write(p: &Plan, px: &[u16], left: &[u8]) -> Option<Vec<u8>> {
+    let size: usize = p.areas.iter().map(|a| a.1).sum();
+    write_out(p, px, left).ok().filter(|out| out.len() == size)
+}
+
+fn write_out(p: &Plan, px: &[u16], left: &[u8]) -> Result<Vec<u8>, usize> {
+    let make = || {
     let size = p.areas.iter().map(|a| a.1).sum();
     let mut out = Vec::with_capacity(size);
     match p.how {
         How::Plain => for &v in px { out.extend_from_slice(&if p.a[0] == 1 { v.to_be_bytes() } else { v.to_le_bytes() }) },
         How::Sony => return None,
+        How::Panasonic | How::Steps | How::Olympus => out = more::write(p, px, left)?,
+        How::Canon => out = crx::write(p, px, left)?,
+        How::Fuji => out = fuji::write(p, px, left)?,
+        How::Wavelet => return None,
         How::Packed => {
             let [bits, order, row, ..] = p.a;
             out.resize(size, 0);
@@ -474,10 +504,10 @@ pub fn write(p: &Plan, px: &[u16], left: &[u8]) -> Option<Vec<u8>> {
             }).collect());
             for t in tiles { out.extend_from_slice(&t?) }
         }
-        How::Nikon => {
-            let codes = codes(&nikon_tree(p.a[0]));
+        How::Nikon | How::Pentax => {
+            let (t, mut up) = tree(p);
+            let codes = codes(&t);
             let mut o = Out { v: out, bits: 0, n: 0, stuff: false };
-            let mut up = [p.a[1] as i32, p.a[2] as i32, p.a[3] as i32, p.a[4] as i32];
             for y in 0..p.height {
                 let mut last = [0i32; 2];
                 for x in 0..p.width {
@@ -493,7 +523,9 @@ pub fn write(p: &Plan, px: &[u16], left: &[u8]) -> Option<Vec<u8>> {
             out.extend_from_slice(left);
         }
     }
-    (out.len() == size).then_some(out)
+    Some(out)
+    };
+    make().ok_or(0)
 }
 
 /// Sony's lossy numbers: 16 bytes for 16 pixels of one colour. Returns them, and the largest and smallest of every 16.
@@ -529,3 +561,7 @@ pub fn write_sony(px: &[u16], heads: &[[u16; 2]]) -> Vec<u8> {
     }
     out
 }
+
+/// For tests: the bytes, or their size if the plan has another one.
+#[cfg(test)]
+pub fn write_any(p: &Plan, px: &[u16], left: &[u8]) -> Result<Vec<u8>, usize> { write_out(p, px, left).and_then(|d| if d.len() == p.areas[0].1 { Ok(d) } else { Err(d.len()) }) }

@@ -1,13 +1,16 @@
 //! Videos and all other files: large blocks, each made smaller by LZMS, the strongest method that is part of Windows.
 //! Video that is already packed (R3D) has its own method, in smaller blocks: bits.rs.
 //! Works from disk to disk, so that the size of a file doesn't matter.
-use crate::{bits, video, coder::Tables, format::Kind, pool::{ahead, begin, first, limit, stopped, STOPPED}, sha256::Sha256};
+use crate::{any, bits, video, coder::Tables, format::Kind, pool::{ahead, begin, first, limit, stopped, STOPPED}, sha256::Sha256};
 use std::collections::VecDeque;
 use std::ffi::c_void;
 use std::io::{Read, Seek, SeekFrom, Write};
 
 pub const BLOCK: usize = 32 << 20;
 pub const BITS_BLOCK: usize = 8 << 20;
+pub const MIXED_BLOCK: usize = 2 << 20;
+/// The model for any kind of bytes needs a second for a megabyte. Larger files get it with "Smallest files".
+const MIXED_MOST: u64 = 64 << 20;
 const STORED: u32 = 1 << 31;
 const LZMS: u32 = 5 | 1 << 29; // without a frame of its own
 pub const NO_GAIN: &str = "It can't be made smaller.";
@@ -67,14 +70,23 @@ pub(crate) fn expand(z: &[u8], size: usize) -> Option<Vec<u8>> {
 
 /// One block with the method of this kind of file.
 fn smaller(t: &Tables, kind: Kind, d: &[u8]) -> Option<Vec<u8>> {
-    if kind == Kind::Bits { bits::pack(t, d) } else { squeeze(d) }
+    match kind {
+        Kind::Bits => bits::pack(t, d),
+        // The first byte says which one was better here.
+        Kind::Mixed => [(0u8, any::pack(t, d)), (1, squeeze(d))].into_iter().filter_map(|(k, z)| z.map(|mut z| { z.insert(0, k); z })).min_by_key(|z| z.len()).filter(|z| z.len() < d.len()),
+        _ => squeeze(d),
+    }
 }
 
 fn larger(t: &Tables, kind: Kind, z: &[u8], size: usize) -> Option<Vec<u8>> {
-    if kind == Kind::Bits { Some(bits::unpack(t, z, size)) } else { expand(z, size) }
+    match kind {
+        Kind::Bits => Some(bits::unpack(t, z, size)),
+        Kind::Mixed => match z.split_first()? { (0, z) => any::unpack(t, z, size), (1, z) => expand(z, size), _ => None },
+        _ => expand(z, size),
+    }
 }
 
-fn block(kind: Kind) -> usize { if kind == Kind::Bits { BITS_BLOCK } else { BLOCK } }
+fn block(kind: Kind) -> usize { match kind { Kind::Bits => BITS_BLOCK, Kind::Mixed => MIXED_BLOCK, _ => BLOCK } }
 
 /// Blocks in progress: enough for all threads, but never more than half of the free memory.
 pub(crate) fn window(block: usize) -> usize {
@@ -91,6 +103,35 @@ pub(crate) fn full(from: &mut impl Read, size: usize) -> std::io::Result<Vec<u8>
 
 /// Compresses a few samples: most videos can't be made smaller, and this shows it in a moment. It also finds the best method.
 fn best(t: &Tables, from: &mut (impl Read + Seek), size: u64, repeats: bool) -> std::io::Result<Option<Kind>> {
+    let kind = plain(t, from, size, repeats)?;
+    if stopped() || size > MIXED_MOST && !(video::SMALLEST.load(std::sync::atomic::Ordering::Relaxed) && kind.is_some()) { return Ok(kind) }
+    // Would the slower model be better? Four samples, or all of a small file.
+    const PART: u64 = 1 << 19;
+    let mut parts = Vec::new();
+    if size <= 2 * PART { parts.push(full(from, size as usize)?) } else { for k in 0..4 { from.seek(SeekFrom::Start((size - PART) / 4 * k + (size - PART) / 8))?; parts.push(full(from, PART as usize)?) } }
+    from.seek(SeekFrom::Start(0))?;
+    let old = kind.unwrap_or(Kind::Blocks);
+    let left = crate::pool::parallel(parts.iter().flat_map(|p| [Kind::Mixed, old].map(|k| move || smaller(t, k, p).map_or(p.len(), |z| z.len()) as u64)).collect());
+    let (all, new, was) = (parts.iter().map(|p| p.len() as u64).sum::<u64>(), left.iter().step_by(2).sum::<u64>(), left.iter().skip(1).step_by(2).sum::<u64>());
+    let (enough, useless) = (new * 1000 < all * 965, was * 100 >= all * 96);
+    // It is several times slower, so for more than a few megabytes it must be clearly better.
+    let gain = if size > 8 << 20 { 94 } else { 99 };
+    if !enough || !useless && new * 100 >= was * gain || size > 8 << 20 && new * 100 >= all * 94 { return Ok(kind) }
+    if size > MIXED_BLOCK as u64 && old == Kind::Blocks {
+        // Repeats further apart than a block of the model: does LZMS gain more from them?
+        let mut whole = Vec::new();
+        let mut rest = size.min(8 * BLOCK as u64);
+        let seen = rest;
+        while rest > 0 { let n = rest.min(BLOCK as u64); whole.push(full(from, n as usize)?); rest -= n }
+        from.seek(SeekFrom::Start(0))?;
+        let lzms: usize = crate::pool::parallel(whole.iter().map(|p| move || squeeze(p).map_or(p.len(), |z| z.len())).collect()).iter().sum();
+        if (lzms as u128) * (all as u128) <= new as u128 * seen as u128 { return Ok(kind) }
+    }
+    Ok(Some(Kind::Mixed))
+}
+
+/// The same for the quicker methods.
+fn plain(t: &Tables, from: &mut (impl Read + Seek), size: u64, repeats: bool) -> std::io::Result<Option<Kind>> {
     const PART: u64 = 1 << 20;
     if size < 4 * PART { return Ok(Some(Kind::Blocks)) }
     let mut parts = Vec::new();
@@ -117,13 +158,45 @@ fn best(t: &Tables, from: &mut (impl Read + Seek), size: u64, repeats: bool) -> 
     Ok((left as u64 * 100 < 2 * LONG * 97).then_some(Kind::Blocks))
 }
 
+/// All blocks made by the model for any kind of bytes, if that is smaller than `size`. Only tried when the quick method comes near to that.
+pub fn better(t: &Tables, d: &[u8], size: usize) -> Option<Vec<u8>> {
+    // Three small samples first: for photos the answer is no, and it should cost nothing.
+    let part = 100_000;
+    if d.len() > 8 * part {
+        let left: usize = (1..4).map(|k| { let at = (d.len() - part) / 4 * k; squeeze(&d[at..at + part]).map_or(part, |z| z.len()) }).sum();
+        if left as u64 * d.len() as u64 * 10 > 14 * 3 * part as u64 * size as u64 { return None }
+    }
+    if d.len() > 8 << 20 || !squeeze(d).is_some_and(|z| z.len() < size + size / 50) { return None }
+    let all = crate::pool::parallel(d.chunks(MIXED_BLOCK).map(|p| move || {
+        if stopped() { return None }
+        let (stored, z) = match smaller(t, Kind::Mixed, p) { Some(z) => (0, z), None => (STORED, p.to_vec()) };
+        (stored > 0 || larger(t, Kind::Mixed, &z, p.len()).as_deref() == Some(p)).then(|| [&(z.len() as u32 | stored).to_le_bytes()[..], &z].concat())
+    }).collect()).into_iter().collect::<Option<Vec<_>>>()?.concat();
+    (all.len() < size - size / 100).then_some(all)
+}
+
 /// Writes all blocks and returns the checksum of the original, the bytes written, the kind and a note for the header. `step` hears how far it is and may stop it.
 pub fn pack(t: &Tables, from: &mut (impl Read + Seek), size: u64, to: &mut impl Write, step: &dyn Fn(u64) -> bool) -> Result<([u8; 32], u64, Kind, usize), String> {
     let (cant_read, cant_write) = (|e: std::io::Error| format!("Can't read this file: {e}"), |e: std::io::Error| format!("Can't write: {e}"));
     let index = video::index(from, size);
     if let Some(i) = index.as_ref().filter(|i| video::fits(i, from)) {
-        let (hash, n) = video::pack(t, i, from, size, to, step)?;
-        return Ok((hash, n, Kind::Video, video::note(i)));
+        if size > 4 << 20 {
+            let (hash, n) = video::pack(t, i, from, size, to, step)?;
+            return Ok((hash, n, Kind::Video, video::note(i)));
+        }
+        let mut z = Vec::new();
+        let made = video::pack(t, i, from, size, &mut z, step);
+        if stopped() { return Err(STOPPED.into()) }
+        from.seek(SeekFrom::Start(0)).map_err(cant_read)?;
+        let d = full(from, size as usize).map_err(cant_read)?;
+        let other = better(t, &d, if made.is_ok() { z.len() } else { d.len() });
+        if stopped() { return Err(STOPPED.into()) }
+        let (hash, n, kind, note) = match other {
+            Some(o) => { z = o; (crate::sha256::sha256(&d), z.len() as u64, Kind::Mixed, MIXED_BLOCK) }
+            None => { let (hash, n) = made?; (hash, n, Kind::Video, video::note(i)) }
+        };
+        to.write_all(&z).map_err(cant_write)?;
+        return Ok((hash, n, kind, note));
     }
     from.seek(SeekFrom::Start(0)).map_err(cant_read)?;
     let unknown = index.as_ref().map(|i| no_method(&i.codec));

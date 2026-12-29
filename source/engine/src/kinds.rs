@@ -5,11 +5,11 @@ use std::path::Path;
 pub const RAWS: [&str; 29] = ["arw", "arq", "sr2", "srf", "dng", "nef", "nrw", "cr2", "cr3", "crw", "raf", "orf", "rw2", "rwl", "raw", "pef", "srw", "3fr", "fff", "iiq",
                               "mos", "mef", "mrw", "erf", "kdc", "dcr", "k25", "gpr", "x3f"];
 pub const JPEGS: [&str; 7] = ["jpg", "jpeg", "jpe", "jfif", "jif", "mpo", "insp"];
-pub const PICTURES: [&str; 35] = ["png", "apng", "gif", "tif", "tiff", "bmp", "dib", "tga", "psd", "psb", "webp", "heic", "heif", "hif", "avif", "jxl", "jp2", "j2k", "jpf", "jpx", "ppm", "pgm", "pbm", "pnm",
-                                  "pam", "pfm", "dpx", "cin", "exr", "hdr", "ico", "dds", "qoi", "pcx", "sgi"];
-pub const VIDEOS: [&str; 46] = ["r3d", "nev", "braw", "crm", "ari", "arx", "mlv", "mov", "qt", "mp4", "m4v", "avi", "mkv", "webm", "mts", "m2ts", "mxf", "mpg", "mpeg", "m2v", "m2t", "vob", "tod",
+pub const PICTURES: [&str; 37] = ["png", "apng", "gif", "tif", "tiff", "bmp", "dib", "tga", "psd", "psb", "webp", "heic", "heif", "hif", "avif", "jxl", "jp2", "j2k", "jpf", "jpx", "ppm", "pgm", "pbm", "pnm",
+                                  "pam", "pfm", "dpx", "cin", "exr", "hdr", "ico", "dds", "qoi", "pcx", "sgi", "fits", "fts"];
+pub const VIDEOS: [&str; 48] = ["r3d", "nev", "braw", "crm", "ari", "arx", "mlv", "mov", "qt", "mp4", "m4v", "avi", "mkv", "webm", "mts", "m2ts", "mxf", "mpg", "mpeg", "m2v", "m2t", "vob", "tod",
                                 "wmv", "asf", "flv", "f4v", "3gp", "3g2", "ogv", "dv", "dif", "y4m", "yuv", "insv", "lrv", "360", "rm", "rmvb",
-                                "ts", "h264", "264", "avc", "h265", "265", "hevc"];
+                                "ts", "h264", "264", "avc", "h265", "265", "hevc", "ser", "cine"];
 
 /// What we make, and what versions before 1.0 (ARW Packer) made. Only the name is different.
 pub const PACKED: [&str; 2] = ["fka", "arwz"];

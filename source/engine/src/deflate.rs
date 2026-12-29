@@ -1,7 +1,7 @@
 //! Undoes Deflate, the compression inside PNG and TIFF files, in such a way that exactly the same bytes can be made again.
 //! What the usual program (zlib) would have done is worked out step by step, and only the differences are noted. So files of
 //! other programs can be restored too: they just need more notes.
-use crate::coder::*;
+use crate::{coder::*, ng::{Medium, FAST, NONE, QUICK, RLE}};
 
 const MATCH: u32 = 1 << 31;
 const LEAST: usize = 3;
@@ -239,9 +239,10 @@ fn arrange(lengths: Vec<u8>, away: Vec<u8>) -> Trees {
     Trees { lengths, away, small: ORDER[..n].iter().map(|&k| own[k]).collect(), list }
 }
 
-/// What zlib calls its level, and two more of its settings.
+/// What zlib calls its level, and two more of its settings. `ng`: 0 for zlib, others for zlib-ng (since v1.6; see ng.rs).
+/// That one also depends on how many bytes the program gives at a time (`feed`; 0: all).
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub struct Way { pub level: u8, pub filtered: bool, pub wide: bool }
+pub struct Way { pub level: u8, pub filtered: bool, pub wide: bool, pub ng: u8, pub feed: u32 }
 
 const LEVELS: [(usize, usize, usize, usize); 10] = [(0, 0, 0, 0), (4, 4, 8, 4), (4, 5, 16, 8), (4, 6, 32, 32), (4, 4, 16, 16), (8, 16, 32, 32), (8, 16, 128, 128), (8, 32, 128, 256), (32, 128, 258, 1024), (32, 258, 258, 4096)];
 
@@ -420,6 +421,7 @@ fn flag<C: Coder>(c: &mut C, p: &mut Prob, v: bool) -> bool {
 /// Stops with None if the data is not what we think it is. With `few`, only a sample is looked at.
 pub fn code<C: Coder>(c: &mut C, raw: &[u8], packed: &[u8], way: Way, window: usize, few: Option<(usize, &mut usize)>) -> Option<Vec<u8>> {
     let mut g = Guess::new(raw, way, window);
+    let mut m = (way.ng > 0).then(|| Medium::new(raw, way.level, way.ng, way.feed as usize));
     let mut r = Reader { d: packed, at: 0, bits: 0, n: 0 };
     let mut w = Writer { out: Vec::new(), bits: 0, n: 0 };
     let mut n = Notes { hit: vec![NEW; 64], kind: vec![NEW; 64], len: vec![NEW; 1024], dist: vec![NEW; 64], near: [NEW; 2], tree: vec![NEW; 17 * 32] };
@@ -480,7 +482,7 @@ pub fn code<C: Coder>(c: &mut C, raw: &[u8], packed: &[u8], way: Way, window: us
             let count = if to_end { usize::MAX } else { size(c, &mut n.kind[3..], count, &mut old) };
             while tokens.len() < count && !(to_end && p == raw.len()) {
                 if p >= raw.len() { return None }
-                let guess = g.token(p);
+                let guess = match &mut m { Some(m) => m.token(p), None => g.token(p) };
                 let mut token = raw[p] as u32;
                 if !C::DECODES {
                     r.fill();
@@ -512,7 +514,7 @@ pub fn code<C: Coder>(c: &mut C, raw: &[u8], packed: &[u8], way: Way, window: us
                         token = MATCH | (len as u32) << 16 | (dist as u32 - 1);
                     } else { token = raw[p] as u32 }
                 }
-                g.follow(p, token, guess);
+                match &mut m { Some(m) => m.follow(p, token, guess), None => g.follow(p, token, guess) }
                 if token & MATCH == 0 { often[token as usize] += 1; p += 1 } else {
                     let len = (token >> 16 & 511) as usize;
                     often[257 + length_code(len)] += 1;
@@ -579,17 +581,29 @@ pub fn code<C: Coder>(c: &mut C, raw: &[u8], packed: &[u8], way: Way, window: us
 }
 
 /// The settings that fit best, judged by the first part of the data.
-pub fn settle(raw: &[u8], packed: &[u8], window: usize) -> Way {
+pub fn settle(raw: &[u8], packed: &[u8], window: usize, row: usize) -> Way {
     let few = &raw[..raw.len().min(3 << 20)];
-    let mut best = (usize::MAX, Way { level: 6, filtered: false, wide: false });
+    let mut best = (usize::MAX, Way { level: 6, filtered: false, wide: false, ng: 0, feed: 0 });
     for level in [6, 9, 1, 5, 4, 3, 2, 7, 8] {
         for (filtered, wide) in [(false, false), (true, false), (false, true), (true, true)] {
             if filtered && level < 4 { continue }
-            let (way, mut wrong) = (Way { level, filtered, wide }, usize::MAX);
+            let (way, mut wrong) = (Way { level, filtered, wide, ng: 0, feed: 0 }, usize::MAX);
             // The size of the blocks tells which table is used; a wrong one costs a little there.
             code(&mut Encoder::new(), few, packed, way, window, Some((12_000, &mut wrong)));
             if wrong < best.0 { best = (wrong, way) }
             if wrong == 0 { return way }
+        }
+    }
+    // Is it zlib-ng? It always uses the largest window.
+    if window == 32768 && best.0 > 60 {
+        let row = row as u32;
+        'all: for (levels, list) in [(&[6][..], &[(RLE, 0), (NONE, 0)][..]), (&[6, 4, 5, 3], &[(3, 0), (1, row), (1, 0), (3, row), (2, 0), (2, row)]), (&[6], &[(QUICK, 0), (QUICK, row), (FAST, 0), (FAST, row)])] {
+            for &(ng, feed) in list { for &level in levels {
+                let (way, mut wrong) = (Way { level, filtered: false, wide: true, ng, feed }, usize::MAX);
+                code(&mut Encoder::new(), few, packed, way, window, Some((12_000, &mut wrong)));
+                if wrong < best.0 { best = (wrong, way) }
+                if wrong == 0 { break 'all }
+            } }
         }
     }
     best.1
