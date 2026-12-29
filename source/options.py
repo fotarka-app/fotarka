@@ -48,7 +48,7 @@ RUN = r"Software\Microsoft\Windows\CurrentVersion\Run"
 PROGRAMS = "lightroom.exe; lightroomcc.exe; photoshop.exe; bridge.exe; resolve.exe; adobe premiere pro.exe; afterfx.exe; captureone.exe; darktable.exe; dxo photolab.exe; affinity photo 2.exe"
 DEFAULTS = dict(viewer="", program="", quick="0", folder="1", ahead="1", behind="0", view_threads="0", threads="", low="1", space_gb="3",
                 thumbnails="", pack_low="1", skip="1", remember="1", out="", list_size="0", watch="0",
-                drag_out="", cache="beside", explorer_drag="1", startup="0", drag_programs=PROGRAMS, take_jpeg="1", take_other="1", take_video="1", repair="1", smallest="0", smallest_jpeg="0", offer_free="0", small_close="0", menu="1", theme="auto", window="", last="")
+                drag_out="", cache="beside", explorer_drag="1", startup="0", drag_programs=PROGRAMS, take_jpeg="1", take_other="1", take_video="1", repair="1", smallest="0", smallest_jpeg="0", offer_free="0", small_close="0", tip="", menu="1", theme="auto", window="", last="")
 RAWS = (".arw", ".arq", ".sr2", ".srf", ".dng", ".nef", ".nrw", ".cr2", ".cr3", ".crw", ".raf", ".orf", ".rw2",
         ".rwl", ".raw", ".pef", ".srw", ".3fr", ".fff", ".iiq", ".mos", ".mef", ".mrw", ".erf", ".kdc", ".dcr",
         ".k25", ".gpr", ".x3f")
@@ -89,6 +89,15 @@ def used_opener():
         if os.path.isfile(exe):
             return exe
     return None
+
+
+def menu_there():
+    """Is Fotarka in the right-click menu of Explorer?"""
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, MENU):
+            return True
+    except OSError:
+        return False
 
 
 def count(value):

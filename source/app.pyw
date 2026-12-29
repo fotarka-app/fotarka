@@ -2,14 +2,14 @@
 import glob, io, json, os, queue, re, subprocess, sys, tempfile, threading, time, tkinter as tk, traceback
 from tkinter import filedialog, messagebox, ttk
 from PIL import Image, ImageOps, ImageTk
-import access, backup, dnd, first, folders, jobs, options, plugin, small, style, survey, tools, versions, watch
+import access, backup, dnd, first, folders, jobs, options, plugin, sizes, small, style, survey, tools, versions, watch
 
 HERE = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
 EXE = os.path.join(HERE, "fka.exe")
 DRAGGER = os.path.join(HERE, "fotarka-drag.exe")
 OPENER = os.path.join(HERE, "fotarka-open.exe")
 HIDE = subprocess.CREATE_NO_WINDOW
-TITLE = "Fotarka 1.7.0"
+TITLE = "Fotarka 1.8.0"
 PHOTOS = (*options.RAWS, *options.KINDS["take_jpeg"], *options.KINDS["take_other"])
 VIDEOS = options.KINDS["take_video"]
 DOWNLOADS = "https://github.com/fotarka-app/fotarka/releases/latest"
@@ -124,6 +124,7 @@ class App:
         self.items = {}   # path -> (row, path inside the output folder, size)
         self.events, self.dropped = queue.Queue(), queue.Queue()
         self.set = options.load(OPENER)
+        self.icons = sizes.Icons(root)
         self.side, self.pictures, self.making, self.saving = 0, {}, False, None
         self.press, self.dragging, self.restored, self.helper = None, False, {}, None  # dragging files out of the list
         self.mend, self.matches, self.paused, self.unfinished = [], [], False, os.path.join(options.FOLDER, f"job_{os.getpid()}.json")
@@ -452,7 +453,7 @@ class App:
             return True
 
     def insert(self, p, place, n):
-        row = self.tree.insert("", "end", text=place, values=(size(n), "", "", ""))
+        row = self.tree.insert("", "end", text=place, values=(size(n), "", "", ""), image=self.icon(p))
         self.order.append(row)
         self.items[p] = (row, place, n)
         self.names[os.path.normcase(p)] = p
@@ -789,6 +790,7 @@ class App:
             self.theme = self.set["theme"]
             style.apply(self.root, self.theme)
             self.colours()
+            self.show_icons()
         self.threads.set(self.set["threads"])
         self.tell(f"threads {options.count(self.set['threads'])}")
         side = int(self.set["list_size"])
@@ -796,8 +798,17 @@ class App:
         self.tree.column("#0", width=380 + side)
         if side != self.side:
             self.side, self.pictures = side, {}
-            for row in self.order:
-                self.tree.item(row, image="")
+            self.show_icons()
+
+    def icon(self, path):
+        """What Windows shows for this kind of file, until there is a thumbnail."""
+        name = options.plain(path)
+        return self.icons.of(name, options.packed(path) and sizes.kind(name) == 2)  # a .fka that is no photo or video is a whole folder
+
+    def show_icons(self):
+        for p, i in self.items.items():
+            if not self.pictures.get(i[0]):
+                self.tree.item(i[0], image=self.icon(p))
 
     def keep(self):
         self.saving = None
@@ -1043,6 +1054,13 @@ class App:
             os.unlink(self.unfinished)
         except OSError:
             pass
+
+    def tip_once(self):
+        """Once, also for those who had Fotarka before there was a tip."""
+        if self.set["tip"] != "1" and options.menu_there() and not self.proc:
+            self.set["tip"] = "1"
+            self.keep()
+            first.Tip(self.root, HERE)
 
     def unfinished_work(self):
         """Work of a window that was closed before it was done."""
@@ -1569,7 +1587,7 @@ def begin(args):
     elif first.needed():
         root.after(200, app.first_setup)
     else:
-        root.after(300, app.unfinished_work)
+        root.after(300, lambda: (app.unfinished_work(), app.tip_once()))
     root.mainloop()
 
 

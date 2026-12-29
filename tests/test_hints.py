@@ -116,5 +116,17 @@ check("all of the drawing fits", x1 >= -1 and y1 >= -1 and x2 <= c.winfo_width()
 w.event_generate("<Escape>"), root.update()
 w.winfo_exists() and w.destroy()
 
+# -- once for those who had Fotarka before
+tips = lambda: [w for w in root.winfo_children() if isinstance(w, first.Tip)]
+there = [False]
+options.menu_there = lambda: there[0]
+app.set["tip"] = ""
+app.tip_once()
+check("no tip while Fotarka isn't in the menu", not tips() and app.set["tip"] == "")
+there[0] = True
+app.tip_once(), app.tip_once(), root.update()
+check("the tip comes once, and that is remembered", len(tips()) == 1 and "tip=1" in open(options.FILE, encoding="utf-8").read(), tips())
+[w.destroy() for w in tips()]
+
 root.destroy()
 done()

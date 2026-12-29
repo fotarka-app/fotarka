@@ -1,7 +1,7 @@
 """Whole folders in one .fka: a window that makes such an archive, and one that shows what is in it."""
-import os, queue, subprocess, tempfile, time, tkinter as tk
+import os, queue, shutil, subprocess, tempfile, time, tkinter as tk
 from tkinter import filedialog, messagebox, ttk
-import dnd, options, small, style, tools
+import dnd, options, sizes, small, style, tools
 from survey import HIDE, Stopped, Worker
 
 size = style.size
@@ -202,21 +202,42 @@ class Make(Work):
 class Contents(Work):
     """What is in an archive. All of it or chosen files can be restored, others can come in, and parts can go."""
     def __init__(self, root, exe, values, path):
-        super().__init__(root, os.path.basename(path), "860x600")
+        super().__init__(root, os.path.basename(path), "940x740" if root.winfo_screenheight() > 800 else "940x620")
         self.exe, self.values, self.path, self.rows = exe, values, path, {}
         self.dropped, self.news, self.changing, self.into = queue.Queue(), "", None, ""  # news: said after the list was read again; changing: the work that changes the archive
-        self.tree = self.table(self.body, (("Size", 100), ("In the archive", 110)), ("Name", 520), height=16)
+        self.tree = self.table(self.body, (("Size", 90), ("In the archive", 110), ("Size left", 80)), ("Name", 380), height=6)
+        self.icons, self.sorting, self.sums = sizes.Icons(self), None, {}  # sums: path -> size, size in the archive, is it a folder?
+        self.helping, self.copies, self.made, self.sending, self.press = None, {}, [], False, None  # for dragging out: what is being restored, what was, is it being dragged?
+        for c in ("#0", *self.tree["columns"]):
+            self.tree.heading(c, command=lambda c=c: self.sort(c))
+        scroll = next(c for c in self.tree.master.winfo_children() if c.winfo_class() == "TScrollbar")
+        self.bars = sizes.Bars(self.tree.master, self.tree, self.numbers)
+        self.bars.pack(side="right", fill="y", before=self.tree)
+        self.tree.configure(yscrollcommand=lambda *a: (scroll.set(*a), self.bars.soon()))
+        self.hint = tk.StringVar(self)
+        if self.winfo_screenheight() > 800:
+            self.map = sizes.Map(self.body, self.go_to, self.hint.set)
+            self.map.pack(fill="x", pady=(0, 2))
+            r = ttk.Frame(self.body)
+            r.pack(fill="x")
+            sizes.Key(r).pack(side="left")
+            ttk.Label(self.body, textvariable=self.hint, style="Grey.TLabel").pack(anchor="w", fill="x")
+        else:
+            self.map = None
+        self.tree.bind("<ButtonPress-1>", self.pressed)
+        self.tree.bind("<B1-Motion>", self.moved)
+        self.tree.bind("<ButtonRelease-1>", self.released)
         self.foot(("Restore everything...", self.everything), ("Restore the chosen files...", self.some), ("Check", self.check))
         r = self.row()
         for text, action in (("Add files...", self.add_files), ("Add a folder...", self.add_folder), ("Delete the chosen...", self.remove)):
             self.keys.append(ttk.Button(r, text=text, command=action))
             self.keys[-1].pack(side="left", padx=(0, 6))
-        ttk.Label(r, text="or drop files here", style="Grey.TLabel").pack(side="left", padx=6)
+        ttk.Label(r, text="or drop files here. Drag files out of the list to restore them.", style="Grey.TLabel").pack(side="left", padx=6)
         self.facts = small.Facts(self.body)
         self.tree.bind("<Delete>", lambda e: self.remove())
         self.hwnd = None
         self.watch()
-        self.tree.bind("<<TreeviewSelect>>", lambda e: self.told())
+        self.tree.bind("<<TreeviewSelect>>", lambda e: self.told(), add="+")
         self.working(True)
         self.stopper.configure(state="disabled")
         self.status.set("Reading the list...")
@@ -237,22 +258,82 @@ class Contents(Work):
         self.tree.delete(*self.tree.get_children())
         self.rows = {}
         files = [e for e in all if e[0] == "file"]
+        self.sums = {e[3]: [int(e[1]), int(e[2]), False] if e[0] == "file" else [0, 0, True] for e in all}
+        for _, a, b, path in files:
+            while path:
+                path = path.rpartition("\\")[0]
+                if path in self.sums:
+                    self.sums[path][0] += int(a)
+                    self.sums[path][1] += int(b)
         for kind, a, b, path in all:
             if not path:
                 continue
             up, _, name = path.rpartition("\\")
-            self.rows[path] = self.tree.insert(self.rows.get(up, ""), "end", text=name + ("\\" if kind == "folder" else ""), values=("", "") if kind == "folder" else (size(int(a)), size(int(b))))
+            self.rows[path] = self.tree.insert(self.rows.get(up, ""), "end", text=name + ("\\" if kind == "folder" else ""), values=self.words(path),
+                                               image=self.icons.of(name, kind == "folder"))
             if path in opened:
                 self.tree.item(self.rows[path], open=True)
         self.kinds, self.sizes = {e[3]: e[0] for e in all}, {e[3]: int(e[1]) for e in all}
         self.paths = {r: p for p, r in self.rows.items()}
+        self.most = {}
+        for p, (a, _, _) in self.sums.items():
+            if p:
+                up = p.rpartition("\\")[0]
+                self.most[up] = max(a, self.most.get(up, 0))
+        self.arrange()
+        self.bars.soon()
+        if self.map:
+            self.map.show(self.sums)
         self.summary = f"{len(files)} file(s), {size(sum(int(e[1]) for e in files))}. They take {size(os.path.getsize(self.path))} here."
         if self.news:  # it stays until something else is chosen or done
             self.summary = f"{self.news}\n{self.summary}"
         self.status.set(self.summary)
         self.news = ""
 
+    def recolour(self):
+        """The icons stand on the colour of the list."""
+        for p, r in self.rows.items():
+            self.tree.item(r, image=self.icons.of(p, self.kinds[p] == "folder"))
+
+    def words(self, path):
+        a, b, folder = self.sums[path]
+        return ("", "", "") if folder and not a else (size(a), size(b) if b or not a else "twice", sizes.percent(b, a) if a else "")
+
+    def numbers(self, row):
+        """For the bars."""
+        path = self.paths.get(row)
+        return (*self.sums[path][:2], self.most[path.rpartition("\\")[0]]) if path else (0, 0, 0)
+
+    def sort(self, column):
+        """A click on a heading: rising, falling, and the third time as in the archive."""
+        self.sorting = None if self.sorting == (column, True) else (column, self.sorting == (column, False))
+        for c in ("#0", *self.tree["columns"]):
+            text = "Name" if c == "#0" else c
+            self.tree.heading(c, text=text + ({False: "  \u25b2", True: "  \u25bc"}[self.sorting[1]] if self.sorting and c == column else ""))
+        self.arrange()
+
+    def arrange(self):
+        """Every folder is sorted for itself."""
+        column, falling = self.sorting or ("", False)
+        key = {"": lambda p: 0, "#0": lambda p: p.rpartition("\\")[2].lower(), "Size": lambda p: self.sums[p][0], "In the archive": lambda p: self.sums[p][1],
+               "Size left": lambda p: self.sums[p][1] / self.sums[p][0] if self.sums[p][0] else -1}[column]
+        inside = {}
+        for p in self.rows:
+            inside.setdefault(p.rpartition("\\")[0], []).append(p)
+        for up, paths in inside.items():
+            self.tree.set_children(self.rows.get(up, ""), *(self.rows[p] for p in sorted(paths, key=key, reverse=falling)))
+        self.bars.soon()
+
+    def go_to(self, path):
+        """A block of the map was clicked."""
+        if row := self.rows.get(path):
+            self.tree.see(row)
+            self.tree.selection_set(row)
+            self.tree.focus(row)
+
     def told(self):
+        if self.map:
+            self.map.mark(self.paths[r] for r in self.tree.selection())
         if not self.busy and self.rows:
             n = len(self.tree.selection())
             self.status.set(f"{n} chosen. A folder stands for all that is in it." if n else self.summary)
@@ -291,6 +372,129 @@ class Contents(Work):
         finally:
             os.unlink(name)
 
+    # -- dragging files out
+    def pressed(self, e):
+        row = self.tree.identify_row(e.y)
+        self.press = (e.x, e.y, row) if row and self.tree.identify_region(e.x, e.y) in ("tree", "cell") and "indicator" not in self.tree.identify_element(e.x, e.y) else None
+        # A click on one of several chosen files keeps them all, in case they are dragged.
+        if self.press and not e.state & 5 and len(self.tree.selection()) > 1 and row in self.tree.selection():
+            self.tree.focus(row)
+            return "break"
+
+    def released(self, e):
+        if self.press and not e.state & 5 and len(self.tree.selection()) > 1:
+            self.tree.selection_set(self.press[2])
+        self.press = None
+
+    def moved(self, e):
+        if not self.press or abs(e.x - self.press[0]) + abs(e.y - self.press[1]) < 8:
+            return None
+        row, self.press = self.press[2], None
+        self.drag([self.paths[r] for r in (self.tree.selection() if row in self.tree.selection() else (row,))])
+        return "break"
+
+    def drag(self, paths):
+        """Other programs can't read an archive, so the files are restored first, in the folder for such copies."""
+        if self.busy:
+            self.status.set("Drag again when the current work is done.")
+            return
+        paths = tuple(sorted(p for p in paths if not any(p.startswith(q + "\\") for q in paths)))
+        if self.there(paths):
+            self.drag_now(paths)
+            return
+        self.wanted, self.helping = None, paths
+        self.ready("Restoring for the other program. Keep the mouse button down, or drag again when it is ready")
+        self.begin(self.copy, paths)
+
+    def copy(self, paths):
+        """In the background: a new folder for every time, so that nothing is ever in the way."""
+        name = options.plain(os.path.basename(self.path))
+        chosen = options.cache(self.values)
+        for base in (chosen if os.path.isabs(chosen) else os.path.join(os.path.dirname(os.path.abspath(self.path)), options.CACHE), tempfile.gettempdir()):
+            try:
+                os.makedirs(base, exist_ok=True)
+                d = tempfile.mkdtemp(prefix=name[:40] + " ", dir=base)
+                break
+            except OSError:
+                continue  # such as an archive on a disk that can only be read
+        else:
+            raise ValueError("There is no folder where the files can be restored.")
+        e = None
+        try:
+            e = self.pick(paths, d)
+            if e[0] == "ok":
+                for p, k in self.kinds.items():  # empty folders too
+                    if k == "folder" and any(p == q or p.startswith(q + "\\") for q in paths):
+                        os.makedirs(long(os.path.join(d, name, p)), exist_ok=True)
+                files = [os.path.join(a, f) for a, _, names in os.walk(long(d)) for f in names]
+                self.copies[paths] = d, [os.path.join(d, name, p) for p in paths], {f: (os.stat(f).st_size, os.stat(f).st_mtime_ns) for f in files}
+                self.made.append((d, self.copies[paths][2]))  # all of them, for the end
+        finally:
+            if not e or e[0] != "ok":
+                shutil.rmtree(long(d), ignore_errors=True)
+        return e
+
+    def there(self, paths):
+        """The restored copies, if they are still as we made them."""
+        c = self.copies.get(paths)
+        return c and all(map(os.path.exists, c[1])) and all(self.same(f, s) for f, s in c[2].items())
+
+    def same(self, f, s):
+        try:
+            return (os.stat(f).st_size, os.stat(f).st_mtime_ns) == s
+        except OSError:
+            return False
+
+    def drag_now(self, paths):
+        d, tops, _ = self.copies[paths]
+        self.sending = True
+        try:
+            taken = dnd.drag_files(self, tops, True)
+        finally:
+            self.after(500, lambda: setattr(self, "sending", False))  # a drop on our own window arrives a little later
+        if taken:
+            self.status.set(f"{len(tops)} file(s) or folder(s) handed over, bit for bit the same as they were.")
+
+    def drag_ready(self, e):
+        paths, self.helping = self.helping, None
+        if e[0] != "ok":
+            self.status.set(e[2])
+        elif dnd.held():
+            self.drag_now(paths)
+        else:
+            self.status.set("The files are ready: drag them now.")
+
+    def close(self):
+        """Restored copies that Explorer didn't take away are still there. Another program may need them."""
+        if self.busy or self.sending:
+            super().close()
+            return
+        left = {f: s for _, files in self.made for f, s in files.items() if self.same(f, s)}
+        if left:
+            k = style.ask(self, TITLE, f"{len(left)} restored copies from dragging, {size(sum(s[0] for s in left.values()))}, are still in\n{os.path.dirname(self.made[0][0])}\n\n"
+                          "Keep them if the program where you dropped them works with these files, or if copying isn't finished yet. The archive has all of them in any case.", ["Keep them", "Delete the copies"])
+            if k is None:
+                return
+            if k == 1:
+                for f, s in left.items():
+                    try:
+                        if self.same(f, s):  # one that was changed meanwhile stays
+                            os.unlink(f)
+                    except OSError:
+                        pass
+        for d, _ in self.made:
+            for a, _, _ in os.walk(long(d), topdown=False):
+                try:
+                    os.rmdir(a)  # only empty ones
+                except OSError:
+                    pass
+            try:
+                if os.path.basename(os.path.dirname(d)) == options.CACHE:
+                    os.rmdir(os.path.dirname(d))
+            except OSError:
+                pass
+        self.destroy()
+
     # -- changing the archive
     def watch(self):
         """Files that were dropped on this window."""
@@ -299,6 +503,8 @@ class Contents(Work):
         self.hwnd = dnd.still_accept(self, self.dropped.put, self.hwnd)
         while not self.dropped.empty():
             paths = self.dropped.get()
+            if self.sending:  # our own files
+                continue
             if self.busy:
                 self.status.set("Drop these again when the current work is done.")
                 continue
@@ -437,6 +643,9 @@ class Contents(Work):
             self.fill(e[1])
             return
         self.working(False)
+        if self.helping:
+            self.drag_ready(e)
+            return
         if self.changing:
             self.after_change(e)
             return

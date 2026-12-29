@@ -51,6 +51,8 @@ Some folders are only of use as a whole. A project archive of DaVinci Resolve, f
 - **It is checked twice:** every compressed file is restored and compared while the archive is made, and the finished archive is read again from the disk. The original folder is never changed or deleted.
 - The folder must stand still. If a file changes while the archive is made, Fotarka stops and tells you. Close Resolve first.
 - Double-click the archive, or use **Tools > Open an archive of a folder**, to see what is in it. You can restore everything, or only some files or folders.
+- **Compare the sizes:** click a heading to sort by name, size, size in the archive, or how much is left; click again for the other direction. The bars show the size of each file and what is left of it. The map below shows all files at once: the larger the block, the larger the original, and the bright part is what is left. Click a block to find the file in the list.
+- **Drag files out:** drag files or folders from the list to Explorer or another program. They are restored first, in the folder for restored copies (see [Options](#options)). If that takes longer than you hold the mouse button, drag again when it says they are ready. When you close the window, Fotarka asks what to do with copies that are still there.
 - **Add files later:** open the archive and drop files or folders on its window, or click **Add files...** or **Add a folder...**. If a folder in the list is chosen, you can put them in there. If a name is there already, you choose: replace it, or leave it.
 - **Delete parts:** choose files or folders in the list and press <kbd>Delete</kbd>. Their space is free again.
 - **A change can't hurt the archive:** the changed archive is written next to the old one and checked. Only then it takes its place, and the archive from before goes to the Recycle Bin. Without a Recycle Bin, such as on a server, you are asked whether to keep it. This needs room for a second copy, and you can stop at any time.
@@ -191,7 +193,7 @@ and `--types arw,jpg` takes only these kinds from folders. Run `fka` without arg
 - **Options...** sets the viewer, quick previews, how many photos are prepared in advance, thumbnails, processor use, disk space, the kinds of files to take from folders, and light or dark colours.
 - They also apply to double-clicking a `.fka` in Explorer.
 - If you move the program to another folder, choose it again with **Tools > Versions and Windows**.
-- **Tools > First setup** shows the most important choices in one window. It opens by itself the first time. Then a tip shows where Fotarka is in the right-click menu; **Tools > Tip: the right-click menu** shows it again.
+- **Tools > First setup** shows the most important choices in one window. It opens by itself the first time. Once, a tip shows where Fotarka is in the right-click menu; **Tools > Tip: the right-click menu** shows it again.
 - **Tools > Look for a new version** opens the download page in your browser. Fotarka itself never goes online.
 - **Screen readers:** buttons, lists, fields and messages have names, and nearly everything works with the keyboard. This was tested with the interfaces that NVDA, JAWS and Narrator use,
   not yet by somebody who depends on one. Please tell us what is missing.

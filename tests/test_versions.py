@@ -92,7 +92,7 @@ try:
     f.vars["out"].set(WORK)
     f.apply()
     tips = lambda: [w for w in root.winfo_children() if isinstance(w, first.Tip)]
-    check("then the tip about the right-click menu", len(tips()) == 1, tips())
+    check("then the tip about the right-click menu, once", len(tips()) == 1 and options.load(me)["tip"] == "1", tips())
     [w.destroy() for w in tips()]
     now = options.load(me)
     check("the choices are saved", (now["out"], now["take_video"], now["threads"], now["remember"]) == (WORK, "0", "1", "1"), now)

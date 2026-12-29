@@ -19,7 +19,7 @@ class First(tk.Toplevel):
     def __init__(self, root, here, exe, values, opener, changed):
         super().__init__(root)
         self.here, self.exe, self.values, self.opener, self.changed, self.vars = here, exe, values, opener, changed, {}
-        fresh = self.fresh = needed()
+        fresh = needed()
         self.title("First setup")
         self.resizable(False, False)
         self.transient(root)
@@ -149,6 +149,8 @@ class First(tk.Toplevel):
             new["startup"] = new["explorer_drag"] = "1"
         before = dict(self.values)
         self.values.update(new)
+        tip = new["menu"] == "1" and self.values["tip"] != "1"
+        self.values["tip"] = "1" if tip else self.values["tip"]
         if not self.save():
             return
         wrong = options.tell_windows(before, self.values, self.opener, True)
@@ -164,7 +166,7 @@ class First(tk.Toplevel):
         root = self.master
         self.destroy()
         self.changed()
-        if not wrong and self.values["menu"] == "1" and (self.fresh or before["menu"] != "1"):
+        if tip and not wrong:
             Tip(root, self.here)
 
 
