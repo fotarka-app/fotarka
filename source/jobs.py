@@ -8,6 +8,12 @@ HIDE = subprocess.CREATE_NO_WINDOW
 FILE = os.path.join(options.FOLDER, "jobs.json")
 REPORTS = os.path.join(options.FOLDER, "reports")
 KEPT = os.path.join(options.FOLDER, "kept.tsv")  # files that can't be made smaller: not tried again every time
+
+
+def kept_line(p, s):
+    """How such a file is remembered. Version 1.5 learned ProRes RAW, so MOV files that older versions left get another try: theirs have no number at the end."""
+    return f"{p}\t{s.st_size}\t{s.st_mtime_ns}" + ("\t5" if p.lower().endswith(".mov") else "")
+
 GROUP = os.environ.get("FOTARKA_TASKS") or "Fotarka"
 OLD_GROUP = os.environ.get("FOTARKA_TASKS_OLD") or "ARW Packer"
 KINDS = {"check": "Check the integrity of .fka files", "pack": "Compress new photos and videos"}
@@ -220,7 +226,7 @@ class Run:
                     if out and to:
                         packed.append((to, place + to[-(5 if to.lower().endswith(".arwz") else 4):]))
                     # Files that were just written may still be growing. They get their turn next time.
-                    if not to and s.st_size and time.time() - s.st_mtime > 120 and time.time() - s.st_ctime > 120 and f"{p}\t{s.st_size}\t{s.st_mtime_ns}" not in kept:
+                    if not to and s.st_size and time.time() - s.st_mtime > 120 and time.time() - s.st_ctime > 120 and kept_line(p, s) not in kept:
                         todo.append((p, place))
         good = before = after = 0
         if todo:
@@ -233,7 +239,7 @@ class Run:
                 elif e[0] == "keep":
                     s = os.stat(e[1])
                     with open(KEPT, "a", encoding="utf-8") as f:
-                        f.write(f"{e[1]}\t{s.st_size}\t{s.st_mtime_ns}\n")
+                        f.write(kept_line(e[1], s) + "\n")
                 elif e[0] == "fail":
                     self.say(f"{e[1]}: {e[2]}", True)
         text = f"{good} new file(s) compressed" + (f", {(before - after) / 1e6:.0f} MB less" if good else "")

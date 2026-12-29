@@ -128,6 +128,7 @@ pub const PRORES: u32 = 4;
 pub const RED: u32 = 5;
 pub const AVC: u32 = 6;
 pub const HEVC: u32 = 7;
+pub const PRORES_RAW: u32 = 8;
 
 /// Where the window wants the next recording. It removes the file when it has read it.
 static SLOT: Mutex<Option<PathBuf>> = Mutex::new(None);

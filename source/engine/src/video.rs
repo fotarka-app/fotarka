@@ -1,6 +1,6 @@
-//! Videos whose frames we understand: HAP, Apple ProRes, RED, Motion JPEG, H.264, H.265 and video without compression. The file is cut into pieces that stand on their
+//! Videos whose frames we understand: HAP, Apple ProRes, ProRes RAW, RED, Motion JPEG, H.264, H.265 and video without compression. The file is cut into pieces that stand on their
 //! own: groups of frames for the models, and everything else for LZMS.
-use crate::{watch, containers, mix, stream::Stream, flat, jpeg, red, blocks::{self, expand, full, squeeze, window, DAMAGED}, coder::*, hap, pool::{ahead, begin, first, limit, stop_with, stopped, tick, work, STOPPED}, prores, sha256::Sha256};
+use crate::{watch, containers, mix, stream::Stream, flat, jpeg, red, blocks::{self, expand, full, squeeze, window, DAMAGED}, coder::*, hap, pool::{ahead, begin, first, limit, stop_with, stopped, tick, work, STOPPED}, praw, prores, sha256::Sha256};
 use std::collections::VecDeque;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::sync::{atomic::{AtomicBool, AtomicU32, Ordering::Relaxed}, Arc, Mutex};
@@ -21,6 +21,10 @@ pub const HEVC: u8 = 8;
 /// The same with half the predictions: much faster, and 0.1 to 0.3% larger. Since v1.4.
 pub const AVC_FAST: u8 = 9;
 pub const HEVC_FAST: u8 = 10;
+/// Since v1.5.
+pub const PRORES_RAW: u8 = 11;
+/// Is this one of the methods for H.264 and H.265?
+fn stream(m: u8) -> bool { (AVC..=HEVC_FAST).contains(&m) }
 /// Pack H.264 and H.265 with all predictions, as before v1.4.
 pub static SMALLEST: AtomicBool = AtomicBool::new(false);
 /// How small a file must get to be worth it, in thousandths.
@@ -54,7 +58,7 @@ impl Setup {
 
 impl Index {
     pub fn method(&self) -> Option<u8> {
-        match &self.codec { b"Hap1" => Some(HAP), b"apch" | b"apcn" | b"apcs" | b"apco" | b"ap4h" | b"ap4x" => Some(PRORES), b"RED " => Some(RED),
+        match &self.codec { b"Hap1" => Some(HAP), b"apch" | b"apcn" | b"apcs" | b"apco" | b"ap4h" | b"ap4x" => Some(PRORES), b"aprn" | b"aprh" => Some(PRORES_RAW), b"RED " => Some(RED),
             b"MJPG" | b"mjpg" | b"dmb1" | b"jpeg" | b"mjpa" | b"AVDJ" => Some(MJPEG), b"avc1" | b"avc3" | b"H264" | b"h264" | b"X264" | b"x264" => Some(AVC), b"hvc1" | b"hev1" | b"HEVC" | b"dvh1" | b"dvhe" => Some(HEVC), _ if !self.planes.is_empty() => Some(FLAT), _ => None }
     }
     /// The largest group of frames.
@@ -62,7 +66,7 @@ impl Index {
         // Slow to model: short videos are cut into more groups, so that every thread has work.
         let all: u64 = self.frames.iter().map(|f| f.1 as u64).sum();
         ((all / 16) as usize).clamp(4 << 20, 16 << 20)
-    } Some(PRORES) => {
+    } Some(PRORES | PRORES_RAW) => {
         // The same for ProRes. Each group learns from its own frames only, so it needs a few of them.
         let all: u64 = self.frames.iter().map(|f| f.1 as u64).sum();
         let few = 4 * (all / self.frames.len().max(1) as u64) as usize + (1 << 20);
@@ -186,7 +190,7 @@ pub fn cut(i: &Index, size: u64) -> Vec<Piece> {
 }
 
 /// What the header says about the methods, so that older versions know that they can't read a file.
-pub fn note(i: &Index) -> usize { match i.method() { Some(m) if m >= AVC => if SMALLEST.load(Relaxed) { 3 } else { 4 }, Some(m) if m > PRORES => 2, _ => 1 } }
+pub fn note(i: &Index) -> usize { match i.method() { Some(PRORES_RAW) => 5, Some(m) if m >= AVC => if SMALLEST.load(Relaxed) { 3 } else { 4 }, Some(m) if m > PRORES => 2, _ => 1 } }
 
 /// Can the models read this video? Tries three of its frames. Interlaced ProRes, for example, is left to the other methods.
 pub fn fits(i: &Index, from: &mut (impl Read + Seek)) -> bool {
@@ -199,6 +203,7 @@ pub fn fits(i: &Index, from: &mut (impl Read + Seek)) -> bool {
         match method {
             HAP => hap_read(&d, &mut a, &mut b, &mut 0).is_some(),
             PRORES => prores::read(&d, &mut a, &mut b).is_some(),
+            PRORES_RAW => praw::read(&d, &mut a, &mut b).is_some_and(|_| b[1] < 16), // some tiles may be odd, but not many
             RED => red::read(&d, &mut a).is_some(),
             MJPEG => d.starts_with(&[0xFF, 0xD8]),
             AVC | HEVC => true, // the parts that are not as expected are kept as they are
@@ -268,12 +273,13 @@ fn hap_read(d: &[u8], side: &mut Vec<u8>, notes: &mut Vec<u32>, last: &mut usize
 }
 
 /// The memory of the models is large: only the one that is needed is made.
-struct Models { hap: Option<hap::Model>, prores: Option<prores::Model>, red: Option<red::Model> }
+struct Models { hap: Option<hap::Model>, prores: Option<prores::Model>, raw: Option<praw::Model>, red: Option<red::Model> }
 
 impl Models {
-    fn new(m: u8) -> Self { Models { hap: (m == HAP).then(hap::Model::new), prores: (m == PRORES).then(prores::Model::new), red: (m == RED).then(red::Model::new) } }
+    fn new(m: u8) -> Self { Models { hap: (m == HAP).then(hap::Model::new), prores: (m == PRORES).then(prores::Model::new), raw: (m == PRORES_RAW).then(praw::Model::new), red: (m == RED).then(red::Model::new) } }
     fn hap(&mut self) -> &mut hap::Model { self.hap.as_mut().unwrap() }
     fn prores(&mut self) -> &mut prores::Model { self.prores.as_mut().unwrap() }
+    fn raw(&mut self) -> &mut praw::Model { self.raw.as_mut().unwrap() }
     fn red(&mut self) -> &mut red::Model { self.red.as_mut().unwrap() }
 }
 
@@ -440,6 +446,7 @@ fn show(k: usize, method: u8, across: usize, planes: &[flat::Plane], rows: usize
         HAP => watch::Sheet::new(watch::HAP, now, 4, across * 4, rows * 4),
         FLAT => { let p = planes.first()?; let s = watch::Sheet::new(watch::PICTURE, now, (p.width / 1000).max(1), p.width, p.rows); if p.channels == 4 && (p.width * 2).abs_diff(across * 4) < 8 { s.packed() } else { s } }
         PRORES => watch::Sheet::new(watch::PRORES, now, 8, across * 8, rows * 8),
+        PRORES_RAW => watch::Sheet::new(watch::PRORES_RAW, now, 8, across * 8, rows * 8),
         _ => watch::Sheet::new(watch::RED, now, 16, across * 16, rows * 16),
     });
     Some(c)
@@ -447,12 +454,12 @@ fn show(k: usize, method: u8, across: usize, planes: &[flat::Plane], rows: usize
 fn shown(c: Option<watch::Claim>, method: u8) {
     let Some(c) = c else { return };
     c.end(0);
-    c.show(match method { HAP | FLAT => watch::How { gain: 4.0, turn: 1, ..Default::default() }, PRORES => watch::How { yuv: true, stretch: true, gain: 4.0, turn: 1, ..Default::default() }, _ => watch::How { yuv: true, stretch: true, gain: 2.0, turn: 1, ..Default::default() } })
+    c.show(match method { HAP | FLAT => watch::How { gain: 4.0, turn: 1, ..Default::default() }, PRORES | PRORES_RAW => watch::How { yuv: true, stretch: true, gain: 4.0, turn: 1, ..Default::default() }, _ => watch::How { yuv: true, stretch: true, gain: 2.0, turn: 1, ..Default::default() } })
 }
 
 /// A group of frames. None if it was stopped, or if no frame is as we expect.
 pub fn pack_group(t: &Tables, method: u8, across: usize, planes: &[flat::Plane], setup: &Setup, d: &[u8], frames: &[(usize, usize)]) -> Option<Vec<u8>> {
-    if method >= AVC {
+    if stream(method) {
         let hevc = matches!(method, HEVC | HEVC_FAST);
         return match (mix::quick(), method >= AVC_FAST) {
             (true, true) => pack_stream::<true, 1>(hevc, setup, across, d, frames), (false, true) => pack_stream::<false, 1>(hevc, setup, across, d, frames),
@@ -487,6 +494,15 @@ pub fn pack_group(t: &Tables, method: u8, across: usize, planes: &[flat::Plane],
             let r = flat::pack(&mut c, t, planes, f, &mut side, &mut notes);
             shown(w, method);
             r
+        } else if method == PRORES_RAW {
+            praw::read(f, &mut side, &mut notes).and_then(|f| {
+                let plan = praw::plan(&side[s..], &mut notes[k + 1..].iter())?;
+                let (a, b) = plan.area();
+                let w = show(seen.len(), method, a, planes, b);
+                m.raw().code(&mut c, t, f, &plan);
+                shown(w, method);
+                Some(())
+            })
         } else {
             prores::read(f, &mut side, &mut notes).and_then(|f| {
                 let (_, plan) = prores::plan(&side[s..], &mut notes[k + 1..].iter())?;
@@ -519,7 +535,7 @@ pub fn pack_group(t: &Tables, method: u8, across: usize, planes: &[flat::Plane],
 }
 
 pub fn unpack_group(t: &Tables, method: u8, mut z: &[u8], size: usize) -> Option<Vec<u8>> {
-    if method >= AVC {
+    if stream(method) {
         let hevc = matches!(method, HEVC | HEVC_FAST);
         return match (mix::quick(), method >= AVC_FAST) {
             (true, true) => unpack_stream::<true, 1>(hevc, z, size), (false, true) => unpack_stream::<false, 1>(hevc, z, size),
@@ -594,6 +610,15 @@ pub fn unpack_group(t: &Tables, method: u8, mut z: &[u8], size: usize) -> Option
                 out.extend_from_slice(&jpeg_unpack(t, take(&mut z, packed)?, own, n)?);
             }
             _ if method == FLAT => { let w = show(seen.len() + 1, method, across, &planes, 0); flat::unpack(&mut c, t, &planes, &mut side, &mut notes, &mut out)?; shown(w, method) }
+            _ if method == PRORES_RAW => {
+                let plan = praw::plan(side, &mut notes)?;
+                let (a, b) = plan.area();
+                let w = show(seen.len() + 1, method, a, &planes, b);
+                m.raw().code(&mut c, t, praw::empty(&plan), &plan);
+                shown(w, method);
+                let used = praw::write(&plan, m.raw().last()?, side, &mut out)?;
+                side = side.get(used..)?;
+            }
             _ => {
                 let (_, plan) = prores::plan(side, &mut notes)?;
                 let (a, b) = plan.area();
@@ -629,7 +654,7 @@ fn smaller(t: &Tables, i: &Index, method: u8, d: &[u8], p: &Piece) -> Option<(u8
 fn larger(t: &Tables, method: u8, z: &[u8], size: usize) -> Option<Vec<u8>> {
     match method {
         LZMS => expand(z, size),
-        HAP..=HEVC_FAST => std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unpack_group(t, method, z, size))).ok().flatten(),
+        HAP..=PRORES_RAW => std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unpack_group(t, method, z, size))).ok().flatten(),
         _ => None,
     }
 }
@@ -661,7 +686,7 @@ impl Drop for Over<'_> { fn drop(&mut self) { self.0.store(true, Relaxed) } }
 pub fn pack(t: &Tables, i: &Index, from: &mut (impl Read + Seek), size: u64, to: &mut impl Write, step: &dyn Fn(u64) -> bool) -> Result<([u8; 32], u64), String> {
     let mut method = i.method().ok_or(DAMAGED)?;
     let mut parts = Vec::new();
-    if method >= AVC {
+    if stream(method) {
         if !watch::once() { parts = samples(i, from, size).map_err(|e| format!("Can't read this file: {e}"))? }
         if !SMALLEST.load(Relaxed) { method += AVC_FAST - AVC }
     }
@@ -745,7 +770,7 @@ pub fn unpack(t: &Tables, from: &mut impl Read, size: u64, to: &mut impl Write, 
                 let h = full(from, HEAD).map_err(|_| DAMAGED)?;
                 let word = |k: usize| u32::from_le_bytes([h[k], h[k + 1], h[k + 2], h[k + 3]]) as usize;
                 let (kind, n, bytes) = (h[0], word(1), word(5));
-                if n == 0 || n as u64 > left || n > GROUP * 4 + GAP as usize || bytes > n || kind > HEVC_FAST || kind == STORED && bytes != n { return Err(DAMAGED.to_string()) }
+                if n == 0 || n as u64 > left || n > GROUP * 4 + GAP as usize || bytes > n || kind > PRORES_RAW || kind == STORED && bytes != n { return Err(DAMAGED.to_string()) }
                 let z = full(from, bytes).map_err(|_| DAMAGED)?;
                 if n > largest { (most, largest) = (window(n), n) }
                 left -= n as u64;

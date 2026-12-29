@@ -18,6 +18,7 @@ pub mod photo;
 pub mod bits;
 pub mod mix;
 pub mod hap;
+pub mod praw;
 pub mod prores;
 pub mod video;
 pub mod red;

@@ -49,6 +49,7 @@ Measured in December 2026 with version 1.2.0 on about 1,300 files: 380 RAW photo
 | H.265 videos of phones (MOV, MP4) | 92 to 95% | 93% | 22 |
 | H.264 and H.265 with very high quality settings | left as they are | 100% | 8 (made with ffmpeg) |
 | Apple ProRes: Proxy, LT, 422, HQ, 4444 | 56 to 84% | 68, 75, 78, 82, 82% | 4 clips each (made with ffmpeg) |
+| Apple ProRes RAW (measured with version 1.5.0) | | 63% | 1 clip of a DJI camera, 8K |
 | Motion JPEG (AVI) | 74 to 84% | 76% | 4 clips |
 | Video without compression (AVI, MOV) | 25 to 54% | 28% | 4 clips, 2 formats |
 | CineForm, DNxHR | 84 to 87%, 92 to 96% | 84%, 95% | 4 clips each |

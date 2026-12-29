@@ -195,12 +195,15 @@ Measured on a computer with 16 threads:
 | RED R3D, 500 MB | about 1 minute | about 30 seconds |
 | RED R3D, 3.5 GB | about 5 minutes | about 2 minutes |
 | HAP and ProRes, 1 GB | about 80 seconds | about 40 seconds |
+| ProRes RAW 8K, 5.6 GB | about 15 minutes | about 7 minutes |
 | H.264 and H.265, 200 MB | about 1 minute | about 25 seconds |
 | PNG, 73 MB | 14 seconds | |
 
 - A long H.264 or H.265 video that would not get 3% smaller is left as it is after a few seconds, because five short parts of it are tried first.
 - **Smallest files for H.264 and H.265 videos** (Options > Compressing) uses the method of versions before 1.4: 0.1 to 0.3% smaller, but it takes about 1.4 times as long.
 - Versions before 1.4 can't open videos that were packed with the faster method. They say that a newer version is needed. Photos and other videos are the same as before.
+- Versions before 1.5 can't open packed ProRes RAW videos, and say so too. Everything else is the same as in 1.4.
+- If Fotarka has no method for a kind of video, and general methods don't help either, the list says that it is **not supported yet**.
 - Files that end in `.ts` are taken only if they are videos, because source code often has this name. `.mod` videos are not taken from folders; name the file on the command line.
 - HAP Alpha, HAP Q and interlaced ProRes are packed with a general method.
 

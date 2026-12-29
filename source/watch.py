@@ -22,6 +22,7 @@ KINDS = {0: ("pixel", PIXEL, "Each band is worked on by its own thread, all at t
          4: ("block", BLOCK.format("8 x 8", "brightness"), "A ProRes frame consists of blocks. The pictures show the mean colour of each; its details are predicted too, and count for the space.\n\n" + NOISE + HEAT_TEXT),
          5: ("block", BLOCK.format("16 x 16", "brightness"), "A RED frame consists of blocks. The pictures show the mean of each; its details are predicted too, and count for the space.\n\n" + NOISE + HEAT_TEXT),
          6: ("block", BLOCK.format("4 x 4", "detail"), VIDEO.format("A colour shows that a block moves, and in which direction.") + HEAT_TEXT),
+         8: ("block", BLOCK.format("8 x 8", "brightness"), "ProRes RAW holds the light of the sensor itself: red, blue and two times green. The pictures show the mean green of each block; the rest is predicted too, and counts for the space.\n\n" + NOISE + HEAT_TEXT),
          7: ("block", BLOCK.format("4 x 4", "detail"), VIDEO.format("A colour shows that a block moves in another way than its neighbours.") + HEAT_TEXT)}
 TURN = {4: Image.Transpose.FLIP_TOP_BOTTOM, 3: Image.Transpose.ROTATE_180, 6: Image.Transpose.ROTATE_270, 8: Image.Transpose.ROTATE_90}
 COLOURS = (("#d9534f", "red"), ("#4caf50", "green"), ("#4caf50", "green"), ("#4a86e8", "blue"))

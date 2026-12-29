@@ -9,7 +9,7 @@ EXE = os.path.join(HERE, "fka.exe")
 DRAGGER = os.path.join(HERE, "fotarka-drag.exe")
 OPENER = os.path.join(HERE, "fotarka-open.exe")
 HIDE = subprocess.CREATE_NO_WINDOW
-TITLE = "Fotarka 1.4.2"
+TITLE = "Fotarka 1.5.0"
 PHOTOS = (*options.RAWS, *options.KINDS["take_jpeg"], *options.KINDS["take_other"])
 VIDEOS = options.KINDS["take_video"]
 DOWNLOADS = "https://github.com/fotarka-app/fotarka/releases/latest"
@@ -1175,7 +1175,7 @@ class App:
                 if self.mode == "pack":
                     self.stayed.append(e[1])
                 still = old if self.mode == "compare" and not look else None  # it was not solved by looking
-                self.tree.item(row, values=(size(n), "", "", (f"{look[0].upper()}{look[1:]}" + ("" if "empty" in look else ". Left as it is") if look else ("original stays: " if self.mode == "compare" else "left as it is: ") + ("can't be made smaller" + (", not copied" if self.target and not inside(e[1], self.target) else "") if self.mode == "pack" else e[2])) + (f"; before: {still[1]}" if still else "")), tags=("warn",) if look else (still[0],) if still else ())
+                self.tree.item(row, values=(size(n), "", "", (f"{look[0].upper()}{look[1:]}" + ("" if "empty" in look else ". Left as it is") if look else ("original stays: " if self.mode == "compare" else "left as it is: ") + ((f"{e[2][0].lower()}{e[2][1:]}".split(", so")[0] if "not supported" in e[2] else "can't be made smaller") + (", not copied" if self.target and not inside(e[1], self.target) else "") if self.mode == "pack" else e[2])) + (f"; before: {still[1]}" if still else "")), tags=("warn",) if look else (still[0],) if still else ())
             else:
                 self.bad += 1
                 if e[0] == "mend":

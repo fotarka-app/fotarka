@@ -381,7 +381,7 @@ class Overview(Worker):
         bad, out, photos, packed = [], {}, [], set()
         for p, b in walk(top, self.values, self.halt, lambda n: self.say("status", f"{n} files found"), bad):
             packed.add(os.path.normcase(options.plain(p))) if options.packed(p) else photos.append((p, b))
-        kept = {(l[0], l[1]) for l in lines(jobs.KEPT) if len(l) > 2}
+        kept = {(l[0], l[1]) for l in lines(jobs.KEPT) if len(l) > 2 + l[0].lower().endswith(".mov")}
         ratio = guesses()
         have = set()
         for p, b in photos:

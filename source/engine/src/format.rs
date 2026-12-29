@@ -87,8 +87,8 @@ fn header(kind: Kind, size: u64, a: [usize; 8], streams: &[Vec<u8>], hash: &[u8;
     out
 }
 
-/// The size of the blocks. The pieces of a video say their own size: 1 for the methods of v0.9, 2 for those that came later, 3 for H.264 and H.265, 4 for their faster method (v1.4).
-fn known_note(kind: Kind, note: usize) -> bool { match kind { Kind::Bits => note == blocks::BITS_BLOCK, Kind::Video => (1..=4).contains(&note), _ => note == blocks::BLOCK } }
+/// The size of the blocks. The pieces of a video say their own size: 1 for the methods of v0.9, 2 for those that came later, 3 for H.264 and H.265, 4 for their faster method (v1.4), 5 for ProRes RAW (v1.5).
+fn known_note(kind: Kind, note: usize) -> bool { match kind { Kind::Bits => note == blocks::BITS_BLOCK, Kind::Video => (1..=5).contains(&note), _ => note == blocks::BLOCK } }
 
 /// The header of a file that is written block by block (blocks.rs). It always has the same size.
 pub fn blocks_header(kind: Kind, note: usize, size: u64, hash: &[u8; 32]) -> Vec<u8> {

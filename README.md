@@ -53,7 +53,7 @@ Some files hardly get smaller because the camera compressed them well already: C
 
 You need 64-bit Windows 10 or 11.
 
-1. Download `Fotarka-Setup-1.4.2.exe` from the [latest release](https://github.com/fotarka-app/fotarka/releases/latest).
+1. Download `Fotarka-Setup-1.5.0.exe` from the [latest release](https://github.com/fotarka-app/fotarka/releases/latest).
 2. Run it. The setup is not signed, so Windows may warn about an unknown publisher: choose "More info", then "Run anyway".
 3. Choose what you want: opening `.fka` files with a double-click, dragging them into other programs, a desktop icon, and `fka` on the command line.
 4. The first time you open Fotarka, a short setup asks where packed files should go, what to pack, and what to set up in Windows.
@@ -106,7 +106,7 @@ Fotarka compares your archive with a copy on a server, a network drive or anothe
 |---|---|
 | **RAW photos** | ARW, NEF, CR2, RAF, DNG, PEF, ORF, RW2, SRW, 3FR, IIQ, X3F and others |
 | **Pictures** | JPEG, PNG, GIF, TIFF, BMP, TGA, PPM, DPX, EXR and others |
-| **Videos** | H.264, H.265, ProRes, HAP, RED R3D, Motion JPEG and video without compression, in MOV, MP4, MKV, AVI, MTS, MXF and others |
+| **Videos** | H.264, H.265, ProRes, ProRes RAW, HAP, RED R3D, Motion JPEG and video without compression, in MOV, MP4, MKV, AVI, MTS, MXF and others |
 
 Other photo and video files are accepted too. BRAW, CRM, NEV and MLV videos were not tested with real files yet. If a file would not get at least 3% smaller, it is left as it is.
 
@@ -176,6 +176,8 @@ Changes to the code are welcome too: [Building](docs/building.md) explains how t
 Copyright (C) 2026 the Fotarka authors.
 
 Fotarka is free software: you can redistribute it and modify it under the terms of the [GNU General Public License, version 3](LICENSE), as published by the Free Software Foundation. It comes without any warranty.
+
+The method for ProRes RAW builds on what the decoder of [FFmpeg](https://ffmpeg.org) (LGPL 2.1 or later, by Paul B Mahol and Lynne) shows about this format.
 
 The setup also contains Python, Tcl/Tk, Pillow, parts of PyInstaller and the Rust standard library, each under its own license. Their texts are in the folder `licenses` of the installed program.
 The RAW photos for the measurements came from [raw.pixls.us](https://raw.pixls.us). Thank you to everybody who shares them.

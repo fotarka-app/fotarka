@@ -270,7 +270,7 @@ class Options(tk.Toplevel):
         for name, text in (("take_jpeg", "JPEG"), ("take_other", "PNG, TIFF, GIF, BMP and other pictures"), ("take_video", "Videos")):
             ttk.Checkbutton(row, text=text, variable=self.var(name), onvalue="1", offvalue="0").pack(side="left", padx=4)
         ttk.Label(page, style="Grey.TLabel", wraplength=430, justify="left", text="JPEG gets 10 to 20% smaller. Videos from phones and cameras (H.264, H.265) get 5 to 15% "
-                  "smaller, but take long; R3D gets 16 to 20% smaller, PNG and HAP often half, and ProRes 20% to much more.").pack(anchor="w", padx=20)
+                  "smaller, but take long; R3D gets 16 to 20% smaller, PNG and HAP often half, ProRes RAW about a third, and ProRes 20% to much more.").pack(anchor="w", padx=20)
         self.check(page, "skip", "Leave out files that are already done", "Off: they are reported as failed. Existing files are never overwritten either way.")
         self.check(page, "repair", "Add repair data", "Small damage by a bad disk or copy can then be put right completely. Takes about 1.8% of the .fka file. Versions before 0.13 can't open these files.")
         self.check(page, "smallest", "Smallest files for H.264 and H.265 videos", "Only 0.1 to 0.3% smaller, but takes about 1.4 times as long. Off: versions before 1.4 can't open the packed videos.")

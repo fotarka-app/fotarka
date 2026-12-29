@@ -11,6 +11,13 @@ pub const BITS_BLOCK: usize = 8 << 20;
 const STORED: u32 = 1 << 31;
 const LZMS: u32 = 5 | 1 << 29; // without a frame of its own
 pub const NO_GAIN: &str = "It can't be made smaller.";
+/// The start of the message for videos that have no method of their own.
+pub const NO_METHOD: &str = "This kind of video";
+fn no_method(codec: &[u8; 4]) -> String {
+    let name = String::from_utf8_lossy(codec).trim().to_string();
+    let name = if !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric()) { format!(" ({name})") } else { String::new() };
+    format!("{NO_METHOD}{name} is not supported yet, so it can't be made smaller.")
+}
 pub(crate) const DAMAGED: &str = "This file is incomplete or damaged.";
 
 #[link(name = "cabinet", kind = "raw-dylib")]
@@ -119,9 +126,10 @@ pub fn pack(t: &Tables, from: &mut (impl Read + Seek), size: u64, to: &mut impl 
         return Ok((hash, n, Kind::Video, video::note(i)));
     }
     from.seek(SeekFrom::Start(0)).map_err(cant_read)?;
+    let unknown = index.as_ref().map(|i| no_method(&i.codec));
     let kind = best(t, from, size, index.is_some_and(|i| !i.tight())).map_err(cant_read)?;
     if stopped() { return Err(STOPPED.into()) }
-    let kind = kind.ok_or(NO_GAIN)?;
+    let Some(kind) = kind else { return Err(unknown.unwrap_or(NO_GAIN.into())) };
     let (mut hash, mut written) = (Sha256::new(), 0u64);
     std::thread::scope(|s| {
         let mut busy = VecDeque::new();
@@ -148,6 +156,7 @@ pub fn pack(t: &Tables, from: &mut (impl Read + Seek), size: u64, to: &mut impl 
         }
         Ok(())
     })?;
+    if let Some(e) = unknown.filter(|_| written * 100 >= size * 97) { return Err(e) }
     Ok((hash.finish(), written, kind, block(kind)))
 }
 

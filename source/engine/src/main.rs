@@ -10,7 +10,7 @@ use std::time::Instant;
 /// A line for whoever listens. If the window is gone, the work must end properly, not with a crash that leaves half a file.
 macro_rules! say { ($($a:tt)*) => {{ let _ = writeln!(std::io::stdout(), $($a)*); }} }
 
-const HELP: &str = "Fotarka 1.4.2 - packs photos and videos without losing anything
+const HELP: &str = "Fotarka 1.5.0 - packs photos and videos without losing anything
 
   fka pack    [-o folder] photos or folders...   makes photo.arw.fka files
   fka unpack  [-o folder] files or folders...    restores the exact files
@@ -174,7 +174,7 @@ fn pack_blocks(t: &Tables, source: &Path, place: &Path) -> Result<(usize, usize,
         let start = format::blocks_header(format::Kind::Blocks, 0, size, &[0; 32]);
         f.write_all(&start).map_err(text)?;
         let mut to = Summed(f, Sha256::new());
-        let (h, n, kind, note) = blocks::pack(t, &mut from, size, &mut to, &step(0, 90)).map_err(|e| if e == blocks::NO_GAIN { format!("{KEEP}{e}") } else { e })?;
+        let (h, n, kind, note) = blocks::pack(t, &mut from, size, &mut to, &step(0, 90)).map_err(|e| if e == blocks::NO_GAIN || e.starts_with(blocks::NO_METHOD) { format!("{KEEP}{e}") } else { e })?;
         let total = start.len() as u64 + n;
         known.set((total, h, to.1.finish()));
         proven.set(kind == format::Kind::Video);
