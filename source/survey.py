@@ -131,6 +131,7 @@ class Trial(Worker):
         e = ttk.Entry(r, textvariable=self.folder)
         e.access_name = "Folder with your photos"
         e.pack(side="left", fill="x", expand=True, padx=6)
+        style.path_field(e, self.folder)
         ttk.Button(r, text="Choose...", command=self.choose).pack(side="left")
         r = self.row()
         ttk.Label(r, text="Test, of every kind and camera:").pack(side="left")
@@ -335,6 +336,7 @@ class Overview(Worker):
         e = ttk.Entry(r, textvariable=self.folder)
         e.access_name = "Folder to look in"
         e.pack(side="left", fill="x", expand=True, padx=6)
+        style.path_field(e, self.folder)
         e.bind("<Return>", lambda e: self.start())
         ttk.Button(r, text="Choose...", command=self.choose).pack(side="left")
         self.go = ttk.Button(r, text="Look", command=self.start)

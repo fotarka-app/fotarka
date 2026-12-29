@@ -660,7 +660,9 @@ class Edit(tk.Toplevel):
         ttk.Label(f, text=text).pack(anchor="w", pady=(6, 2))
         r = ttk.Frame(f)
         r.pack(fill="x")
-        ttk.Entry(r, textvariable=self.vars[name], width=66).pack(side="left", padx=(0, 6))
+        e = ttk.Entry(r, textvariable=self.vars[name], width=66)
+        e.pack(side="left", padx=(0, 6))
+        style.path_field(e, self.vars[name])
         ttk.Button(r, text="Choose...", command=lambda: self.vars[name].set(os.path.normpath(filedialog.askdirectory(parent=self) or self.vars[name].get() or ""))).pack(side="left")
 
     def how(self):

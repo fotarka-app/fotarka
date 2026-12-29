@@ -1,0 +1,108 @@
+"""What the window says when work is done, so that nobody takes it for more than it is. And long paths in short fields."""
+from window import *
+import backup, first, style
+
+q = lambda *n: os.path.join(WORK, *n)
+photos, disk = q("Photos"), q("Disk")
+os.makedirs(photos), os.makedirs(disk)
+for k in range(3):
+    noisy(320, 240, k=k).save(os.path.join(photos, f"a{k}.jpg"), quality=92)
+Image.frombytes("RGB", (200, 150), os.urandom(90000)).save(os.path.join(photos, "noise.png"))  # nothing to win
+shown = lambda: app.hint.winfo_ismapped() and app.hint_text["text"]
+
+
+def work(word):
+    press(word)
+    return wait()
+
+
+# -- next to the photos
+app.add([photos]), wait(lambda: not app.adding)
+check("nothing is said before", not shown())
+work("Compress")
+check("after packing: the originals are still there", app.hinted == "free" and "originals are still there" in shown(), shown())
+check("Done says smaller, not saved", "smaller" in app.status.get() and "saved" not in app.status.get(), app.status.get())
+root.geometry("980x400"), wait(lambda: False, .3)
+line = next(w for w in app.hint.master.winfo_children() if w.winfo_class() == "TLabel")
+check("all of it fits in the lowest window", line.winfo_rooty() + line.winfo_height() <= root.winfo_rooty() + root.winfo_height(), (line.winfo_rooty(), root.winfo_rooty(), root.winfo_height()))
+root.geometry("980x580"), wait(lambda: False, .2)
+check("the text is not cut", app.hint_text.winfo_reqwidth() <= app.hint_text.winfo_width() + 2, (app.hint_text.winfo_reqwidth(), app.hint_text.winfo_width()))
+work("Check")
+check("a check without packed files changes nothing", app.hinted == "free", app.hinted)
+ANSWER["value"] = True
+asked.clear(), app.hint_button.invoke(), wait()
+check("its button frees space, after a question", len(moved) == 3 and any("Recycle Bin" in a for a in asked), (moved, asked))
+check("and it goes away", not shown())
+ANSWER["value"] = False
+for p in moved:
+    os.unlink(p)
+
+# -- Restore without packed files
+app.clear(), app.add([os.path.join(photos, "noise.png")]), wait(lambda: not app.adding)
+work("Restore")
+check("Restore says where the packed files are", "Add files" in asked[0] and "next to" in asked[0], asked)
+
+# -- into another folder, with files that are packed already
+app.clear(), noisy(320, 240, k=7).save(os.path.join(photos, "new.jpg"), quality=92)
+app.add([photos]), wait(lambda: not app.adding)
+app.folder.set(disk)
+work("Compress")
+there = [n for _, _, l in os.walk(disk) for n in l]
+check("only the new one is written there", there == ["new.jpg.fka"], there)
+check("and it is said: 4 of 5 were not copied", app.hinted == "copy" and "not a full copy: 4 of 5" in shown() and "3 because packed before, 1 because not" in shown(), shown())
+check("also in the list", state(os.path.join(photos, "a0.jpg.fka")) == "packed already, not copied", state(os.path.join(photos, "a0.jpg.fka")))
+work("Check")
+check("it stays after a check", app.hinted == "copy" and "4 OK" in app.status.get() or "3 OK" in app.status.get() and app.hinted == "copy", (app.hinted, app.status.get()))
+opened = []
+real, backup.Backups = backup.Backups, lambda *a: opened.append(a)
+app.hint_button.invoke()
+check("its button opens the backup", len(opened) == 1)
+backup.Backups = real
+app.tree.selection_set(app.items[os.path.join(photos, "new.jpg")][0]), root.update()
+work("Compress")
+check("only the chosen file is meant: nothing is missing", app.hinted == "free", (app.hinted, shown()))
+
+check("the one that can't be smaller too", "not copied" in state(os.path.join(photos, "noise.png")), state(os.path.join(photos, "noise.png")))
+
+# -- everything is packed already
+app.clear()
+check("Clear list takes it away", not shown())
+app.add([os.path.join(photos, "a0.jpg.fka")]), wait(lambda: not app.adding)
+work("Compress")
+check("all packed: Compress says so and names the backup", "packed already" in asked[0] and "Backup" in asked[0] and disk in asked[0], asked)
+app.clear(), app.add([os.path.join(disk, "Photos")]), wait(lambda: not app.adding)
+app.add([os.path.join(photos, "new.jpg")]), wait(lambda: not app.adding)
+work("Compress")
+check("a packed file that is in that folder is not missed", app.hinted == "free" and state(next(p for p in app.items if options.packed(p))) == "packed already", (app.hinted, shown()))
+check("inside: another folder with the same beginning is not", app_module.inside(r"C:\a\b", r"c:\A") and app_module.inside(r"X:\b", "X:\\") and not app_module.inside(r"C:\ab\c", r"C:\a"))
+app.folder.set("")
+
+# -- long paths
+long = os.path.join("C:\\", *["a long folder name"] * 8)
+e = backup.Edit(root, dict(backup.load()[0]) if backup.load() else dict(here="", there="", all=1), True)
+e.vars["here"].set(long + r"\Photos"), e.vars["there"].set(long + r"\Disk")
+wait(lambda: False, .3)
+fields = [w for r in e.winfo_children()[0].winfo_children() for w in r.winfo_children() if w.winfo_class() == "TEntry"]
+check("a long path shows its end", all(f.xview()[0] > 0 and f.xview()[1] == 1 for f in fields), [f.xview() for f in fields])
+f = fields[0]
+f.event_generate("<Enter>"), wait(lambda: False, .7)
+tips = [w for w in f.winfo_children() if isinstance(w, tk.Toplevel)]
+check("and all of it under the mouse", len(tips) == 1 and tips[0].winfo_children()[0]["text"] == long + r"\Photos", tips)
+f.event_generate("<Leave>"), root.update()
+check("which goes away again", not f.winfo_children())
+f.focus_force(), f.icursor(3), f.xview_moveto(0), root.update()
+f.event_generate("<Key>", keysym="x"), wait(lambda: False, .2)
+check("typing in the middle stays there", e.vars["here"].get().startswith("C:\\x") and f.index("insert") == 4 and f.xview()[0] == 0, (e.vars["here"].get()[:9], f.index("insert"), f.xview()))
+e.vars["there"].set("D:\\x"), wait(lambda: False, .2)
+check("a short path is shown completely", fields[1].xview() == (0.0, 1.0), fields[1].xview())
+e.destroy(), root.update()
+
+# -- the first window
+w = first.First(root, SOURCE, EXE, app.set, app_module.OPENER, lambda: None)
+root.update()
+words = [c["text"] for c in w.body.winfo_children() if c.winfo_class() == "TLabel"]
+check("the first window says what the program does", any("smaller without losing anything" in t for t in words), words)
+w.destroy()
+
+root.destroy()
+done()

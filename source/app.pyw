@@ -9,7 +9,7 @@ EXE = os.path.join(HERE, "fka.exe")
 DRAGGER = os.path.join(HERE, "fotarka-drag.exe")
 OPENER = os.path.join(HERE, "fotarka-open.exe")
 HIDE = subprocess.CREATE_NO_WINDOW
-TITLE = "Fotarka 1.4.0"
+TITLE = "Fotarka 1.4.1"
 PHOTOS = (*options.RAWS, *options.KINDS["take_jpeg"], *options.KINDS["take_other"])
 VIDEOS = options.KINDS["take_video"]
 DOWNLOADS = "https://github.com/fotarka-app/fotarka/releases/latest"
@@ -78,6 +78,13 @@ def tools_alive(pid):
     return code.value == 259 and os.path.basename(b.value).lower() in ("fotarka.exe", "python.exe", "pythonw.exe")
 
 
+PACKED = ("packed already", "packed already, not copied")  # of .fka files in the list, when the photos are compressed
+
+
+def inside(path, folder):
+    return os.path.normcase(os.path.abspath(path)).startswith(os.path.normcase(folder).rstrip("\\") + "\\")
+
+
 class App:
     def __init__(self, root):
         self.root, self.proc, self.closing = root, None, False
@@ -136,7 +143,9 @@ class App:
         row.pack(fill="x")
         ttk.Label(row, text="Save in:").pack(side="left")
         self.folder = tk.StringVar(value=self.set["out"] if self.set["remember"] == "1" else "")
-        ttk.Entry(row, textvariable=self.folder).pack(side="left", fill="x", expand=True, padx=6)
+        e = ttk.Entry(row, textvariable=self.folder)
+        e.pack(side="left", fill="x", expand=True, padx=6)
+        style.path_field(e, self.folder)
         ttk.Button(row, text="Choose...", command=self.choose).pack(side="left")
         ttk.Label(row, text="(empty = next to each file)", style="Grey.TLabel").pack(side="left", padx=6)
         row = ttk.Frame(root, padding=(8, 0, 8, 6))
@@ -178,7 +187,7 @@ class App:
         self.tree.bind("<<TreeviewSelect>>", self.chosen_changed)
         self.tip = tools.Tip(self.tree, self.tip_text)
         bottom = ttk.Frame(root, padding=8)
-        bottom.pack(fill="x")
+        bottom.pack(fill="x", side="bottom", before=middle)  # in a low window the list gives way
         self.name_buttons(9999)
         root.update_idletasks()  # all buttons must fit, whatever the scale of the screen
         wide = bar.winfo_reqwidth()
@@ -187,7 +196,15 @@ class App:
         self.place(max(980, wide + 20), 580)
         self.bar = ttk.Progressbar(bottom)
         self.bar.pack(fill="x")
-        self.status = tk.StringVar(value="Drop photos, videos, .fka files or folders here. Double-click one to view it, or drag it to another program. Originals stay as they are.")
+        self.hint, self.hinted = ttk.Frame(bottom), ""  # what a finished work did not do, with a button for that
+        self.hint_button = ttk.Button(self.hint, command=lambda: self.hint_action())
+        self.hint_button.pack(side="right", padx=(12, 0))
+        self.buttons.append(self.hint_button)
+        self.hint_text = ttk.Label(self.hint, style="Warn.TLabel", justify="left")
+        self.hint_text.live = True
+        self.hint_text.pack(side="left", fill="x", expand=True)
+        self.hint_text.bind("<Configure>", lambda e: self.hint_text.configure(wraplength=max(e.width - 4, 200)))
+        self.status = tk.StringVar(value="Drop photos, videos or folders here to make them smaller without losing anything. Double-click a file to view it, or drag it to another program. Originals stay as they are.")
         self.only_box = ttk.Checkbutton(bottom, text="Show only problems", variable=self.only, onvalue="1", offvalue="0", command=self.filter, state="disabled")
         self.only_box.pack(side="right", pady=(4, 0), padx=(12, 0))
         line = ttk.Label(bottom, textvariable=self.status)
@@ -549,6 +566,7 @@ class App:
             old.clear()
         self.only.set("0")
         self.last = None
+        self.tell_hint()
         self.bar.configure(value=0)
         self.status.set("The list is empty. The files themselves are where they were.")
         self.count_problems()
@@ -727,11 +745,23 @@ class App:
             return
         self.mend, self.matches, self.paused = ([], [], False)
         photos = mode in ("pack", "compare")
+        folder = self.folder.get().strip().strip('"').strip()  # Explorer copies paths with quotation marks
         todo = {p: i for p, i in self.items.items() if options.packed(p) != photos and (only is None or p in only)}
         if not todo:
-            messagebox.showinfo(TITLE, "Add some photos or videos first." if photos else "Add some .fka files first.")
+            messagebox.showinfo(TITLE, self.nothing(mode, folder))
             return
-        folder = self.folder.get().strip().strip('"').strip()  # Explorer copies paths with quotation marks
+        if mode == "pack":
+            self.target, self.stayed, self.left_out = os.path.abspath(folder) if folder else "", [], []
+            rows = set(self.tree.selection())
+            for p, i in self.items.items():
+                if options.packed(p) and (only is None or i[0] in rows):
+                    away = self.target and not inside(p, self.target)
+                    if away:
+                        self.left_out.append(p)
+                    if self.tree.set(i[0], "state") in ("", *PACKED):
+                        self.tree.set(i[0], "state", PACKED[bool(away)])
+        if mode == "pack" or self.hinted == "free" and mode != "check":
+            self.tell_hint()
         fd, self.list = tempfile.mkstemp(suffix=".txt", prefix="fotarka_")
         with open(fd, "w", encoding="utf-8", newline="\n") as f:
             f.writelines(f"{p}\t{i[1]}\n" for p, i in todo.items())
@@ -770,6 +800,37 @@ class App:
         threading.Thread(target=self.read, args=(self.proc,), daemon=True).start()
         if self.set["watch"] == "1" or self.watcher and self.watcher.winfo_exists():
             self.watch()
+
+    def nothing(self, mode, folder):
+        """Why this work can't begin, and what to do instead."""
+        if mode not in ("pack", "compare"):
+            return ("There is no .fka file in the list.\n\nThis works with packed files. Click \"Add files...\" and choose them: they have the name of the photo or video with .fka behind it, "
+                    "and are next to where it was, or in the folder that was chosen under \"Save in\".")
+        if not self.items:
+            return "Add some photos or videos first."
+        return "Everything in the list is packed already." + (
+            f"\n\nCompress doesn't copy packed files to another folder. For a copy in {folder}, use Tools > Backup to a server or drive." if mode == "pack" and folder else "")
+
+    def tell_hint(self, kind="", text="", label="", action=None):
+        """A line with a button over the progress bar. Nothing: it goes away."""
+        self.hinted, self.hint_action = kind, action
+        self.hint_text.configure(text=text)
+        if kind:
+            self.hint_button.configure(text=label)
+            self.hint.pack(fill="x", pady=(0, 6), before=self.bar)
+        else:
+            self.hint.pack_forget()
+
+    def hint_after_packing(self):
+        """"Done" is soon taken for more than it is: for a full copy in the other folder, or for a disk that is freer now."""
+        stayed = [p for p in self.stayed if not inside(p, self.target)] if self.target else []
+        if n := len(stayed) + len(self.left_out):
+            why = ([f"{len(self.left_out)} because packed before"] if self.left_out else []) + ([f"{len(stayed)} because not made smaller"] if stayed else [])
+            self.tell_hint("copy", f"This is not a full copy: {n} of {len(self.job) + len(self.left_out)} file(s) were not put in {self.target} ({', '.join(why)}). They are still where they were before. "
+                           "To copy everything, make a backup.", "Make a backup...", lambda: backup.Backups(self.root, EXE))
+        elif self.good + self.skipped and self.set["offer_free"] != "1":
+            self.tell_hint("free", "The originals are still there, so your disk is not freer yet. You can remove them when you want: every packed file is tested first, and you are asked.",
+                           "Free up space...", lambda: self.start("compare", self.job))
 
     def read(self, proc):
         for line in proc.stdout:
@@ -981,8 +1042,10 @@ class App:
                 self.tree.item(row, values=(size(n), "", "", {"repair": "not damaged", "protect": "has repair data already"}.get(self.mode, "already done") + (f", but {look}" if look else "")), tags=("warn",) if look else ())
             elif e[0] == "keep":
                 self.kept += 1
+                if self.mode == "pack":
+                    self.stayed.append(e[1])
                 still = old if self.mode == "compare" and not look else None  # it was not solved by looking
-                self.tree.item(row, values=(size(n), "", "", (f"{look[0].upper()}{look[1:]}" + ("" if "empty" in look else ". Left as it is") if look else ("original stays: " if self.mode == "compare" else "left as it is: ") + ("can't be made smaller" if self.mode == "pack" else e[2])) + (f"; before: {still[1]}" if still else "")), tags=("warn",) if look else (still[0],) if still else ())
+                self.tree.item(row, values=(size(n), "", "", (f"{look[0].upper()}{look[1:]}" + ("" if "empty" in look else ". Left as it is") if look else ("original stays: " if self.mode == "compare" else "left as it is: ") + ("can't be made smaller" + (", not copied" if self.target and not inside(e[1], self.target) else "") if self.mode == "pack" else e[2])) + (f"; before: {still[1]}" if still else "")), tags=("warn",) if look else (still[0],) if still else ())
             else:
                 self.bad += 1
                 if e[0] == "mend":
@@ -1019,7 +1082,7 @@ class App:
             self.parts = {}
             text = f"Done in {clock(time.time() - self.began - self.rest)}: {self.good} OK, {self.bad} failed" + (f", {self.skipped} already done" if self.skipped else "") + (f", {self.kept} left as they are" if self.kept else "") + (f", {left} not done" if left else "")
             if self.mode == "pack" and self.before:
-                text += f".  {size(self.before)} -> {size(self.after)} ({100 * self.after / self.before:.1f}%), saved {size(self.before - self.after)}"
+                text += f".  {size(self.before)} -> {size(self.after)} ({100 * self.after / self.before:.1f}%), {size(self.before - self.after)} smaller"
             warned = self.fresh - self.bad
             self.status.set(text + (f".  {warned} need{'s' if warned == 1 else ''} a look" if warned > 0 else ""))
             if self.sorting:
@@ -1043,6 +1106,8 @@ class App:
     def follow_up(self):
         """What may follow on the work that was just done."""
         self.name_buttons()
+        if self.mode == "pack":
+            self.hint_after_packing()
         if self.mode == "compare":
             matches, self.matches = self.matches, []
             gone = tools.free_space(self, matches, self.bad, self.kept)

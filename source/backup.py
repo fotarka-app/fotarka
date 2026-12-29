@@ -732,6 +732,7 @@ class Edit(tk.Toplevel):
             e = ttk.Entry(r, textvariable=self.vars[name], width=66)
             e.access_name = text
             e.pack(side="left", padx=(0, 6))
+            style.path_field(e, self.vars[name])
             c = ttk.Button(r, text="Choose...", command=lambda name=name: self.choose(name))
             c.access_name = "Choose: " + text
             c.pack(side="left")

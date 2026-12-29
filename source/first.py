@@ -25,7 +25,10 @@ class First(tk.Toplevel):
         self.body = ttk.Frame(self, padding=(16, 12))
         self.body.pack(fill="both")
         ttk.Label(self.body, text="Welcome to Fotarka" if fresh else "First setup", font=("Segoe UI", 14)).pack(anchor="w")
-        ttk.Label(self.body, style="Grey.TLabel", text="These are the choices that matter most. You can change all of them later, in Options or with Tools > First setup.").pack(anchor="w", pady=(2, 6))
+        ttk.Label(self.body, justify="left", text="Fotarka makes photos and videos smaller without losing anything.\n"
+                  "Each one becomes a .fka file, and that gives back exactly the same photo or video.\n"
+                  "Your originals stay, unless you remove them yourself.").pack(anchor="w", pady=(4, 6))
+        ttk.Label(self.body, style="Grey.TLabel", text="These are the choices that matter most. You can change all of them later, in Options or with Tools > First setup.").pack(anchor="w", pady=(0, 6))
         columns = ttk.Frame(self.body)
         columns.pack(fill="both")
         self.sides = [ttk.Frame(columns), ttk.Frame(columns)]
@@ -42,6 +45,7 @@ class First(tk.Toplevel):
         self.out = ttk.Entry(r, textvariable=self.var("out", now["out"]), width=36)
         self.out.access_name = "Folder for packed files"
         self.out.pack(side="left", padx=(0, 6))
+        style.path_field(self.out, self.vars["out"])
         self.choose_out = ttk.Button(r, text="Choose...", command=self.choose)
         self.choose_out.pack(side="left")
         g = self.group(0, "What should be packed from folders?")

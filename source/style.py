@@ -57,6 +57,7 @@ def apply(root, mode):
         s.configure("Vertical.TScrollbar", background=C["button"], troughcolor=C["field"])
         s.map("Vertical.TScrollbar", background=[("disabled", C["field"]), ("active", C["over"])], arrowcolor=[("disabled", C["field"])])
     s.configure("Grey.TLabel", foreground=C["grey"])
+    s.configure("Warn.TLabel", foreground=C["warn"])
     for name, colour in (("background", C["field"]), ("foreground", C["text"]), ("selectBackground", C["choice"]), ("selectForeground", "#ffffff")):
         root.option_add(f"*TCombobox*Listbox.{name}", colour)
         root.option_add(f"*Listbox.{name}", colour)
@@ -176,6 +177,50 @@ def _show_near(self, **options):
 
 
 messagebox.Message.show = _show_near
+
+
+def path_field(entry, var):
+    """A path that is too long for its field shows its end, which tells folders apart. All of it appears under the mouse."""
+    typing, box = [], []
+
+    def end(*_):
+        if not typing and entry.winfo_exists():
+            entry.icursor("end")
+            entry.xview_moveto(1)
+
+    def typed(_):
+        if not typing:
+            typing.append(1)
+            entry.after_idle(typing.clear)
+
+    def hide(_=None):
+        while box:
+            b = box.pop()
+            b.destroy() if isinstance(b, tk.Toplevel) else entry.after_cancel(b)
+
+    def show():
+        box.clear()
+        b = tk.Toplevel(entry)
+        box.append(b)
+        b.overrideredirect(True)
+        b.attributes("-topmost", True)
+        tk.Label(b, text=var.get(), justify="left", wraplength=700, background=C["tip"], foreground=C["tip_text"], relief="solid", borderwidth=1, padx=6, pady=4).pack()
+        b.update_idletasks()
+        x, y = entry.winfo_rootx(), entry.winfo_rooty() + entry.winfo_height() + 2
+        b.geometry(f"+{max(screen(x, y)[0], min(x, screen(x, y)[2] - b.winfo_reqwidth() - 8))}+{y}")
+
+    def over(_):
+        hide()
+        if entry.xview() != (0.0, 1.0):
+            box.append(entry.after(400, show))
+    for e in ("<Key>", "<<Paste>>", "<<Cut>>"):
+        entry.bind(e, typed, add=True)
+    entry.bind("<Configure>", end, add=True)
+    entry.bind("<FocusOut>", end, add=True)
+    entry.bind("<Enter>", over, add=True)
+    for e in ("<Leave>", "<ButtonPress>", "<Key>", "<Destroy>"):
+        entry.bind(e, hide, add=True)
+    var.trace_add("write", lambda *_: typing or entry.after_idle(end))
 
 
 # -- numbers

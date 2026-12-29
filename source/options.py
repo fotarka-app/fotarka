@@ -296,6 +296,7 @@ class Options(tk.Toplevel):
         self.cache = ttk.Entry(row, textvariable=self.var("drag_out"), width=46)
         self.cache.access_name = "Folder for the cache"
         self.cache.pack(side="left", padx=(20, 6))
+        style.path_field(self.cache, self.vars["drag_out"])
         self.cache_button = ttk.Button(row, text="Choose...", command=lambda: self.choose_folder("drag_out"))
         self.cache_button.pack(side="left")
         ttk.Label(page, style="Grey.TLabel", wraplength=430, justify="left", text="They are restored only once, and take the full size on the disk. Lightroom and others go on using them there. If you delete them, "

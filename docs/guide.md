@@ -15,6 +15,8 @@ Drop photos, videos or whole folders on the window and click **Compress**. Every
 - Files that would not get at least 3% smaller are left as they are, and no `.fka` is made.
 - If you choose files in the list, only those are worked on, and the button says so: "Compress selected (3)". <kbd>Esc</kbd> chooses none.
 - With a folder in "Save in", every imported folder keeps its name and its subfolders there. Restoring works the same way.
+  This is not a full copy: files that are packed already, and files that can't be made smaller, are not copied there. Fotarka says how many. For a copy of everything, use [the backup](#backup-to-a-server-or-drive).
+- The originals stay, so the disk is only freer after [Free up space](#free-up-space). A button for that appears when the work is done.
 - **Pause** holds the work. You can also close the window or restart the computer: Fotarka asks to go on with the rest.
 - Files with a problem are counted until they are fine. "Show only problems" lists just those. Point at a result to read all of it.
 - Click a heading to sort. Right-click a file for everything you can do with it.
