@@ -106,6 +106,15 @@ pub fn set_protected(z: &mut [u8]) -> bool {
     true
 }
 
+/// The other way: the header of a file whose repair data is taken off.
+pub fn set_bare(z: &mut [u8]) {
+    let at = 56 + 4 * num(z, 52, 4).unwrap_or(0) as usize;
+    if z[7] != b'4' || z.len() < at + 64 { return }
+    z[7] = b'3';
+    let check = sha256(&z[..at + 32]);
+    z[at + 32..at + 64].copy_from_slice(&check);
+}
+
 /// Is this a photo with pixels that we may be able to predict?
 pub fn is_known(d: &[u8]) -> bool { find(d).is_ok() || !camera::find(d).is_empty() }
 

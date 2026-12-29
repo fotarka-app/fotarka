@@ -59,7 +59,7 @@ fn remove(name: &str) {
 /// --menu MODE file...
 pub fn collect(args: &[OsString]) {
     let mode = args.get(1).map_or("pack".into(), |m| m.to_string_lossy().into_owned());
-    if !["pack", "archive", "check", "repair"].contains(&mode.as_str()) { return }
+    if !["pack", "archive", "join", "check", "repair"].contains(&mode.as_str()) { return }
     let folder = std::env::temp_dir();
     let list = folder.join(format!("fotarka_menu_{mode}.txt"));
     unsafe {

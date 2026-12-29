@@ -10,7 +10,7 @@ use std::time::Instant;
 /// A line for whoever listens. If the window is gone, the work must end properly, not with a crash that leaves half a file.
 macro_rules! say { ($($a:tt)*) => {{ let _ = writeln!(std::io::stdout(), $($a)*); }} }
 
-const HELP: &str = "Fotarka 1.8.1 - packs photos and videos without losing anything
+const HELP: &str = "Fotarka 1.9.0 - packs photos and videos without losing anything
 
   fka pack    [-o folder] photos or folders...   makes photo.arw.fka files
   fka unpack  [-o folder] files or folders...    restores the exact files
@@ -21,6 +21,8 @@ const HELP: &str = "Fotarka 1.8.1 - packs photos and videos without losing anyth
   fka compare [-o folder] photos or folders...   are they packed, and does that restore exactly these photos?
   fka estimate photos or folders...              packs a few of them to see how much would be saved
   fka archive [-o folder] folders...             puts each folder with all that is in it in one file: Name.fka
+  fka join    new.fka files or folders...        puts files from anywhere in one new archive; .fka files go in as the
+                                                 files they were made of, without packing them again
   fka add     file.fka files or folders...       puts more in such an archive
   fka remove  file.fka paths...                  takes files or folders out of it, by their paths in the archive
   fka list    file.fka                           shows what is in such an archive (unpack restores the folder)
@@ -35,6 +37,7 @@ Options:  --threads N  processor threads to use in all (0 = all of this computer
           --smallest   H.264 and H.265 videos: 0.1 to 0.3% smaller, but about 1.4 times slower; versions before 1.4 can open them
           --smallest-jpeg   JPEG photos: 5 to 7% smaller, but about 10 times slower; versions before 1.6 can't open them
           --only PATH  unpack: only this file or folder of an archive (can be given more than once)
+          --convert    archive, add: .fka files go in as the files they were made of, as with join
           --into PATH  add: the folder in the archive where they go
           --replace    add: new files take the place of those with the same name
           --leave      add: files that are in the archive already are left out
@@ -65,6 +68,7 @@ fn gains(packed: u64, original: u64) -> bool {
 thread_local! { static SHOWN: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) }; } // compare: the original whose .fka is tested
 thread_local! { static ONLY: std::cell::RefCell<Vec<PathBuf>> = const { std::cell::RefCell::new(Vec::new()) }; } // unpack: only these files of an archive
 static PROTECT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+static CONVERT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false); // .fka files go in an archive as what they were made of
 static BIN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false); // compare: only for drives with a Recycle Bin
 static QUICK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 const HEADLESS: [&str; 2] = ["yuv", "raw"]; // pixels from the first byte on, black ones too
@@ -88,7 +92,7 @@ fn collect(p: &Path, base: &Path, take: &dyn Fn(&Path) -> bool, out: &mut Vec<(P
 /// Is `place` really the finished result of `source`? Its name alone does not prove that. An error says that one can't be read.
 fn finished(t: &Tables, mode: &str, source: &Path, place: &Path) -> Result<bool, String> {
     let (original, packed) = if mode != "unpack" { (source, place) } else { (place, source) };
-    if original.is_dir() { return if packed.is_file() && is_archive(packed) { archive::same(t, packed, original) } else { Ok(false) } }
+    if original.is_dir() { return if packed.is_file() && is_archive(packed) { archive::same(t, packed, original, CONVERT.load(SeqCst)) } else { Ok(false) } }
     let mut start = Vec::new();
     let no = |p: &Path, e: std::io::Error| if p == source { format!("Can't read this file: {e}") } else { format!("Can't read {}: {e}", p.display()) };
     let total = fs::metadata(packed).map_err(|e| no(packed, e))?.len();
@@ -112,7 +116,7 @@ fn pack_folder(t: &Tables, source: &Path, place: &Path) -> Result<(usize, usize,
     let all = std::cell::RefCell::new((0u64, Vec::new()));
     fotarka::video::ENOUGH.store(970, SeqCst);
     save(source, place, |f| {
-        *all.borrow_mut() = archive::pack(t, source, f, place, &step)?;
+        *all.borrow_mut() = archive::pack(t, source, CONVERT.load(SeqCst), f, place, &step)?;
         if PROTECT.load(SeqCst) { repair::protect_file(f).map_err(|e| format!("Can't write {}: {e}", place.display()))?; }
         Ok(())
     }, |tmp| {
@@ -127,6 +131,30 @@ fn pack_folder(t: &Tables, source: &Path, place: &Path) -> Result<(usize, usize,
 
 /// Files that go from an archive, or come into it. The changed archive is written next to the old one, and checked. Only then it takes its place,
 /// and the old one gets another name: nothing is deleted here.
+/// Files from anywhere in one new archive. `place` is the archive.
+fn join_files(t: &Tables, place: &Path, files: &[PathBuf]) -> Result<(usize, usize, PathBuf), String> {
+    let full = |p: &Path| fs::canonicalize(p).map_err(|e| format!("Can't read {}: {e}", p.display()));
+    if !has_ext(place, "fka") { return Err("The name of the archive must end in .fka.".into()) }
+    if place.exists() { return Err(format!("{} already exists. Choose another name.", place.display())) }
+    let to = place.parent().unwrap_or(Path::new("."));
+    if !to.is_dir() { return Err(format!("There is no folder {}", to.display())) }
+    let to = full(to)?;
+    for p in files { let f = full(p)?; if f.is_dir() && to.starts_with(f) { return Err("The archive can't be saved inside of a folder that goes into it. Choose another place.".into()) } }
+    let step = |done: u64, read: u64, made: u64| { say!("part\t{}\t{done}\t{read}\t{made}", place.display()); !STOP.load(SeqCst) };
+    let all = std::cell::RefCell::new((0u64, Vec::new()));
+    fotarka::video::ENOUGH.store(970, SeqCst);
+    save(place, place, |f| {
+        *all.borrow_mut() = archive::join(t, files, f, place, &step)?;
+        if PROTECT.load(SeqCst) { repair::protect_file(f).map_err(|e| format!("Can't write {}: {e}", place.display()))?; }
+        Ok(())
+    }, |tmp| {
+        let whole = !PROTECT.load(SeqCst) || fs::File::open(tmp).ok().and_then(|f| repair::examine_file(&f)).is_some_and(|r| r.bad == 0 && r.more == 0);
+        Ok(whole && archive::verify(t, tmp, &all.borrow().1, &|_| !STOP.load(SeqCst))?)
+    })?;
+    let n = fs::metadata(place).map_err(|e| format!("Can't read {}: {e}", place.display()))?.len();
+    let total = all.borrow().0;
+    Ok((total as usize, n as usize, place.to_path_buf()))
+}
 fn change_folder(t: &Tables, source: &Path, what: &archive::Change) -> Result<(usize, usize, PathBuf), String> {
     let no = |e: std::io::Error| format!("Can't read this file: {e}");
     let state = || fs::metadata(source).and_then(|m| Ok((m.len(), m.modified()?)));
@@ -754,7 +782,7 @@ fn main() {
         }
         return;
     }
-    if !["add", "remove", "archive", "pack", "unpack", "check", "cache", "repair", "protect", "compare", "estimate", "uncache", "camera"].contains(&mode.as_str()) || args.len() < 2 {
+    if !["join", "add", "remove", "archive", "pack", "unpack", "check", "cache", "repair", "protect", "compare", "estimate", "uncache", "camera"].contains(&mode.as_str()) || args.len() < 2 {
         say!("{HELP}");
         std::process::exit(if mode.is_empty() || mode == "--help" { 0 } else { 2 });
     }
@@ -798,6 +826,8 @@ fn main() {
             fotarka::video::SMALLEST.store(true, SeqCst);
         } else if args[i] == "--smallest-jpeg" {
             fotarka::jpeg::SMALLEST.store(true, SeqCst);
+        } else if args[i] == "--convert" {
+            CONVERT.store(true, SeqCst);
         } else if args[i] == "--bin" {
             BIN.store(true, SeqCst);
         } else if args[i] == "--quick" {
@@ -819,8 +849,8 @@ fn main() {
             let p = std::path::absolute(&args[i]).unwrap_or_else(|_| PathBuf::from(&args[i]));
             // The folder that was given keeps its own name in the output.
             let base = p.parent().unwrap_or(&p).to_path_buf();
-            if mode == "add" || mode == "remove" {
-                if list.is_empty() { list.push((p.clone(), PathBuf::from(p.file_name().unwrap_or_default()))) } else if mode == "add" { files.push(p) } else { only.push(PathBuf::from(args[i].to_string_lossy().replace('/', "\\").trim_matches('\\'))) }
+            if ["join", "add", "remove"].contains(&mode.as_str()) {
+                if list.is_empty() { list.push((p.clone(), PathBuf::from(p.file_name().unwrap_or_default()))) } else if mode != "remove" { files.push(p) } else { only.push(PathBuf::from(args[i].to_string_lossy().replace('/', "\\").trim_matches('\\'))) }
                 i += 1;
                 continue;
             }
@@ -840,8 +870,8 @@ fn main() {
     }
     let mut seen = std::collections::HashSet::new();
     list.retain(|i| seen.insert(i.clone())); // given twice
-    if mode == "add" || mode == "remove" {
-        if list.len() != 1 || if mode == "add" { files.is_empty() } else { only.is_empty() } { eprintln!("Give one archive, and what to {mode}."); std::process::exit(2) }
+    if ["join", "add", "remove"].contains(&mode.as_str()) {
+        if list.len() != 1 || if mode != "remove" { files.is_empty() } else { only.is_empty() } { eprintln!("Give one archive, and what to {mode}."); std::process::exit(2) }
         // The same folder twice, or once more with a \ at its end.
         for f in &mut files { *f = f.components().collect() }
         let mut seen = std::collections::HashSet::new();
@@ -871,7 +901,7 @@ fn main() {
     // to fill the gaps while others are read, written or finished.
     let weight = |p: &Path| {
         let size = fs::metadata(p).map_or(0, |m| m.len());
-        if ["add", "remove", "archive"].contains(&mode.as_str()) { return 1000 }
+        if ["join", "add", "remove", "archive"].contains(&mode.as_str()) { return 1000 }
         if is_raw(p) || (mode != "pack" && size > 8 << 20) { 16 } else if !jpeg_name(p) { size.div_ceil(blocks::BLOCK as u64).clamp(4, 1000) as usize } else { (size as usize / 600_000).clamp(1, 16) }
     };
     let room = |threads: usize| if threads < 3 { 1 } else { threads + 32 };
@@ -904,7 +934,8 @@ fn main() {
                 let began = Instant::now();
                 say!("begin\t{}", p.display());
                 let work = || std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match mode.as_str() {
-                    "add" => change_folder(t, p, &archive::Change::Add { files, into, replace: *replace }),
+                    "add" => change_folder(t, p, &archive::Change::Add { files, into, replace: *replace, convert: CONVERT.load(SeqCst) }),
+                    "join" => join_files(t, p, files),
                     "remove" => change_folder(t, p, &archive::Change::Remove(only)),
                     _ => one(t, mode, p, rel, folder.as_deref()),
                 }))
@@ -915,7 +946,7 @@ fn main() {
                 match r {
                     Ok((a, b, out)) => {
                         let full = |p: &Path| std::path::absolute(p).unwrap_or_else(|_| p.into()).display().to_string();
-                        if mode == "pack" || mode == "archive" {
+                        if mode == "pack" || mode == "archive" && !CONVERT.load(SeqCst) { // .fka files were counted when they were made
                             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
                             settings::note("history.tsv", &format!("{now}\t{a}\t{b}\t{:.2}\t{}\t{}", began.elapsed().as_secs_f32(), camera_of(p), full(p)));
                         }

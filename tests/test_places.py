@@ -8,7 +8,7 @@ os.makedirs(photos)
 for k in range(3):
     noisy(320, 240, k=k).save(os.path.join(photos, f"a{k}.jpg"), quality=92)
 one = os.path.join(photos, "a0.jpg")
-gone = next(l for l in reversed(string.ascii_uppercase) if not os.path.exists(l + ":\\")) + ":\\Archive"  # a drive that isn't connected
+gone = next(l for l in reversed(string.ascii_uppercase) if l + ":\\" not in os.listdrives()) + ":\\Archive"  # a drive that isn't connected. Asking for each of them could wait for a server that is off
 line = lambda: (app.place_line["text"], str(app.place_line["style"]))
 real_choose = app_module.filedialog.askdirectory
 

@@ -9,7 +9,7 @@ EXE = os.path.join(HERE, "fka.exe")
 DRAGGER = os.path.join(HERE, "fotarka-drag.exe")
 OPENER = os.path.join(HERE, "fotarka-open.exe")
 HIDE = subprocess.CREATE_NO_WINDOW
-TITLE = "Fotarka 1.8.1"
+TITLE = "Fotarka 1.9.0"
 PHOTOS = (*options.RAWS, *options.KINDS["take_jpeg"], *options.KINDS["take_other"])
 VIDEOS = options.KINDS["take_video"]
 DOWNLOADS = "https://github.com/fotarka-app/fotarka/releases/latest"
@@ -152,7 +152,7 @@ class App:
         self.pause_button.pack(side="right", padx=(0, 6))
         more = ttk.Menubutton(bar, text="Tools")
         menu = tk.Menu(more, tearoff=False)
-        for item in (("Archive a whole folder...", self.archive), ("Open an archive of a folder...", self.open_archive), None,
+        for item in (("Archive a whole folder...", self.archive), ("Put .fka files in one archive...", self.join), ("Open an archive of a folder...", self.open_archive), None,
                              ("Free up space: remove packed originals...", lambda: self.begin("compare")), ("Backup to a server or drive...", lambda: backup.Backups(root, EXE)), ("Cache manager...", lambda: tools.Cache(root, EXE)), None,
                              ("What isn't packed yet...", self.overview),
                              ("Estimate the savings...", self.estimate), ("Statistics...", lambda: tools.Statistics(root)), ("Test with your own photos...", self.trial), None,
@@ -265,6 +265,12 @@ class App:
             self.small.destroy()
             self.small = None
         return folders.Make(self.root, EXE, self.set, folder, self.where())
+
+    def join(self, paths=None):
+        """The chosen .fka files, or all in the list, or others."""
+        paths = paths or self.chosen("unpack") or [p for p in self.items if options.packed(p)]
+        paths = paths or [os.path.normpath(p) for p in filedialog.askopenfilenames(parent=self.root, title="Put these .fka files in one archive", filetypes=[("Packed files", "*.fka *.arwz")], initialdir=self.last_folder())]
+        return folders.Join(self.root, EXE, self.set, paths, self.where()) if paths else None
 
     def open_archive(self):
         path = filedialog.askopenfilename(parent=self.root, title="Open an archive of a folder", filetypes=[("Archives of folders", "*.fka")], initialdir=self.last_folder())
@@ -503,6 +509,8 @@ class App:
             also = mode in ("unpack", "check") and not n and any(q in self.made for q in self.chosen("pack"))
             if n or also:
                 m.add_command(label=text + (f" ({n})" if n > 1 else ""), command=lambda mode=mode: self.begin(mode), state="normal" if free else "disabled")
+        if n := len(self.chosen("unpack")):
+            m.add_command(label="Put in one archive..." + (f" ({n})" if n > 1 else ""), command=lambda: self.join(self.chosen("unpack")))
         m.add_separator()
         m.add_command(label="Show in Explorer", command=lambda: subprocess.Popen(f'explorer.exe /select,"{path}"'))
         m.add_command(label="Copy the path", command=lambda: (self.root.clipboard_clear(), self.root.clipboard_append("\n".join(p for p, i in self.items.items() if i[0] in self.tree.selection()))))
@@ -1569,6 +1577,12 @@ def begin(args):
         except OSError:
             paths = []
         paths = [p for p in paths if os.path.exists(p)]
+        if args[1] == "join":
+            if paths := [p for p in paths if options.packed(p) and os.path.isfile(p)]:
+                app.join(paths)
+            small.alone(app)
+            root.mainloop()
+            return
         if args[1] == "archive":
             for p in filter(os.path.isdir, paths):
                 app.archive(p)

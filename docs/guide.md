@@ -55,6 +55,7 @@ Some folders are only of use as a whole. A project archive of DaVinci Resolve, f
 - **Drag files out:** drag files or folders from the list to Explorer or another program. When you let go, they are restored in a temporary folder and then handed over, so the other program waits a moment for large files. **Stop** ends it.
 - **Open a file:** double-click it. A temporary copy opens in its usual program. What you change in that copy stays there: to keep it, add the file to the archive again.
 - When you close the window, Fotarka asks what to do with temporary copies that are still there. Copies that you changed are never deleted.
+- **From single `.fka` files:** choose them in Explorer, right-click and choose **Fotarka > Put in one archive**, or use **Tools > Put .fka files in one archive**. In the archive, `photo.jpg.fka` is `photo.jpg`, and that is what you get back. Nothing is packed again, so it is quick, and the archive is about as large as the single files together. Each file is restored and compared first: if one is damaged beyond repair, it is named and no archive is made. The single files stay where they are. When you archive a folder or add files that are `.fka` files, Fotarka asks whether they go in as the originals too.
 - **Add files later:** open the archive and drop files or folders on its window, or click **Add files...** or **Add a folder...**. If a folder in the list is chosen, you can put them in there. If a name is there already, you choose: replace it, or leave it.
 - **Delete parts:** choose files or folders in the list and press <kbd>Delete</kbd>. Their space is free again.
 - **A change can't hurt the archive:** the changed archive is written next to the old one and checked. Only then it takes its place, and the archive from before goes to the Recycle Bin. Without a Recycle Bin, such as on a server, you are asked whether to keep it. This needs room for a second copy, and you can stop at any time.
@@ -181,6 +182,8 @@ fka compare D:\Photos                # are they packed, and does that restore ex
 fka archive -o E:\Archive "D:\My film.dra"    # a whole folder in one file
 fka list "E:\Archive\My film.dra.fka"        # what is in it
 fka unpack --only "project.drp" "E:\Archive\My film.dra.fka"   # restores one file from it
+fka join E:\Trip.fka D:\Photos\Trip           # one archive from single .fka files (or a list of files), as the originals
+fka archive --convert D:\Photos\Trip          # the same for a whole folder, also with other files
 fka add "E:\Archive\My film.dra.fka" D:\Music --into MediaFiles   # puts more in it: --replace or --leave says what to do with names that are there
 fka remove "E:\Archive\My film.dra.fka" "MediaFiles\old.mov"     # deletes a part; the archive from before stays as "My film.dra (before).fka"
 fka estimate D:\Photos               # packs a few files to see how much would be saved

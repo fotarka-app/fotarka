@@ -18,6 +18,28 @@ def is_archive(path):
         return False
 
 
+def origin(path):
+    """The size of what this .fka was made of. None for other files, and for archives, which stay as they are when they go in another archive."""
+    if not options.packed(path):
+        return None
+    try:
+        with open(path, "rb") as f:
+            b = f.read(17)
+        return int.from_bytes(b[8:16], "little") if len(b) == 17 and b[:7] == b"ARWPACK" and not (b[7:8] >= b"3" and b[16] == 11) else None
+    except OSError:
+        return None
+
+
+CONVERT = ("As the original files", "As .fka files, as they are")
+
+
+def about(n):
+    """The question when .fka files go in an archive."""
+    return (f"{n} of these files are .fka files. How should they be in the archive?\n\n"
+            "As the original files: photo.jpg.fka is photo.jpg in the archive, and that is what you get when you restore. They are not packed again, only copied and tested, and take the same space.\n\n"
+            "The .fka files that you have now are not changed.")
+
+
 def project(path):
     """An archive of a DaVinci Resolve project is a folder that ends in .dra. It is only of use as a whole."""
     return path.lower().rstrip("\\/").endswith(".dra") and os.path.isdir(path)
@@ -91,6 +113,8 @@ class Work(Worker):
 
 class Make(Work):
     """Puts a whole folder in one file."""
+    called = TITLE
+
     def __init__(self, root, exe, values, folder="", out=""):
         super().__init__(root, TITLE, "760x356")
         self.exe, self.values, self.made = exe, values, None
@@ -129,7 +153,8 @@ class Make(Work):
         if d := filedialog.askdirectory(parent=self, title="Save the archive in", initialdir=self.out.get() or None):
             self.out.set(os.path.normpath(d))
 
-    def start(self):
+    def start(self, convert=None):
+        """`convert`: do .fka files go in as the originals? None: ask, if there are any."""
         top = self.folder.get().strip().strip('"')
         top = top and os.path.abspath(top)  # without a \\ at its end, except for a drive
         if self.busy:
@@ -141,21 +166,24 @@ class Make(Work):
         self.bar.configure(value=0, maximum=1)
         self.working(True)
         self.status.set("Looking what is in the folder...")
-        self.begin(self.work, top, self.out.get().strip().strip('"'))
+        self.begin(self.work, top, self.out.get().strip().strip('"'), convert)
 
-    def work(self, top, out):
-        files = whole = 0
+    def work(self, top, out, convert):
+        files = whole = single = 0
         for folder, _, names in os.walk(long(top)):
             for f in names:
                 if self.halt.is_set():
                     raise Stopped
                 try:
-                    whole, files = whole + os.path.getsize(os.path.join(folder, f)), files + 1
+                    n = origin(os.path.join(folder, f)) if convert is not False else None
+                    whole, files, single = whole + (os.path.getsize(os.path.join(folder, f)) if n is None else n), files + 1, single + (n is not None)
                 except OSError:
                     pass  # fka.exe says what is wrong with it
+        if single and convert is None:
+            return "ask", single
         self.say("whole", files, whole)
         self.began, self.files, self.whole = time.time(), files, whole
-        return self.run("archive", top, *options.pack_choices(self.values), *(["-o", out] if out else []))
+        return self.run("archive", top, *(["--convert"] if convert else []), *options.pack_choices(self.values), *(["-o", out] if out else []))
 
     def on_whole(self, files, whole):
         self.doing = f"{files} file(s), {size(whole)}"
@@ -165,7 +193,7 @@ class Make(Work):
     def on_part(self, n, read=0, made=0):
         self.bar.configure(value=n)
         percent = min(99, int(100 * n / max(1, self.whole)))
-        self.title(f"{percent}% {TITLE}")
+        self.title(f"{percent}% {self.called}")
         self.facts.show(str(self.files), time.time() - self.began, min(n, self.whole), self.whole, read, made)
         self.status.set(f"Working: {percent}%" if n < self.whole else "Everything is packed. The finished archive is checked now...")
 
@@ -174,7 +202,7 @@ class Make(Work):
         if on:
             self.facts.pack(fill="x", before=self.stopper.master, pady=(4, 0))
         else:
-            self.title(TITLE)
+            self.title(self.called)
             self.facts.pack_forget()
         self.after_idle(self.fit)
         if not on and not self.made:
@@ -182,6 +210,14 @@ class Make(Work):
 
     def on_end(self, e):
         self.bar.configure(value=0)
+        if e[0] == "ask":
+            self.working(False)
+            k = style.ask(self, TITLE, about(e[1]), CONVERT)
+            if k is None:
+                self.status.set("Nothing was done.")
+            else:
+                self.start(k == 0)
+            return
         if e[0] == "ok":
             self.made = e[5]
             a, b = int(e[2]), int(e[3])
@@ -197,6 +233,86 @@ class Make(Work):
     def show(self):
         if self.made:
             subprocess.Popen(f'explorer.exe /select,"{os.path.abspath(self.made)}"')
+
+
+class Join(Make):
+    """Puts single .fka files in one new archive."""
+    called = "One archive from .fka files"
+
+    def __init__(self, root, exe, values, paths, out=""):
+        Work.__init__(self, root, self.called, "760x330")
+        self.exe, self.values, self.made, self.paths = exe, values, None, paths
+        self.note("Puts these .fka files in one archive. Each of them is in it as the file that it was made of: photo.jpg.fka becomes photo.jpg. Nothing is packed again, so this is quick, and no quality is lost. "
+                  "Every file is restored and compared before the archive counts as done, and the single .fka files stay where they are.")
+        try:
+            base = os.path.commonpath([os.path.dirname(p) for p in paths])
+        except ValueError:  # on several drives
+            base = ""
+        name = os.path.basename(base) or "Archive"
+        place = out if out and os.path.isdir(out) else base or os.path.dirname(paths[0])
+        self.out = tk.StringVar(self, next(p for k in range(1, 9999) if not os.path.exists(p := os.path.join(place, name + (f" ({k})" if k > 1 else "") + ".fka"))))
+        r = self.row()
+        ttk.Label(r, text="Archive:", width=9).pack(side="left")
+        e = ttk.Entry(r, textvariable=self.out)
+        e.access_name = "Name and place of the new archive"
+        e.pack(side="left", fill="x", expand=True, padx=6)
+        style.path_field(e, self.out)
+        ttk.Button(r, text="Choose...", command=self.choose_out).pack(side="left")
+        self.foot(("Make the archive", self.start), ("Show in Explorer", self.show))
+        self.keys[0].configure(style="Main.TButton")
+        self.facts = small.Facts(self.body)
+        self.bind("<Return>", lambda e: e.widget.winfo_class() != "TButton" and self.start())
+        self.keys[1].configure(state="disabled")
+        n = len([p for p in paths if is_archive(p)])
+        self.status.set(f"{len(paths)} file(s), {size(sum(os.path.getsize(p) for p in paths if os.path.exists(p)))}." + (f" {n} of them are archives themselves, and go in as they are." if n else ""))
+        self.fit()
+
+    def choose_out(self):
+        now = self.out.get().strip().strip('"')
+        if p := filedialog.asksaveasfilename(parent=self, title="Save the archive as", initialdir=os.path.dirname(now) or None, initialfile=os.path.basename(now), filetypes=[("Fotarka archive", "*.fka")], confirmoverwrite=False):
+            self.out.set(os.path.normpath(p))
+
+    def start(self):
+        out = self.out.get().strip().strip('"')
+        if self.busy:
+            return
+        if not os.path.isabs(out) or not os.path.basename(out):
+            messagebox.showinfo(TITLE, "Choose a name and a place for the archive first.", parent=self)
+            return
+        if not out.lower().endswith(".fka"):
+            out += ".fka"
+            self.out.set(out)
+        self.made, self.doing = None, "Working"
+        self.bar.configure(value=0, maximum=1)
+        self.working(True)
+        self.status.set("Looking at the files...")
+        self.begin(self.work, out)
+
+    def work(self, out):
+        whole = 0
+        for p in self.paths:
+            n = origin(p)
+            whole += n if n is not None else os.path.getsize(p) if os.path.exists(p) else 0
+        self.say("whole", len(self.paths), whole)
+        self.began, self.files, self.whole = time.time(), len(self.paths), whole
+        fd, name = tempfile.mkstemp(suffix=".txt", prefix="fotarka_")
+        with open(fd, "w", encoding="utf-8", newline="\n") as f:
+            f.writelines(p + "\n" for p in self.paths)
+        try:
+            return self.run("join", out, "--files", name, *options.pack_choices(self.values))
+        finally:
+            os.unlink(name)
+
+    def on_end(self, e):
+        self.bar.configure(value=0)
+        if e[0] == "ok":
+            self.made = e[5]
+            self.bar.configure(value=float(self.bar["maximum"]))
+            self.status.set(f"Done, and checked: {len(self.paths)} file(s) in one archive of {size(int(e[3]))}. Their originals have {size(int(e[2]))}.\n{self.made}\n"
+                            "The single .fka files are still there. Before you delete them, open the archive once and look at what is in it.")
+        else:
+            self.status.set("No archive was made: " + e[2])
+        self.working(False)
 
 
 class Contents(Work):
@@ -632,19 +748,19 @@ class Contents(Work):
         if d := filedialog.askdirectory(parent=self, title="Add this folder to the archive"):
             self.add([os.path.normpath(d)], self.folder_of(next(iter(self.tree.selection()), "")))
 
-    def add(self, paths, into, how=None):
-        """`how`: what to do about files that are there already."""
+    def add(self, paths, into, how=None, convert=None):
+        """`how`: what to do about files that are there already. `convert`: do .fka files go in as the originals? None: ask, if there are any."""
         if self.busy or not self.rows and not self.known():
             return
         top = options.plain(os.path.basename(self.path))
-        if how is None:
+        if how is None and convert is None:
             what = f'"{os.path.basename(paths[0])}"' if len(paths) == 1 else f"{len(paths)} files or folders"
             k = style.ask(self, TITLE, f"Add {what} to this archive?\n\n{self.promise()}", [f'In the folder "{into}"', f'At the top, in "{top}"'] if into else ["Add"])
             if k is None:
                 return
             into = into if k == 0 else ""
-        self.files, self.into = paths, into
-        self.change("add", "Adding", paths, "--files", ["--into", into, *([how] if how else [])])
+        self.files, self.into, self.convert = paths, into, convert
+        self.change("add", "Adding", paths, "--files", ["--into", into, *([how] if how else []), *(["--convert"] if convert else [])])
 
     def known(self):
         """An archive of an empty folder has no rows, but can be added to."""
@@ -674,16 +790,20 @@ class Contents(Work):
         self.begin(self.changed, mode, names, option, more)
 
     def changed(self, mode, names, option, more):
-        files, new = 0, 0
+        files, new, single = 0, 0, 0
+        convert = self.convert if mode == "add" else False
         for p in names if mode == "add" else ():
             for folder, _, inside in os.walk(long(p)) if os.path.isdir(p) else [(os.path.dirname(long(p)), None, [os.path.basename(p)])]:
                 for f in inside:
                     if self.halt.is_set():
                         raise Stopped
                     try:
-                        new, files = new + os.path.getsize(os.path.join(folder, f)), files + 1
+                        n = origin(os.path.join(folder, f)) if convert is not False else None
+                        new, files, single = new + (os.path.getsize(os.path.join(folder, f)) if n is None else n), files + 1, single + (n is not None)
                     except OSError:
                         pass  # fka.exe says what is wrong with it
+        if single and convert is None:
+            return "ask", single
         self.say("whole", files, new + os.path.getsize(self.path) // 50)  # copying is that much faster
         fd, name = tempfile.mkstemp(suffix=".txt", prefix="fotarka_")
         with open(fd, "w", encoding="utf-8", newline="\n") as f:
@@ -713,12 +833,19 @@ class Contents(Work):
     def after_change(self, e):
         """The archive was changed, or not."""
         mode, self.changing = self.changing, None
+        if e[0] == "ask":
+            k = style.ask(self, TITLE, about(e[1]), CONVERT)
+            if k is None:
+                self.status.set("Nothing was changed.")
+            else:
+                self.add(self.files, self.into, None, k == 0)
+            return
         if e[0] == "skip" and len(e) > 3:
             k = style.ask(self, TITLE, f"{e[2]} of these files are in the archive already:\n\n" + e[3].replace("; ", "\n") + ("\n..." if int(e[2]) > 5 else "") + "\n\nThe other files are added in any case.", ["Replace them", "Leave those in the archive"])
             if k is None:
                 self.status.set("Nothing was changed.")
             else:
-                self.add(self.files, self.into, ("--replace", "--leave")[k])
+                self.add(self.files, self.into, ("--replace", "--leave")[k], self.convert is True)
             return
         if e[0] != "ok":
             self.status.set(e[2] if e[0] == "skip" else "Nothing was changed: " + e[2])

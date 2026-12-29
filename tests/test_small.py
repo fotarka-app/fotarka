@@ -127,6 +127,7 @@ start("archive", src, two)
 until(lambda: False, .3)
 w = tops()
 check("folders: one small window each, not on the same place", root.state() == "withdrawn" and [type(x) for x in w] == [folders.Make] * 2 and w[0].winfo_rooty() != w[1].winfo_rooty(), w)
+CHOICE["value"] = 1  # its .fka files stay as they are
 w[0].start()
 until(lambda: "->" in w[0].facts.values["Size left so far"].get(), 40)
 check("the ratio of an archive", "%" in w[0].facts.values["Size left so far"].get() and "%" in w[0].title(), w[0].facts.values["Size left so far"].get())

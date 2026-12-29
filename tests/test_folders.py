@@ -99,5 +99,69 @@ c = folders.Contents(root, EXE, app.set, os.path.join(WORK, "bad.dra.fka"))
 wait(idle(c))
 check("a damaged archive: said, no crash", "damaged" in c.status.get() and not c.rows, c.status.get())
 c.destroy()
+
+# -- single .fka files
+CHOICE["value"] = 0
+trip = os.path.join(WORK, "Trip")
+os.makedirs(os.path.join(trip, "Day 2"))
+noisy(900, 600).save(os.path.join(trip, "a.jpg"), quality=90), noisy(700, 500, k=2).save(os.path.join(trip, "Day 2", "b.png"))
+with open(os.path.join(trip, "words.txt"), "wb") as f:
+    f.write(b"words " * 900)
+fka("pack", trip)
+want = {os.path.relpath(p, trip): sha(p) for p in (os.path.join(trip, "a.jpg"), os.path.join(trip, "Day 2", "b.png"))}
+[os.unlink(os.path.join(trip, p)) for p in want]
+single = [os.path.join(trip, p + ".fka") for p in want]
+app.folder.set("")
+app.clear()
+app.add(single)
+wait(lambda: not app.adding)
+j = app.join()
+check("the window for single files: a name is proposed", j.out.get() == os.path.join(trip, "Trip.fka") and "2 file(s)" in j.status.get(), (j.out.get(), j.status.get()))
+j.out.set(os.path.join(WORK, "Joined"))
+said = []
+j.status.trace_add("write", lambda *_: said.append(j.status.get()))
+j.start()
+wait(idle(j))
+made = os.path.join(WORK, "Joined.fka")
+check("one archive, and said", j.title() == "One archive from .fka files" and j.made == made and "Done, and checked: 2 file(s)" in j.status.get() and all(map(os.path.exists, single)), j.status.get())
+got = lambda p: (fka("unpack", "-o", os.path.join(WORK, "g"), p), {k: v[0] for k, v in facts(os.path.join(WORK, "g", os.path.basename(p)[:-4])).items() if v}, shutil.rmtree(os.path.join(WORK, "g")))[1]
+check("with the originals in it", got(made) == want)
+j.start()
+wait(idle(j))
+check("the same name again: refused", "already exists" in j.status.get() and not j.made, j.status.get())
+j.close()
+state_ = sha(single[0])
+with open(os.path.join(WORK, "broken.jpg.fka"), "wb") as f:
+    f.write(open(single[0], "rb").read()[:9000])
+j = folders.Join(root, EXE, app.set, [single[1], os.path.join(WORK, "broken.jpg.fka")])
+j.out.set(os.path.join(WORK, "No.fka"))
+j.start()
+wait(idle(j))
+check("a damaged one is named", "No archive was made" in j.status.get() and "broken.jpg.fka" in j.status.get() and not os.path.exists(os.path.join(WORK, "No.fka")), j.status.get())
+j.close()
+questions = []
+ask_was = folders.style.ask
+folders.style.ask = lambda parent, title, text, choices: (questions.append(text), CHOICE["value"])[1]
+for value, inside in ((0, {**want, "words.txt": sha(os.path.join(trip, "words.txt"))}), (1, {k + ".fka": sha(os.path.join(trip, k + ".fka")) for k in want} | {"words.txt": sha(os.path.join(trip, "words.txt"))})):
+    CHOICE["value"] = value
+    w = folders.Make(root, EXE, app.set, trip, os.path.join(WORK, f"made {value}"))
+    w.start()
+    wait(lambda: w.made or "Not archived" in w.status.get())
+    wait(idle(w))
+    check(f"a folder with .fka files: asked, answer {value}", len(questions) == value + 1 and "2 of these files" in questions[-1] and got(os.path.join(WORK, f"made {value}", "Trip.fka")) == inside, (questions, w.status.get()))
+    w.close()
+CHOICE["value"] = 0
+c = folders.Contents(root, EXE, app.set, made)
+wait(idle(c))
+folders.tools.recycle = lambda paths, hwnd=0: [os.unlink(p) for p in paths] and True
+shutil.copy2(single[0], os.path.join(WORK, "new.jpg.fka"))
+c.add([os.path.join(WORK, "new.jpg.fka")], "Day 2")
+wait(lambda: not c.busy and "Added" in c.status.get(), 20)
+check("added to an archive: asked, and in it as the original", "new.jpg" in str(list(c.rows)) and "Day 2\\new.jpg" in c.rows and sum("How should they be" in q for q in questions) == 3, (list(c.rows), c.status.get(), questions))
+c.add([os.path.join(WORK, "new.jpg.fka")], "Day 2")
+wait(lambda: not c.busy and any("in the archive already" in q for q in questions), 20)
+wait(lambda: not c.busy and "Added" in c.status.get(), 20)
+check("the same once more: replaced, still as the original", "Day 2\\new.jpg" in c.rows and "Day 2\\new.jpg.fka" not in c.rows and got(made)["Day 2\\new.jpg"] == want["a.jpg"], list(c.rows))
+c.close()
 root.destroy()
 done()
