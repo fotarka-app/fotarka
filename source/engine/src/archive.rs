@@ -149,7 +149,7 @@ fn same_as(p: &Path, e: &Entry) -> bool { fs::symlink_metadata(p).is_ok_and(|m| 
 fn changed(p: &Path) -> String { format!("{} was changed while the archive was made. Close the programs that use this folder, then try again.", p.display()) }
 
 /// Packs the folder. Returns the bytes of all its files, and the list. `step` hears how many of these bytes are done.
-pub fn pack(t: &Tables, top: &Path, f: &mut File, target: &Path, step: &dyn Fn(u64) -> bool) -> Result<(u64, Vec<Entry>), String> {
+pub fn pack(t: &Tables, top: &Path, f: &mut File, target: &Path, step: &dyn Fn(u64, u64, u64) -> bool) -> Result<(u64, Vec<Entry>), String> {
     let mut all = look(top)?;
     let total: u64 = all.iter().map(|e| e.1.size).sum();
     // Files that are there twice are kept once.
@@ -172,10 +172,11 @@ pub fn pack(t: &Tables, top: &Path, f: &mut File, target: &Path, step: &dyn Fn(u
     let head = format::blocks_header(Kind::Archive, NOTE, total, &[0; 32]);
     let mut pen = Pen { f, at: 0, target };
     pen.put(&head)?;
-    let done = AtomicU64::new(0);
+    let (done, made) = (AtomicU64::new(0), AtomicU64::new(0)); // read, and what became of it
+    let tell = || { let d = done.load(SeqCst); step(d, d, made.load(SeqCst)) };
     let mut k = 0;
     while k < all.len() {
-        if stopped() || !step(done.load(SeqCst)) { return Err(STOPPED.into()) }
+        if stopped() || !tell() { return Err(STOPPED.into()) }
         // As many small files at once as fit in the memory that we allow ourselves.
         let (mut end, mut bytes, mut count) = (k, 0, 0);
         while end < all.len() && count < 256 {
@@ -207,13 +208,14 @@ pub fn pack(t: &Tables, top: &Path, f: &mut File, target: &Path, step: &dyn Fn(u
                             if let Some(z) = &z { if !format::info(z, z.len() as u64).is_ok_and(|i| i.hash == hash && i.size == e.size) || pool::work(|| format::unpack(t, z)).as_ref() != Ok(&d) { return Err("The check failed, so nothing was saved.".into()) } }
                             Ok(match z { Some(z) => (Some(z), Vec::new(), hash), None => (None, d, hash) })
                         });
+                        made.fetch_add(r.as_ref().map_or(0, |(z, plain, _)| z.as_ref().unwrap_or(plain).len() as u64), SeqCst);
                         done.fetch_add(e.size, SeqCst);
                         ready.lock().unwrap().insert(i, r);
                     }
                     left.fetch_sub(1, SeqCst);
                 });
             }
-            while left.load(SeqCst) > 0 { if !step(done.load(SeqCst)) { break } std::thread::sleep(Duration::from_millis(if count > 8 { 100 } else { 20 })) }
+            while left.load(SeqCst) > 0 { if !tell() { break } std::thread::sleep(Duration::from_millis(if count > 8 { 100 } else { 20 })) }
         });
         let () = r;
         if stopped() { return Err(STOPPED.into()) }
@@ -234,7 +236,10 @@ pub fn pack(t: &Tables, top: &Path, f: &mut File, target: &Path, step: &dyn Fn(u
         if k < all.len() {
             let (p, e) = &all[k];
             if e.kind != FOLDER && !copy_of.contains_key(&k) && long(p, e.size) {
-                let e = large(t, p, e, &mut pen, &|n| step(done.load(SeqCst) + n))?;
+                let (before, was) = (done.load(SeqCst), made.load(SeqCst));
+                pool::set_made(0, 0);
+                let e = large(t, p, e, &mut pen, &|n| { let (a, b) = pool::made(); step(before + n, before + a, was + b) })?;
+                made.fetch_add(e.len, SeqCst);
                 done.fetch_add(e.size, SeqCst);
                 all[k].1 = e;
                 k += 1;
@@ -299,6 +304,7 @@ fn large(t: &Tables, p: &Path, e: &Entry, pen: &mut Pen, step: &dyn Fn(u64) -> b
                 let n = from.read(&mut part).map_err(no)?;
                 if n == 0 { break }
                 to.write_all(&part[..n]).map_err(|x| format!("Can't write {}: {x}", pen.target.display()))?;
+                pool::set_made(to.2, to.2);
                 step(to.2);
             }
             let (sum, n) = (to.1.finish(), to.2);

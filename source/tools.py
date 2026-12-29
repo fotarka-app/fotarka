@@ -101,7 +101,8 @@ class Window(tk.Toplevel):
         super().__init__(root)
         self.title(title)
         self.geometry(geometry)
-        self.transient(root)
+        if root.state() != "withdrawn":
+            self.transient(root)
         self.body = ttk.Frame(self, padding=12)
         self.body.pack(fill="both", expand=True)
         style.near(self, root)

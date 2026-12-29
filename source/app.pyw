@@ -2,14 +2,14 @@
 import glob, io, json, os, queue, re, subprocess, sys, tempfile, threading, time, tkinter as tk, traceback
 from tkinter import filedialog, messagebox, ttk
 from PIL import Image, ImageOps, ImageTk
-import access, backup, dnd, first, folders, jobs, options, plugin, style, survey, tools, versions, watch
+import access, backup, dnd, first, folders, jobs, options, plugin, small, style, survey, tools, versions, watch
 
 HERE = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
 EXE = os.path.join(HERE, "fka.exe")
 DRAGGER = os.path.join(HERE, "fotarka-drag.exe")
 OPENER = os.path.join(HERE, "fotarka-open.exe")
 HIDE = subprocess.CREATE_NO_WINDOW
-TITLE = "Fotarka 1.6.0"
+TITLE = "Fotarka 1.6.1"
 PHOTOS = (*options.RAWS, *options.KINDS["take_jpeg"], *options.KINDS["take_other"])
 VIDEOS = options.KINDS["take_video"]
 DOWNLOADS = "https://github.com/fotarka-app/fotarka/releases/latest"
@@ -116,7 +116,9 @@ def inside(path, folder):
 
 
 class App:
-    def __init__(self, root):
+    def __init__(self, root, hidden=False):
+        """`hidden`: only small windows are shown, until someone asks for the list."""
+        self.hidden, self.small, self.zoom, self.following = hidden, None, False, False
         self.root, self.proc, self.closing = root, None, False
         self.tops, self.places = {}, set()  # imported folders by their name in the output, and all output paths
         self.items = {}   # path -> (row, path inside the output folder, size)
@@ -258,6 +260,9 @@ class App:
 
     # -- whole folders
     def archive(self, folder=""):
+        if self.small:
+            self.small.destroy()
+            self.small = None
         return folders.Make(self.root, EXE, self.set, folder, self.where())
 
     def open_archive(self):
@@ -276,8 +281,22 @@ class App:
             a, b, x, y = map(int, m.groups()[:4])
             if style.screen(x + a // 2, y + 10, False):  # the title bar can be reached
                 self.root.geometry(f"{max(a, wide - 20)}x{max(b, 400)}+{x}+{y}")
-                if m[5]:
+                if m[5] and self.hidden:
+                    self.zoom = True
+                elif m[5]:
                     self.root.state("zoomed")
+
+    def show(self):
+        """The large window instead of the small one. The work goes on."""
+        self.hidden = False
+        self.root.deiconify()
+        if self.zoom:
+            self.root.state("zoomed")
+        if self.small:
+            self.small.destroy()
+            self.small = None
+        self.root.lift()
+        self.root.focus_force()
 
     def leave(self):
         """Closes the window, and remembers where it was."""
@@ -924,6 +943,7 @@ class App:
             self.results.pop(i[0], None)
         self.mode, self.began, self.total = mode, time.time(), sum(i[2] for i in todo.values())
         self.done = self.before = self.after = self.bad = self.good = self.skipped = self.kept = 0
+        self.read_now, self.stayed_here, self.passed = {}, set(), [0, 0, 0]  # bytes of files in progress that are packed, and what became of them; files left as they are; the same sums of finished files, and bytes that needed no work
         self.parts, self.job, self.active = {}, set(todo), set()  # large files in progress: bytes done; all files in progress
         self.looks, self.last, self.fresh = {}, None, 0  # fresh: problems of this work
         self.count, self.rest, self.since = len(todo), 0, None  # time spent in pauses
@@ -935,6 +955,10 @@ class App:
 
     def nothing(self, mode, folder):
         """Why this work can't begin, and what to do instead."""
+        if self.hidden:
+            if self.small:
+                self.small.nothing("There is no .fka file here." if mode not in ("pack", "compare", "estimate") else "Everything here is packed already." if self.items else "There are no photos or videos here that can be compressed. To keep a folder with other files, use \"Archive in one file with Fotarka\".")
+            return
         add = [("Add files...", self.add_files), ("Add folder...", self.add_folder)]
         if mode not in ("pack", "compare", "estimate"):
             text, ways = ("There is no .fka file in the list.\n\nThis works with packed files. They have the name of the photo or video with .fka behind it, "
@@ -1117,6 +1141,11 @@ class App:
             if self.closing and not self.proc:
                 return
 
+    def so_far(self):
+        """Bytes that were packed until now, what became of them, and the bytes of all that is to be packed."""
+        now = self.read_now.values()
+        return self.passed[0] + sum(a for a, _ in now), self.passed[1] + sum(b for _, b in now), self.total - self.passed[2]
+
     def progress(self):
         spent = time.time() - self.began - self.rest
         text = f"{self.good + self.bad + self.skipped + self.kept} of {self.count} files   elapsed {clock(spent)}"
@@ -1124,8 +1153,9 @@ class App:
         self.bar.configure(value=done)
         if done:
             text += f"   about {clock(spent * (self.total - done) / done)} left"
-            if self.mode == "pack" and self.before:
-                text += f"   {size(self.before)} -> {size(self.after)} ({100 * self.after / self.before:.1f}%)"
+            read, made, whole = self.so_far()
+            if self.mode == "pack" and read:
+                text += f"   {size(read)} -> {size(made)} ({100 * made / read:.1f}%), about {size(int(made / read * whole))} when done"
         self.status.set(text + (f"   {len(self.later)} more to add afterwards" if self.later else ""))
 
     def handle(self, e):
@@ -1157,6 +1187,8 @@ class App:
         elif e[0] == "part":
             row, _, n = self.items[e[1]]
             self.parts[e[1]] = min(max(int(e[2]), self.parts.get(e[1], 0)), n)
+            if len(e) > 4 and self.mode == "pack":
+                self.read_now[e[1]] = int(e[3]), int(e[4])
             self.tree.set(row, "state", f"working: {100 * self.parts[e[1]] // max(n, 1)}%")
         elif e[0] == "healed":
             self.looks[e[1]] = "the .fka is damaged: repair it (Tools)"
@@ -1165,6 +1197,9 @@ class App:
             self.parts.pop(e[1], None)
             self.active.discard(e[1])
             self.done += n
+            self.read_now.pop(e[1], None)
+            packed = (int(e[2]), int(e[3])) if e[0] == "ok" else (n, n) if e[0] == "keep" else None
+            self.passed = [self.passed[0] + packed[0], self.passed[1] + packed[1], self.passed[2]] if packed else [*self.passed[:2], self.passed[2] + n]
             look, old = self.looks.pop(e[1], None), self.problems.get(e[1])
             # What was said about an original stays true when it is only compared, or when it was packed before.
             if not look and old and old[0] == "warn" and (self.mode == "compare" or e[0] == "skip" and self.mode == "pack"):
@@ -1192,6 +1227,7 @@ class App:
                 self.tree.item(row, values=(size(n), "", "", {"repair": "not damaged", "protect": "has repair data already"}.get(self.mode, "already done") + (f", but {look}" if look else "")), tags=("warn",) if look else ())
             elif e[0] == "keep":
                 self.kept += 1
+                self.stayed_here.add(e[1])
                 if self.mode == "pack":
                     self.stayed.append(e[1])
                 still = old if self.mode == "compare" and not look else None  # it was not solved by looking
@@ -1247,7 +1283,11 @@ class App:
             self.root.after(50, self.finished)
 
     def finished(self):
-        self.follow_up()
+        self.following = True  # there may be a question now
+        try:
+            self.follow_up()
+        finally:
+            self.following = False
         if self.later and not self.proc:  # dropped while it worked
             paths, self.later = self.later, []
             self.before_adding = self.status.get() + ".  Now "
@@ -1498,7 +1538,10 @@ def begin(args):
     """--do MODE --list FILE: from the right-click menu. Otherwise files and folders to add."""
     jobs.take_over()
     root = tk.Tk()
-    app = App(root)
+    hidden = args[:1] == ["--do"] and len(args) >= 4 or args[:1] == ["--open"] and len(args) > 1
+    if hidden:
+        root.withdraw()
+    app = App(root, hidden)
     if args[:1] == ["--do"] and len(args) >= 4:
         try:
             with open(args[3], encoding="utf-8") as f:
@@ -1508,13 +1551,18 @@ def begin(args):
             paths = []
         paths = [p for p in paths if os.path.exists(p)]
         if args[1] == "archive":
-            root.after(200, lambda: [app.archive(p) for p in paths if os.path.isdir(p)])
+            for p in filter(os.path.isdir, paths):
+                app.archive(p)
+            small.alone(app)
             root.mainloop()
             return
+        app.small = small.Small(app, args[1])
+        small.alone(app)
         app.add(paths)
         root.after(200, lambda: app.when_added(lambda: app.start(args[1])))
     elif args[:1] == ["--open"] and len(args) > 1:
-        root.after(200, lambda: folders.Contents(root, EXE, app.set, args[1]))
+        folders.Contents(root, EXE, app.set, args[1])
+        small.alone(app)
     elif args:
         app.add(args)
     elif first.needed():

@@ -27,6 +27,14 @@ Drop photos, videos or whole folders on the window and click **Compress**. Every
 This looks at how the file is built, not at every pixel: no message is no proof that a photo is fine.
 
 **Right-click menu.** In Explorer, right-click photos, videos or folders and choose "Compress with Fotarka". In Windows 11 it is under "Show more options".
+Only a small window opens, and each new right-click gets its own. It shows the time left, how much smaller the files are so far, and about how large everything will be when it is done.
+
+![The small window while it works](small-dark.png)
+
+- The estimate takes the rest to be like what is done already, so it moves at the start and gets better on the way.
+- **Show the list** opens the large window, with everything else that Fotarka can do. The work goes on.
+- With "Close this window when all went well" it disappears when it is done, but never when something needs your attention.
+- Work that is started twice shares the processor, so both take longer.
 
 **Watch prediction** shows how the compressor predicts a photo or video. It replays a recording of the real work and never changes the result.
 Files that are packed with a general method have no view.

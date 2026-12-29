@@ -130,12 +130,52 @@ def middle(area, wide, high):
     return max(left, min(x, right - wide)), max(top, min(y, bottom - high))
 
 
+def shown(parent):
+    """The window that a question belongs to. After a right-click the large one is hidden, and a small one takes its place. None: there is none."""
+    top = parent.winfo_toplevel()
+    return parent if top.state() != "withdrawn" else next((c for c in reversed(top.winfo_children()) if isinstance(c, tk.Toplevel) and c.winfo_viewable()), None)
+
+
+slots = []  # kept as long as the program runs
+
+
+def slot():
+    """How many of these windows are open already, in all our programs: each stands a little lower than the one before."""
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.CreateMutexW.restype, k.CreateMutexW.argtypes = ctypes.c_void_p, [ctypes.c_void_p, ctypes.c_int, ctypes.c_wchar_p]
+    for n in range(10):
+        h = k.CreateMutexW(None, 0, f"Local\\FotarkaSmall{n}")
+        if ctypes.get_last_error() != 183:
+            slots.append(h)
+            return n
+        k.CloseHandle(ctypes.c_void_p(h))
+    return 0
+
+
+def stand(window):
+    """Puts a window on the screen with the mouse."""
+    window.withdraw()
+    paint(window)
+    x, y = window.winfo_pointerxy()
+    left, top, right, bottom = screen(x, y) or (0, 0, window.winfo_screenwidth(), window.winfo_screenheight())
+    asked = [int(n) for n in window.geometry().split("+")[0].split("x")]
+    wide, high = asked if asked[0] > 1 else (window.winfo_reqwidth(), window.winfo_reqheight())
+    n = 34 * slot()
+    window.geometry(f"+{max(left, min(left + (right - left - wide) // 2 + n, right - wide))}+{max(top, min(top + (bottom - top - high) // 2 + n, bottom - high - 32))}")
+    window.deiconify()
+    window.lift()
+    window.focus_force()
+
+
 def near(window, parent):
     """Puts a new window over the middle of the one it belongs to."""
     window.withdraw()  # so that it doesn't jump
     paint(window)
     window.bind("<Escape>", lambda e: window.destroy())
     parent = parent.winfo_toplevel()
+    if parent.state() == "withdrawn":
+        stand(window)
+        return
     if parent.winfo_viewable():
         wide, high = (max(a, b) for a, b in ((window.winfo_reqwidth(), 0), (window.winfo_reqheight(), 0)))
         size = window.geometry().split("+")[0].split("x")
@@ -160,7 +200,9 @@ _show = messagebox.Message.show
 def _show_near(self, **options):
     """Windows puts its messages in the middle of the screen, which can be far away. This puts them over our window."""
     parent = {**self.options, **options}.get("parent") or self.master or tk._get_default_root()
-    parent = parent and parent.winfo_toplevel()
+    parent = parent and shown(parent.winfo_toplevel())
+    if parent:
+        options["parent"] = parent
     if not parent or not parent.winfo_viewable():
         return _show(self, **options)
     area = parent.winfo_rootx(), parent.winfo_rooty(), parent.winfo_width(), parent.winfo_height()
@@ -188,10 +230,12 @@ messagebox.Message.show = _show_near
 
 def ask(parent, title, text, choices):
     """A question whose buttons say what they do. Gives the number of the button, or None for Cancel."""
+    parent = shown(parent) or parent
     box, answer = tk.Toplevel(parent), []
     box.title(title)
     box.resizable(False, False)
-    box.transient(parent)
+    if parent.winfo_viewable():
+        box.transient(parent)
     body = ttk.Frame(box, padding=(18, 16, 18, 14))
     body.pack(fill="both")
     label = ttk.Label(body, text=text, wraplength=480, justify="left")

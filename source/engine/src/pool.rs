@@ -97,6 +97,12 @@ pub fn parallel<T: Send, F: FnOnce() -> T + Send>(tasks: Vec<F>) -> Vec<T> {
 
 thread_local! { static METER: RefCell<Option<Arc<AtomicU64>>> = const { RefCell::new(None) }; }
 
+thread_local! { static MADE: std::cell::Cell<(u64, u64)> = const { std::cell::Cell::new((0, 0)) }; }
+
+/// Packing a large file says how many of its bytes are written, and what became of them. Only to show it.
+pub fn set_made(bytes: u64, packed: u64) { MADE.set((bytes, packed)) }
+pub fn made() -> (u64, u64) { MADE.get() }
+
 /// Work on a piece says that it is `n` bytes further.
 pub fn tick(n: usize) { METER.with_borrow(|m| if let Some(m) = m { m.fetch_add(n as u64, Relaxed); }) }
 

@@ -225,6 +225,7 @@ pub fn pack(t: &Tables, from: &mut (impl Read + Seek), size: u64, to: &mut impl 
             to.write_all(&(z.len() as u32 | if stored { STORED } else { 0 }).to_le_bytes()).and_then(|_| to.write_all(&z)).map_err(cant_write)?;
             written += 4 + z.len() as u64;
             done += n as u64;
+            crate::pool::set_made(done, written);
             if !step(done + ahead(&busy)) { return Err(STOPPED.to_string()) }
         }
         Ok(())

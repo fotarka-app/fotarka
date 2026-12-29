@@ -10,7 +10,7 @@ use std::time::Instant;
 /// A line for whoever listens. If the window is gone, the work must end properly, not with a crash that leaves half a file.
 macro_rules! say { ($($a:tt)*) => {{ let _ = writeln!(std::io::stdout(), $($a)*); }} }
 
-const HELP: &str = "Fotarka 1.6.0 - packs photos and videos without losing anything
+const HELP: &str = "Fotarka 1.6.1 - packs photos and videos without losing anything
 
   fka pack    [-o folder] photos or folders...   makes photo.arw.fka files
   fka unpack  [-o folder] files or folders...    restores the exact files
@@ -102,7 +102,7 @@ fn pack_folder(t: &Tables, source: &Path, place: &Path) -> Result<(usize, usize,
     let full = |p: &Path| fs::canonicalize(p).unwrap_or_else(|_| std::path::absolute(p).unwrap_or_else(|_| p.into()));
     let to = place.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     if to.ancestors().find(|p| p.exists()).is_some_and(|p| full(p).starts_with(full(source))) { return Err("The archive can't be saved inside of the folder that is archived. Choose another place.".into()) }
-    let step = |done: u64| { say!("part\t{}\t{done}", source.display()); !STOP.load(SeqCst) };
+    let step = |done: u64, read: u64, made: u64| { say!("part\t{}\t{done}\t{read}\t{made}", source.display()); !STOP.load(SeqCst) };
     let all = std::cell::RefCell::new((0u64, Vec::new()));
     fotarka::video::ENOUGH.store(970, SeqCst);
     save(source, place, |f| {
@@ -244,7 +244,8 @@ fn pack_blocks(t: &Tables, source: &Path, place: &Path) -> Result<(usize, usize,
     let size = from.metadata().map_err(no)?.len();
     // Repair data takes 1.8% more.
     fotarka::video::ENOUGH.store(if PROTECT.load(SeqCst) { 952 } else { 970 }, SeqCst);
-    let step = |part: u64, whole: u64| move |done: u64| { say!("part\t{}\t{}", source.display(), part + done * whole / 100); !STOP.load(SeqCst) };
+    let step = |part: u64, whole: u64| move |done: u64| { let (read, made) = fotarka::pool::made(); say!("part\t{}\t{}\t{read}\t{made}", source.display(), part + done * whole / 100); !STOP.load(SeqCst) };
+    fotarka::pool::set_made(0, 0);
     let known = std::cell::Cell::new((0u64, [0u8; 32], [0u8; 32]));
     let inner = std::cell::Cell::new(0u64);
     let proven = std::cell::Cell::new(false);

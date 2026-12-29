@@ -1,7 +1,7 @@
 """Whole folders in one .fka: a window that makes such an archive, and one that shows what is in it."""
-import os, subprocess, tempfile, tkinter as tk
+import os, subprocess, tempfile, time, tkinter as tk
 from tkinter import filedialog, messagebox, ttk
-import options, style
+import options, small, style
 from survey import HIDE, Stopped, Worker
 
 size = style.size
@@ -47,6 +47,7 @@ class Work(Worker):
         self.stopper = ttk.Button(r, text="Stop", command=self.halted, state="disabled")
         self.stopper.pack(side="right", padx=6)
         self.protocol("WM_DELETE_WINDOW", self.close)
+        self.bind("<Escape>", lambda e: self.close())  # asks first while it works
 
     def halted(self):
         self.status.set("Stopping...")
@@ -67,12 +68,12 @@ class Work(Worker):
         last = ("fail", path, "fka.exe stopped before it was done.")
         for e in self.engine(mode, "--threads", str(options.count(self.values["threads"])), *(["--low"] if self.values["pack_low"] == "1" else []), "--skip", *args, files=[(path, os.path.basename(path))]):
             if e[0] == "part":
-                self.say("part", int(e[2]))
+                self.say("part", *map(int, e[2:5]))
             elif e[0] in ("ok", "skip", "fail", "mend"):
                 last = e
         return last
 
-    def on_part(self, n):
+    def on_part(self, n, *made):
         self.bar.configure(value=n)
         whole = float(self.bar["maximum"])
         self.status.set(f"{self.doing}: {min(99, int(100 * n / whole))}%" if whole > 1 else self.doing)
@@ -91,7 +92,7 @@ class Work(Worker):
 class Make(Work):
     """Puts a whole folder in one file."""
     def __init__(self, root, exe, values, folder="", out=""):
-        super().__init__(root, TITLE, "760x330")
+        super().__init__(root, TITLE, "760x356")
         self.exe, self.values, self.made = exe, values, None
         self.note("Puts a folder with everything in it in one .fka file: subfolders, empty folders, names and dates, and files of any kind. Photos and videos in it are compressed as always. "
                   "Use this for folders that must stay together, such as the .dra archive of a DaVinci Resolve project. Everything is checked before the file counts as done, and your folder stays as it is.")
@@ -107,8 +108,18 @@ class Make(Work):
         ttk.Label(self.body, text="(empty = next to the folder)", style="Grey.TLabel").pack(anchor="w", padx=70)
         self.foot(("Make the archive", self.start), ("Show in Explorer", self.show))
         self.keys[0].configure(style="Main.TButton")
+        self.facts = small.Facts(self.body)
+        self.bind("<Return>", lambda e: e.widget.winfo_class() != "TButton" and self.start())
         self.keys[1].configure(state="disabled")
         self.status.set("Choose a folder." if not folder else "Ready.")
+        self.fit()
+
+    def fit(self):
+        """As high as what is in it."""
+        if not self.winfo_exists():
+            return
+        self.update_idletasks()
+        self.geometry(f"{max(760, self.winfo_width())}x{self.body.winfo_reqheight()}")
 
     def choose(self):
         if d := filedialog.askdirectory(parent=self, title="Folder to archive", initialdir=self.folder.get() or None):
@@ -117,11 +128,6 @@ class Make(Work):
     def choose_out(self):
         if d := filedialog.askdirectory(parent=self, title="Save the archive in", initialdir=self.out.get() or None):
             self.out.set(os.path.normpath(d))
-
-    def working(self, on):
-        super().working(on)
-        if not on and not self.made:
-            self.keys[1].configure(state="disabled")
 
     def start(self):
         top = self.folder.get().strip().strip('"')
@@ -148,12 +154,31 @@ class Make(Work):
                 except OSError:
                     pass  # fka.exe says what is wrong with it
         self.say("whole", files, whole)
+        self.began, self.files, self.whole = time.time(), files, whole
         return self.run("archive", top, *options.pack_choices(self.values), *(["-o", out] if out else []))
 
     def on_whole(self, files, whole):
         self.doing = f"{files} file(s), {size(whole)}"
         self.bar.configure(maximum=max(1, whole))
         self.status.set(self.doing)
+
+    def on_part(self, n, read=0, made=0):
+        self.bar.configure(value=n)
+        percent = min(99, int(100 * n / max(1, self.whole)))
+        self.title(f"{percent}% {TITLE}")
+        self.facts.show(str(self.files), time.time() - self.began, min(n, self.whole), self.whole, read, made)
+        self.status.set(f"Working: {percent}%" if n < self.whole else "Everything is packed. The finished archive is checked now...")
+
+    def working(self, on):
+        super().working(on)
+        if on:
+            self.facts.pack(fill="x", before=self.stopper.master, pady=(4, 0))
+        else:
+            self.title(TITLE)
+            self.facts.pack_forget()
+        self.after_idle(self.fit)
+        if not on and not self.made:
+            self.keys[1].configure(state="disabled")
 
     def on_end(self, e):
         self.bar.configure(value=0)

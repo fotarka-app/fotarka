@@ -749,6 +749,7 @@ pub fn pack(t: &Tables, i: &Index, from: &mut (impl Read + Seek), size: u64, to:
             to.write_all(&head).and_then(|_| to.write_all(&z)).map_err(|e| format!("Can't write: {e}"))?;
             written += (HEAD + z.len()) as u64;
             done += n as u64;
+            crate::pool::set_made(done, written);
             if !step(done + ahead(&busy)) { return Err(STOPPED.to_string()) }
         }
         Ok(())
