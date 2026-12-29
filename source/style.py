@@ -92,6 +92,9 @@ def paint(window):
     window.configure(background=C["back"] if is_dark else "SystemButtonFace")
     window.update_idletasks()
     title_bar(window, is_dark)
+    if not getattr(window, "titled", False):  # Tk can give a window a new handle when it is shown: that one begins with a light title bar
+        window.titled = True
+        window.bind("<Map>", lambda e: e.widget is window and title_bar(window, C["back"] == DARK["back"]), add="+")
     todo = list(window.winfo_children())
     while todo:
         c = todo.pop()

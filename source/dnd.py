@@ -50,6 +50,12 @@ def accept_files(window, on_drop):
     return hwnd
 
 
+def still_accept(window, on_drop, before):
+    """Tk gives a window a new handle when it is shown again or gets another place: files must be accepted there too. Returns the handle now."""
+    now = int(window.wm_frame(), 16)
+    return now if now == before else accept_files(window, on_drop)
+
+
 # -- dragging files out of the window
 ole = ctypes.WinDLL("ole32")
 ole.OleInitialize.argtypes = [ctypes.c_void_p]

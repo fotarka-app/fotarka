@@ -1,5 +1,5 @@
 ﻿; Inno Setup 6 script. Build: ISCC.exe "Fotarka.iss"
-#define Version "1.6.1"
+#define Version "1.7.0"
 ; Where build.ps1 puts the finished program.
 #define Program "..\dist\Fotarka"
 [Setup]
@@ -272,7 +272,8 @@ begin
   Folder := Lowercase(ExpandConstant('{app}\_internal\'));
   RegQueryStringValue(HKCU, 'Software\Classes\Fotarka.File\shell\open\command', '', Command);
   RegQueryStringValue(HKCU, 'Software\Classes\CLSID\{B1E6C2A4-7D3F-4C58-9A21-5F0E8D6C3B72}\InprocServer32', '', Thumbs);
-  RegQueryStringValue(HKCU, 'Software\Classes\Directory\shell\Fotarka\command', '', Menu);
+  if not RegQueryStringValue(HKCU, 'Software\Classes\Directory\shell\Fotarka\shell\1\command', '', Menu) then
+    RegQueryStringValue(HKCU, 'Software\Classes\Directory\shell\Fotarka\command', '', Menu);
   if (Pos(Folder, Lowercase(Command)) > 0) or (Pos(Folder, Lowercase(Menu)) > 0) or (Pos(Folder, Lowercase(Thumbs)) > 0) then
     Exec(ExpandConstant('{app}\_internal\fotarka-open.exe'), '--unregister', '', SW_HIDE, ewWaitUntilTerminated, Code);
 end;

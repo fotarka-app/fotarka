@@ -10,7 +10,7 @@ use std::time::Instant;
 /// A line for whoever listens. If the window is gone, the work must end properly, not with a crash that leaves half a file.
 macro_rules! say { ($($a:tt)*) => {{ let _ = writeln!(std::io::stdout(), $($a)*); }} }
 
-const HELP: &str = "Fotarka 1.6.1 - packs photos and videos without losing anything
+const HELP: &str = "Fotarka 1.7.0 - packs photos and videos without losing anything
 
   fka pack    [-o folder] photos or folders...   makes photo.arw.fka files
   fka unpack  [-o folder] files or folders...    restores the exact files
@@ -21,6 +21,8 @@ const HELP: &str = "Fotarka 1.6.1 - packs photos and videos without losing anyth
   fka compare [-o folder] photos or folders...   are they packed, and does that restore exactly these photos?
   fka estimate photos or folders...              packs a few of them to see how much would be saved
   fka archive [-o folder] folders...             puts each folder with all that is in it in one file: Name.fka
+  fka add     file.fka files or folders...       puts more in such an archive
+  fka remove  file.fka paths...                  takes files or folders out of it, by their paths in the archive
   fka list    file.fka                           shows what is in such an archive (unpack restores the folder)
   fka watch   file output.trace                  records how the pixels are predicted, for the window
   fka preview file output.jpg                    saves the preview picture of a photo
@@ -33,6 +35,9 @@ Options:  --threads N  processor threads to use in all (0 = all of this computer
           --smallest   H.264 and H.265 videos: 0.1 to 0.3% smaller, but about 1.4 times slower; versions before 1.4 can open them
           --smallest-jpeg   JPEG photos: 5 to 7% smaller, but about 10 times slower; versions before 1.6 can't open them
           --only PATH  unpack: only this file or folder of an archive (can be given more than once)
+          --into PATH  add: the folder in the archive where they go
+          --replace    add: new files take the place of those with the same name
+          --leave      add: files that are in the archive already are left out
           --quick      check: only read the files with repair data, which is much faster than restoring them
           --cache X    where the cache is: beside (a folder Fotarka cache next to the files, the usual), same
                        (the same folder), or the path of one folder for everything
@@ -46,7 +51,8 @@ WebP are like that.
 
 Folders keep their name and their subfolders inside the output folder.
 
-Originals are never changed or deleted, and existing files are never overwritten.";
+Originals are never changed or deleted, and existing files are never overwritten. When an archive of a folder is
+changed, the one from before stays next to it as Name (before).fka.";
 
 const EXISTS: char = '\u{1}'; // marks the message for --skip
 const TAKEN: char = '\u{4}'; // another program just made this file: look again
@@ -117,6 +123,46 @@ fn pack_folder(t: &Tables, source: &Path, place: &Path) -> Result<(usize, usize,
     let n = fs::metadata(place).map_err(|e| format!("Can't read {}: {e}", place.display()))?.len();
     let total = all.borrow().0;
     Ok((total as usize, n as usize, place.to_path_buf()))
+}
+
+/// Files that go from an archive, or come into it. The changed archive is written next to the old one, and checked. Only then it takes its place,
+/// and the old one gets another name: nothing is deleted here.
+fn change_folder(t: &Tables, source: &Path, what: &archive::Change) -> Result<(usize, usize, PathBuf), String> {
+    let no = |e: std::io::Error| format!("Can't read this file: {e}");
+    let state = || fs::metadata(source).and_then(|m| Ok((m.len(), m.modified()?)));
+    let was = state().map_err(no)?;
+    if !is_archive(source) { return Err("This is not an archive of a folder.".into()) }
+    if let archive::Change::Add { files, .. } = what {
+        let me = fs::canonicalize(source).map_err(no)?;
+        for f in files.iter() { if me.starts_with(fs::canonicalize(f).map_err(|e| format!("Can't read {}: {e}", f.display()))?) { return Err(format!("{} can't be added: this archive itself is in it.", f.display())) } }
+    }
+    let step = |done: u64, read: u64, made: u64| { say!("part\t{}\t{done}\t{read}\t{made}", source.display()); !STOP.load(SeqCst) };
+    fotarka::video::ENOUGH.store(970, SeqCst);
+    let tmp = unfinished(source)?;
+    let text = |e: std::io::Error| format!("Can't write {}: {e}", tmp.display());
+    let mut f = fs::OpenOptions::new().read(true).write(true).create_new(true).open(&tmp).map_err(text)?;
+    let result = (|| {
+        let Some((total, all)) = archive::change(t, source, what, &mut f, &tmp, &step)? else { return Err(format!("{EXISTS}Nothing to add: all of it is in the archive already.")) };
+        if PROTECT.load(SeqCst) { repair::protect_file(&f).map_err(text)?; }
+        f.sync_all().map_err(text)?;
+        drop(f);
+        let whole = !PROTECT.load(SeqCst) || fs::File::open(&tmp).ok().and_then(|f| repair::examine_file(&f)).is_some_and(|r| r.bad == 0 && r.more == 0);
+        if !whole || !archive::verify(t, &tmp, &all, &|_| !STOP.load(SeqCst))? { return Err(format!("Can't write {}: the disk returned different data", tmp.display())) }
+        let n = fs::metadata(&tmp).map_err(text)?.len();
+        if state().map_err(no)? != was { return Err("This archive was changed by another program meanwhile. Nothing was done.".into()) }
+        if STOP.load(SeqCst) { return Err(pool::STOPPED.into()) }
+        // From here on it can't be stopped. Whatever happens, the old archive and the new one are both whole.
+        let stem = source.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+        let aside = (1..).map(|k| source.with_file_name(format!("{stem} (before{}).fka", if k > 1 { format!(" {k}") } else { String::new() }))).find(|p| !p.exists()).unwrap();
+        let moved = |a: &Path, b: &Path| { let mut r = Ok(()); for _ in 0..50 { if b.exists() { return Err(format!("{} already exists.", b.display())) } r = fs::rename(a, b); if r.is_ok() { break } std::thread::sleep(std::time::Duration::from_millis(100)) } r.map_err(|e| format!("Can't write {}: {e}. The archive is as it was.", b.display())) };
+        moved(source, &aside)?;
+        if let Err(e) = moved(&tmp, source) {
+            return Err(match moved(&aside, source) { Ok(()) => e, Err(_) => format!("The changed archive could not get its name. Your archive is whole, but is called {} now.", aside.display()) });
+        }
+        Ok((total as usize, n as usize, aside))
+    })();
+    if result.is_err() { let _ = fs::remove_file(&tmp); }
+    result
 }
 
 /// And back. The folder gets its name only when everything is in it.
@@ -708,7 +754,7 @@ fn main() {
         }
         return;
     }
-    if !["archive", "pack", "unpack", "check", "cache", "repair", "protect", "compare", "estimate", "uncache", "camera"].contains(&mode.as_str()) || args.len() < 2 {
+    if !["add", "remove", "archive", "pack", "unpack", "check", "cache", "repair", "protect", "compare", "estimate", "uncache", "camera"].contains(&mode.as_str()) || args.len() < 2 {
         say!("{HELP}");
         std::process::exit(if mode.is_empty() || mode == "--help" { 0 } else { 2 });
     }
@@ -721,6 +767,7 @@ fn main() {
     pool::set_limit(0);
     let mut i = 1;
     let mut only = Vec::new();
+    let (mut into, mut files, mut replace) = (PathBuf::new(), Vec::new(), None);
     while i < args.len() {
         if args[i] == if mode == "cache" { "--cache" } else { "-o" } && i + 1 < args.len() {
             folder = Some(PathBuf::from(&args[i + 1]));
@@ -736,6 +783,14 @@ fn main() {
             i += 1;
         } else if args[i] == "--only-list" && i + 1 < args.len() {
             match fs::read_to_string(&args[i + 1]) { Ok(text) => only.extend(text.lines().filter(|l| !l.is_empty()).map(PathBuf::from)), Err(e) => { eprintln!("Can't read the list: {e}"); std::process::exit(2) } }
+            i += 1;
+        } else if args[i] == "--into" && i + 1 < args.len() {
+            into = PathBuf::from(args[i + 1].to_string_lossy().replace('/', "\\").trim_matches('\\'));
+            i += 1;
+        } else if args[i] == "--replace" || args[i] == "--leave" {
+            replace = Some(args[i] == "--replace");
+        } else if args[i] == "--files" && i + 1 < args.len() {
+            match fs::read_to_string(&args[i + 1]) { Ok(text) => files.extend(text.lines().filter(|l| !l.is_empty()).map(PathBuf::from)), Err(e) => { eprintln!("Can't read the list: {e}"); std::process::exit(2) } }
             i += 1;
         } else if args[i] == "--no-repair" {
             PROTECT.store(false, SeqCst);
@@ -764,6 +819,11 @@ fn main() {
             let p = std::path::absolute(&args[i]).unwrap_or_else(|_| PathBuf::from(&args[i]));
             // The folder that was given keeps its own name in the output.
             let base = p.parent().unwrap_or(&p).to_path_buf();
+            if mode == "add" || mode == "remove" {
+                if list.is_empty() { list.push((p.clone(), PathBuf::from(p.file_name().unwrap_or_default()))) } else if mode == "add" { files.push(p) } else { only.push(PathBuf::from(args[i].to_string_lossy().replace('/', "\\").trim_matches('\\'))) }
+                i += 1;
+                continue;
+            }
             if mode == "archive" {
                 if p.is_dir() && p.file_name().is_some() { list.push((p.clone(), p.file_name().unwrap().into())) } else { say!("fail\t{}\tThis is not a folder.", p.display()); failed += 1 }
                 i += 1;
@@ -780,6 +840,13 @@ fn main() {
     }
     let mut seen = std::collections::HashSet::new();
     list.retain(|i| seen.insert(i.clone())); // given twice
+    if mode == "add" || mode == "remove" {
+        if list.len() != 1 || if mode == "add" { files.is_empty() } else { only.is_empty() } { eprintln!("Give one archive, and what to {mode}."); std::process::exit(2) }
+        // The same folder twice, or once more with a \ at its end.
+        for f in &mut files { *f = f.components().collect() }
+        let mut seen = std::collections::HashSet::new();
+        files.retain(|f| seen.insert(f.to_string_lossy().to_lowercase()));
+    }
     if list.is_empty() && failed == 0 { eprintln!("Nothing to do: there are no {} here.", if ["pack", "compare", "estimate"].contains(&mode.as_str()) { "photos or videos" } else if mode == "archive" { "folders" } else { ".fka files" }) }
     if lines {
         std::thread::spawn(|| {
@@ -804,7 +871,7 @@ fn main() {
     // to fill the gaps while others are read, written or finished.
     let weight = |p: &Path| {
         let size = fs::metadata(p).map_or(0, |m| m.len());
-        if mode == "archive" { return 1000 }
+        if ["add", "remove", "archive"].contains(&mode.as_str()) { return 1000 }
         if is_raw(p) || (mode != "pack" && size > 8 << 20) { 16 } else if !jpeg_name(p) { size.div_ceil(blocks::BLOCK as u64).clamp(4, 1000) as usize } else { (size as usize / 600_000).clamp(1, 16) }
     };
     let room = |threads: usize| if threads < 3 { 1 } else { threads + 32 };
@@ -817,6 +884,7 @@ fn main() {
         for _ in 0..workers {
             let (t, mode, list, folder, room, weight, busy, only) = (&t, &mode, &list, &folder, &room, &weight, &busy, &only);
             let (next, bad, sum_in, sum_out) = (&next, &bad, &sum_in, &sum_out);
+            let (files, into, replace) = (&files, &into, &replace);
             s.spawn(move || { ONLY.set(only.clone()); while !STOP.load(SeqCst) {
                 if pool::paused() { std::thread::sleep(std::time::Duration::from_millis(50)); continue }
                 let (item, load) = {
@@ -835,7 +903,11 @@ fn main() {
                 let (p, rel) = item;
                 let began = Instant::now();
                 say!("begin\t{}", p.display());
-                let work = || std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| one(t, mode, p, rel, folder.as_deref())))
+                let work = || std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match mode.as_str() {
+                    "add" => change_folder(t, p, &archive::Change::Add { files, into, replace: *replace }),
+                    "remove" => change_folder(t, p, &archive::Change::Remove(only)),
+                    _ => one(t, mode, p, rel, folder.as_deref()),
+                }))
                     .unwrap_or_else(|_| Err("Unexpected error (is there enough memory?).".into()));
                 let mut r = work();
                 if r.as_ref().is_err_and(|e| e.starts_with(TAKEN)) { r = work() } // is it the same photo?
@@ -861,6 +933,7 @@ fn main() {
                     }
                     Err(e) => {
                         let e = e.trim_start_matches([EXISTS, TAKEN]);
+                        let e = if mode == "add" { e.split_once('\t').map_or(e.into(), |(n, names)| format!("{n} of these files are in the archive already: {names}. Use --replace or --leave.")) } else { e.to_string() };
                         bad.fetch_add(1, SeqCst);
                         say!("fail\t{}\t{e}", p.display());
                     }

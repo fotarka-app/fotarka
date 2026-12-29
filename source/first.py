@@ -1,6 +1,7 @@
 """The first setup: the choices that matter most, when Fotarka is opened for the first time."""
-import os, tkinter as tk
-from tkinter import filedialog, messagebox, ttk
+import os, sys, tkinter as tk
+from tkinter import filedialog, font, messagebox, ttk
+from PIL import Image, ImageTk
 import options, style, tools, versions
 
 HALF = str(max(1, options.THREADS // 2))
@@ -18,7 +19,7 @@ class First(tk.Toplevel):
     def __init__(self, root, here, exe, values, opener, changed):
         super().__init__(root)
         self.here, self.exe, self.values, self.opener, self.changed, self.vars = here, exe, values, opener, changed, {}
-        fresh = needed()
+        fresh = self.fresh = needed()
         self.title("First setup")
         self.resizable(False, False)
         self.transient(root)
@@ -160,5 +161,72 @@ class First(tk.Toplevel):
                 wrong.append(f"The Lightroom plug-in can't be changed: {e}")
         if wrong := [x for x in wrong if x]:
             messagebox.showerror("First setup", "\n\n".join(wrong), parent=self)
+        root = self.master
         self.destroy()
         self.changed()
+        if not wrong and self.values["menu"] == "1" and (self.fresh or before["menu"] != "1"):
+            Tip(root, self.here)
+
+
+class Tip(tk.Toplevel):
+    """Shows once where Fotarka is in Explorer: a drawing of the right-click menu of a folder."""
+    MENU = ("Open", "Fotarka", "Give access to", "Properties")
+    CHOICES = ("Compress the photos and videos in it", "Archive in one file", "Check the .fka files in it")  # as in menu.rs
+
+    def __init__(self, root, here):
+        super().__init__(root)
+        self.title("Tip")
+        self.resizable(False, False)
+        self.transient(root)
+        body = ttk.Frame(self, padding=(20, 14))
+        body.pack()
+        ttk.Label(body, text="You can start Fotarka from Explorer", font=("Segoe UI", 14)).pack(anchor="w")
+        text = "Right-click photos, videos or a folder, and choose Fotarka."
+        if sys.getwindowsversion().build >= 22000:
+            text += '\nIn Windows 11, click "Show more options" first, or hold Shift while you right-click.'
+        ttk.Label(body, text=text, justify="left").pack(anchor="w", pady=(4, 10))
+        self.icon = ImageTk.PhotoImage(Image.open(os.path.join(here, "app.ico")).convert("RGBA").resize((self.row(20),) * 2, Image.LANCZOS), master=self)
+        self.picture = tk.Canvas(body, highlightthickness=0, borderwidth=0)
+        self.picture.access_name = f"Drawing: the right-click menu of a folder. Fotarka opens to: {', '.join(self.CHOICES)}"
+        self.picture.pack()
+        self.recolour()
+        ttk.Label(body, text="You can also double-click a .fka file, or drop files on the window of Fotarka.", style="Grey.TLabel").pack(anchor="w", pady=(10, 0))
+        ok = ttk.Button(body, text="OK", command=self.destroy)
+        ok.pack(anchor="e", pady=(12, 0))
+        self.bind("<Return>", lambda e: self.destroy())
+        style.near(self, root)
+        ok.focus_set()
+
+    def row(self, n):
+        """Sizes follow the letters, which are larger on a screen with large text."""
+        return round(n * font.nametofont("TkDefaultFont", self).metrics("linespace") / 15)
+
+    def recolour(self):
+        c, C, u, letters = self.picture, style.C, self.row, font.nametofont("TkDefaultFont", self)
+        c.delete("all")
+        c.configure(background=C["back"] if C["back"] == style.DARK["back"] else "SystemButtonFace")
+        # the folder that was clicked
+        c.create_polygon(u(8), u(10), u(26), u(10), u(31), u(16), u(56), u(16), u(56), u(50), u(8), u(50), fill="#d9a62e")
+        c.create_rectangle(u(8), u(21), u(56), u(50), fill="#f5cd62", width=0)
+        name = c.create_text(u(32), u(62), text="Holiday", fill="#ffffff", font=letters)
+        x1, y1, x2, y2 = c.bbox(name)
+        c.tag_lower(c.create_rectangle(x1 - u(4), y1 - u(1), x2 + u(4), y2 + u(1), fill=C["choice"], width=0), name)
+        # its menu, and the one that opens from it
+        high, x, y = u(26), u(76), u(24)
+        wide, more = (max(letters.measure(t) for t in texts) + u(70) for texts in (self.MENU, self.CHOICES))
+        self.menu(x, y, wide, high, self.MENU, 1, True)
+        self.menu(x + wide - u(2), y + high, more, high, self.CHOICES, None, False)
+        c.create_rectangle(x + u(2), y + high + u(1), x + wide - u(4), y + 2 * high + u(5), outline="#e5383b", width=max(2, u(2)))
+        c.configure(width=x + wide + more + u(4), height=y + len(self.MENU) * high + u(12))
+
+    def menu(self, x, y, wide, high, texts, chosen, first):
+        c, C, u = self.picture, style.C, self.row
+        c.create_rectangle(x, y, x + wide, y + len(texts) * high + u(6), fill=C["field"], outline=C["line"])
+        for n, text in enumerate(texts):
+            top = y + u(3) + n * high
+            if n == chosen:
+                c.create_rectangle(x + u(3), top, x + wide - u(3), top + high, fill=C["over"], width=0)
+                c.create_line(x + wide - u(16), top + high / 2 - u(4), x + wide - u(12), top + high / 2, x + wide - u(16), top + high / 2 + u(4), fill=C["text"], width=max(1, u(1)))
+            if n == chosen or not first:
+                c.create_image(x + u(18), top + high / 2, image=self.icon)
+            c.create_text(x + u(38), top + high / 2, text=text, anchor="w", fill=C["text"], font=font.nametofont("TkDefaultFont", self))

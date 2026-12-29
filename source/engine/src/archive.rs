@@ -90,7 +90,7 @@ fn look(top: &Path) -> Result<Vec<(PathBuf, Entry)>, String> {
         let folder = fs::metadata(&p).map_err(no)?.is_dir();
         let path: Vec<u16> = p.strip_prefix(top).unwrap().as_os_str().encode_wide().collect();
         let e = Entry { kind: if folder { FOLDER } else { PLAIN }, attributes: m.file_attributes() & 0x2027, created: m.creation_time(), modified: m.last_write_time(), size: if folder { 0 } else { m.len() }, hash: [0; 32], at: 0, len: 0, skip: 0, sum: [0; 32], path };
-        if !e.safe() { return Err(format!("The name of {} can't be kept in an archive.", p.display())) }
+        if !e.path.is_empty() && !e.safe() { return Err(format!("The name of {} can't be kept in an archive.", p.display())) }
         all.push((p.clone(), e));
         if folder { for i in fs::read_dir(&p).map_err(no)? { todo.push(i.map_err(no)?.path()) } }
         if stopped() { return Err(STOPPED.into()) }
@@ -150,14 +150,26 @@ fn changed(p: &Path) -> String { format!("{} was changed while the archive was m
 
 /// Packs the folder. Returns the bytes of all its files, and the list. `step` hears how many of these bytes are done.
 pub fn pack(t: &Tables, top: &Path, f: &mut File, target: &Path, step: &dyn Fn(u64, u64, u64) -> bool) -> Result<(u64, Vec<Entry>), String> {
-    let mut all = look(top)?;
+    let gone = || format!("Files came or went in {} while the archive was made. Close the programs that use this folder, then try again.", top.display());
+    build(t, look(top)?, None, &|| look(top), &gone, f, target, step)
+}
+
+type Look = Vec<(PathBuf, Entry)>;
+
+/// Writes an archive of `all`. What has a place already is in the archive `old`, and is copied from there as it is packed.
+/// `again` looks at the new files once more, to see that nothing has changed.
+#[allow(clippy::too_many_arguments)]
+fn build(t: &Tables, mut all: Look, mut old: Option<&mut Healed>, again: &dyn Fn() -> Result<Look, String>, gone: &dyn Fn() -> String, f: &mut File, target: &Path, step: &dyn Fn(u64, u64, u64) -> bool) -> Result<(u64, Vec<Entry>), String> {
+    let kept: Vec<usize> = (0..all.len()).filter(|k| all[*k].1.at > 0).collect();
+    let fresh: Vec<usize> = (0..all.len()).filter(|k| !all[*k].0.as_os_str().is_empty()).collect();
     let total: u64 = all.iter().map(|e| e.1.size).sum();
     // Files that are there twice are kept once.
     let mut sizes: HashMap<u64, Vec<usize>> = HashMap::new();
     for (k, (_, e)) in all.iter().enumerate() { if e.kind != FOLDER && e.size > 0 { sizes.entry(e.size).or_default().push(k) } }
     let twice: Vec<usize> = sizes.into_values().filter(|v| v.len() > 1).flatten().collect();
+    let (known, twice): (Vec<usize>, Vec<usize>) = twice.into_iter().partition(|k| all[*k].1.at > 0);
     let next = AtomicUsize::new(0);
-    let sums: Mutex<HashMap<usize, [u8; 32]>> = Mutex::new(HashMap::new());
+    let sums: Mutex<HashMap<usize, [u8; 32]>> = Mutex::new(known.into_iter().map(|k| (k, all[k].1.hash)).collect());
     let trouble = Mutex::new(None);
     std::thread::scope(|s| for _ in 0..4.min(twice.len()) { s.spawn(|| while let Some(&k) = twice.get(next.fetch_add(1, SeqCst)) {
         match checksum(&all[k].0) { Ok(h) => { sums.lock().unwrap().insert(k, h); } Err(e) => { *trouble.lock().unwrap() = Some(format!("Can't read {}: {e}", all[k].0.display())); break } }
@@ -167,13 +179,32 @@ pub fn pack(t: &Tables, top: &Path, f: &mut File, target: &Path, step: &dyn Fn(u
     let sums = sums.into_inner().unwrap();
     let mut first: HashMap<[u8; 32], usize> = HashMap::new();
     let mut copy_of: HashMap<usize, usize> = HashMap::new();
-    for k in 0..all.len() { if let Some(h) = sums.get(&k) { let o = *first.entry(*h).or_insert(k); if o != k { copy_of.insert(k, o); } } }
+    for k in kept.iter().copied().chain((0..all.len()).filter(|k| all[*k].1.at == 0)) { if let Some(h) = sums.get(&k) { let o = *first.entry(*h).or_insert(k); if o != k { copy_of.insert(k, o); } } }
 
     let head = format::blocks_header(Kind::Archive, NOTE, total, &[0; 32]);
     let mut pen = Pen { f, at: 0, target };
     pen.put(&head)?;
     let (done, made) = (AtomicU64::new(0), AtomicU64::new(0)); // read, and what became of it
     let tell = || { let d = done.load(SeqCst); step(d, d, made.load(SeqCst)) };
+    // What stays: every byte is compared with its checksum on the way.
+    for &k in kept.iter().filter(|k| !copy_of.contains_key(k)) {
+        let z = old.as_deref_mut().ok_or(DAMAGED)?;
+        let (from, begin) = (all[k].1.clone(), pen.at);
+        let mut e = from.clone();
+        e.at = pen.at + BEFORE.len() as u64 + 4 + e.write().len() as u64 + 8;
+        for round in 0.. {
+            pen.go(begin)?;
+            pen.line(&e)?;
+            if copy(z, &from, &mut pen, &|n| { let d = done.load(SeqCst) + n / COPY; step(d, d, made.load(SeqCst) + n) })? { break }
+            if round > 0 || !z.heal() { return Err(format!("This archive is damaged at {}, so nothing was changed. Try to repair it first.", e.path().display())) }
+        }
+        pen.f.set_len(pen.at).map_err(|x| pen.no(x))?;
+        done.fetch_add(e.len / COPY, SeqCst);
+        made.fetch_add(e.len, SeqCst);
+        all[k].1 = e;
+    }
+    // Nothing to pack for these: folders, copies, and what is there now.
+    let there: Vec<bool> = (0..all.len()).map(|k| all[k].1.kind == FOLDER || all[k].1.at > 0 || copy_of.contains_key(&k)).collect();
     let mut k = 0;
     while k < all.len() {
         if stopped() || !tell() { return Err(STOPPED.into()) }
@@ -181,7 +212,7 @@ pub fn pack(t: &Tables, top: &Path, f: &mut File, target: &Path, step: &dyn Fn(u
         let (mut end, mut bytes, mut count) = (k, 0, 0);
         while end < all.len() && count < 256 {
             let (p, e) = &all[end];
-            if e.kind != FOLDER && !copy_of.contains_key(&end) {
+            if !there[end] {
                 if long(p, e.size) || bytes > 0 && bytes + e.size > TOGETHER { break }
                 bytes += e.size;
                 count += 1;
@@ -191,7 +222,7 @@ pub fn pack(t: &Tables, top: &Path, f: &mut File, target: &Path, step: &dyn Fn(u
         let next = AtomicUsize::new(k);
         let ready: Mutex<HashMap<usize, Result<(Option<Vec<u8>>, Vec<u8>, [u8; 32]), String>>> = Mutex::new(HashMap::new());
         let left = AtomicUsize::new(count.min(pool::limit() + 2));
-        let (list, copies) = (&all, &copy_of);
+        let (list, there) = (&all, &there);
         let r = std::thread::scope(|s| {
             for _ in 0..left.load(SeqCst) {
                 s.spawn(|| {
@@ -199,7 +230,7 @@ pub fn pack(t: &Tables, top: &Path, f: &mut File, target: &Path, step: &dyn Fn(u
                         let i = next.fetch_add(1, SeqCst);
                         if i >= end || stopped() { break }
                         let (p, e) = &list[i];
-                        if e.kind == FOLDER || copies.contains_key(&i) { continue }
+                        if there[i] { continue }
                         let r = fs::read(p).map_err(|e| format!("Can't read {}: {e}", p.display())).and_then(|d| {
                             if d.len() as u64 != e.size || !same_as(p, e) { return Err(changed(p)) }
                             let hash = pool::work(|| sha256(&d));
@@ -230,12 +261,12 @@ pub fn pack(t: &Tables, top: &Path, f: &mut File, target: &Path, step: &dyn Fn(u
                 let e = e.clone();
                 pen.line(&e)?;
                 pen.put(d)?;
-            } else if all[i].1.kind != FOLDER && !copy_of.contains_key(&i) { return Err(format!("Can't read {}", all[i].0.display())) }
+            } else if !there[i] { return Err(format!("Can't read {}", all[i].0.display())) }
         }
         k = end;
         if k < all.len() {
             let (p, e) = &all[k];
-            if e.kind != FOLDER && !copy_of.contains_key(&k) && long(p, e.size) {
+            if !there[k] && long(p, e.size) {
                 let (before, was) = (done.load(SeqCst), made.load(SeqCst));
                 pool::set_made(0, 0);
                 let e = large(t, p, e, &mut pen, &|n| { let (a, b) = pool::made(); step(before + n, before + a, was + b) })?;
@@ -249,7 +280,7 @@ pub fn pack(t: &Tables, top: &Path, f: &mut File, target: &Path, step: &dyn Fn(u
     // Copies and folders have only a line.
     for k in 0..all.len() {
         if let Some(&o) = copy_of.get(&k) {
-            if sums[&o] != all[o].1.hash { return Err(changed(&all[o].0)) }
+            if sums[&o] != all[o].1.hash || all[o].1.at == 0 { return Err(changed(&all[o].0)) }
             let o = all[o].1.clone();
             let e = &mut all[k].1;
             (e.kind, e.hash, e.at, e.len, e.skip, e.sum) = (o.kind, o.hash, o.at, o.len, o.skip, o.sum);
@@ -265,9 +296,9 @@ pub fn pack(t: &Tables, top: &Path, f: &mut File, target: &Path, step: &dyn Fn(u
     pen.put(&z)?;
     pen.put(&[&at.to_le_bytes()[..], &(z.len() as u64).to_le_bytes(), &(text.len() as u64 | how << 56).to_le_bytes(), &(list.len() as u64).to_le_bytes(), &hash, END].concat())?;
     // The folder must still be as it was at the start, or the archive would be a mix of two moments.
-    let now = look(top)?;
-    if now.len() != all.len() { return Err(format!("Files came or went in {} while the archive was made. Close the programs that use this folder, then try again.", top.display())) }
-    for (a, b) in now.iter().zip(&all) { if a.1.path != b.1.path || a.1.kind.min(1) != b.1.kind.min(1) || a.1.kind != FOLDER && (a.1.size, a.1.modified) != (b.1.size, b.1.modified) { return Err(changed(&a.0)) } }
+    let now = again()?;
+    if now.len() != fresh.len() { return Err(gone()) }
+    for (a, b) in now.iter().zip(fresh.iter().map(|k| &all[*k])) { if a.1.path != b.1.path || a.1.kind.min(1) != b.1.kind.min(1) || a.1.kind != FOLDER && (a.1.size, a.1.modified) != (b.1.size, b.1.modified) { return Err(changed(&a.0)) } }
     pen.go(0)?;
     pen.put(&format::blocks_header(Kind::Archive, NOTE, total, &hash))?;
     pen.f.seek(SeekFrom::End(0)).map_err(|e| pen.no(e))?;
@@ -319,6 +350,99 @@ fn large(t: &Tables, p: &Path, e: &Entry, pen: &mut Pen, step: &dyn Fn(u64) -> b
 }
 
 /// The list of an archive. If its end is damaged, the lines in front of the files give the same.
+/// Copying goes this much faster than packing: for the time that is left.
+pub const COPY: u64 = 50;
+
+/// One file from archive to archive. False: it is damaged.
+fn copy(z: &mut Healed, e: &Entry, pen: &mut Pen, step: &dyn Fn(u64) -> bool) -> Result<bool, String> {
+    let (mut left, mut h, mut part, mut skip) = (e.len, Sha256::new(), vec![0u8; (4 << 20).min(e.len.max(1)) as usize], e.skip as usize);
+    if z.seek(SeekFrom::Start(e.at)).is_err() { return Ok(false) }
+    while left > 0 {
+        if stopped() || !step(e.len - left) { return Err(STOPPED.into()) }
+        let n = left.min(part.len() as u64) as usize;
+        if z.read_exact(&mut part[..n]).is_err() { return Ok(false) }
+        if left == e.len && e.kind == PACKED && !format::info(&part[..n.min(400)], e.len).is_ok_and(|i| i.hash == e.hash && i.size == e.size) { return Ok(false) }
+        let head = skip.min(n);
+        skip -= head;
+        h.update(&part[head..n]);
+        pen.put(&part[..n])?;
+        left -= n as u64;
+    }
+    Ok(h.finish() == e.sum)
+}
+
+/// What to change in an archive.
+pub enum Change<'a> { /** These go, and all that is in them. */ Remove(&'a [PathBuf]), /** These come into the folder `into`. What is there already: Some(true) takes its place, Some(false) is left out, None is an error. */ Add { files: &'a [PathBuf], into: &'a Path, replace: Option<bool> } }
+
+/// Begins the message when files are in the archive already.
+pub const THERE: char = '\u{1}';
+
+/// Writes the changed archive to `f`. The old one is only read. `None`: there is nothing to change.
+pub fn change(t: &Tables, path: &Path, what: &Change, f: &mut File, target: &Path, step: &dyn Fn(u64, u64, u64) -> bool) -> Result<Option<(u64, Vec<Entry>)>, String> {
+    let mut z = Healed::open(path).map_err(|e| format!("Can't read {}: {e}", path.display()))?;
+    let n = z.size();
+    let mut old = match list(t, &mut z, n) { Ok(l) => l, Err(e) => { if !z.heal() { return Err(e) } let n = z.size(); list(t, &mut z, n)? } };
+    let lower = |p: &Path| p.to_string_lossy().to_lowercase();
+    let (mut new, mut roots): (Look, Vec<(&PathBuf, Vec<u16>)>) = (Vec::new(), Vec::new());
+    match what {
+        Change::Remove(gone) => {
+            let gone: Vec<(String, &PathBuf)> = gone.iter().map(|p| (lower(p), p)).collect();
+            if let Some(g) = gone.iter().find(|g| g.0.is_empty() || !old.iter().any(|e| lower(&e.path()) == g.0)) { return Err(format!("{} is not in this archive.", g.1.display())) }
+            old.retain(|e| { let p = lower(&e.path()); !gone.iter().any(|(g, _)| p == *g || p.strip_prefix(g.as_str()).is_some_and(|r| r.starts_with('\\'))) });
+            if old.len() < 2 { return Err("This would leave nothing in the archive. Delete the .fka file itself instead.".into()) }
+        }
+        Change::Add { files, into, replace } => {
+            // The names that are there: small letters -> as it is written, and is it a folder?
+            let mut names: HashMap<String, (Vec<u16>, bool)> = old.iter().map(|e| (lower(&e.path()), (e.path.clone(), e.kind == FOLDER))).collect();
+            let Some((base, true)) = names.get(&lower(into)).cloned() else { return Err(format!("There is no folder {} in this archive.", into.display())) };
+            let join = |a: &[u16], b: &[u16]| { let mut p = a.to_vec(); if !p.is_empty() && !b.is_empty() { p.push(92) } p.extend(b); p };
+            let mut clash = Vec::new();
+            for r in files.iter() {
+                if fs::symlink_metadata(r).is_ok_and(|m| m.file_type().is_symlink()) { return Err(format!("{} is a link to another place. An archive can't keep links: add the real file or folder.", r.display())) }
+                let Some(name) = r.file_name() else { return Err("A whole drive can't be added.".into()) };
+                let root = join(&base, &name.encode_wide().collect::<Vec<_>>());
+                for (p, mut e) in look(r)? {
+                    // A folder that is there already keeps the way its name is written, and its date.
+                    let whole: PathBuf = std::ffi::OsString::from_wide(&join(&root, &e.path)).into();
+                    let up = names[&lower(whole.parent().unwrap_or(Path::new("")))].0.clone();
+                    e.path = join(&up, &whole.file_name().unwrap_or_default().encode_wide().collect::<Vec<_>>());
+                    if !e.safe() { return Err(format!("The name of {} can't be kept in an archive.", p.display())) }
+                    let key = lower(&whole);
+                    match names.get(&key) {
+                        Some((_, folder)) if *folder != (e.kind == FOLDER) => return Err(format!("{} is a file in one place and a folder in the other. Give one of them another name.", e.path().display())),
+                        Some((_, true)) => continue,
+                        Some((_, false)) => {
+                            clash.push(e.path().display().to_string());
+                            if *replace != Some(true) { continue }
+                            old.retain(|o| lower(&o.path()) != key);
+                            if new.iter().any(|(_, n)| lower(&n.path()) == key) { return Err(format!("Two of these files have the same name: {}", e.path().display())) }
+                        }
+                        None => { names.insert(key, (e.path.clone(), e.kind == FOLDER)); }
+                    }
+                    new.push((p, e));
+                }
+                roots.push((r, root));
+            }
+            if !clash.is_empty() && replace.is_none() { return Err(format!("{THERE}{}\t{}", clash.len(), clash[..clash.len().min(5)].join("; "))) }
+            if new.is_empty() { return Ok(None) }
+        }
+    }
+    let need = old.iter().map(|e| e.len).sum::<u64>() + new.iter().map(|e| e.1.size).sum::<u64>();
+    let need = need + need / 40 + (8 << 20);
+    if let Some(free) = space(target).filter(|f| *f < need) { return Err(format!("There is not enough room: the changed archive is written next to the old one first. Up to {:.1} GB are needed, and {:.1} GB are free.", need as f64 / 1e9, free as f64 / 1e9)) }
+    let mut all: Look = old.into_iter().map(|e| (PathBuf::new(), e)).chain(new).collect();
+    all.sort_by(|a, b| a.1.path.split(|c| *c == 92).cmp(b.1.path.split(|c| *c == 92)));
+    let before: Look = all.iter().filter(|a| !a.0.as_os_str().is_empty()).cloned().collect();
+    // Everything that came with the added folders must still be there, and nothing else.
+    let count: Vec<usize> = roots.iter().map(|r| look(r.0).map(|l| l.len())).collect::<Result<_, _>>()?;
+    let again = || {
+        for (r, n) in roots.iter().zip(&count) { if look(r.0)?.len() != *n { return Err(changed(r.0)) } }
+        before.iter().map(|(p, e)| { let m = fs::symlink_metadata(p).map_err(|_| changed(p))?; Ok((p.clone(), Entry { size: if e.kind == FOLDER { 0 } else { m.len() }, modified: m.last_write_time(), ..e.clone() })) }).collect()
+    };
+    build(t, all, Some(&mut z), &again, &|| "Files came or went while they were added. Try again.".into(), f, target, step).map(Some)
+}
+
+/// The list of all files.
 pub fn list(t: &Tables, z: &mut (impl Read + Seek), total: u64) -> Result<Vec<Entry>, String> {
     let mut start = Vec::new();
     z.seek(SeekFrom::Start(0)).and_then(|_| Read::by_ref(z).take(400).read_to_end(&mut start)).map_err(|e| format!("Can't read this file: {e}"))?;

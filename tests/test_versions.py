@@ -21,7 +21,7 @@ def wipe(key):
         pass
 
 
-options.COMMAND, options.MENU, options.SERVER, options.RUN, versions.UNINSTALL = (rf"{KEY}\{n}" for n in ("command", "menu", "server", "run", "uninstall"))
+options.COMMAND, options.MENU, options.OLD_MENU, options.SERVER, options.RUN, versions.UNINSTALL = (rf"{KEY}\{n}" for n in ("command", "menu", "old menu", "server", "run", "uninstall"))
 versions.USER, versions.MACHINE = (HKCU, rf"{KEY}\user"), (HKCU, rf"{KEY}\machine")
 for place in (versions.USER, versions.MACHINE):
     winreg.CreateKey(*place).Close()
@@ -51,7 +51,7 @@ def register(*args):
     """What fotarka-open.exe would do, below our own key."""
     ran.append(args)
     if args[1] == "--register":
-        wipe(options.COMMAND), wipe(options.MENU), wipe(options.SERVER)
+        wipe(options.COMMAND), wipe(options.MENU), wipe(options.OLD_MENU), wipe(options.SERVER)
         v = dict(l.rstrip("\n").split("=", 1) for l in open(options.FILE, encoding="utf-8"))
         if v["viewer"] != "off":
             put(options.COMMAND, f'"{args[0]}" "%1"')
@@ -60,7 +60,7 @@ def register(*args):
         if v["thumbnails"] == "1":
             put(options.SERVER, os.path.join(os.path.dirname(args[0]), "fotarka_thumbs.dll"))
     elif args[1] == "--unregister":
-        wipe(options.COMMAND), wipe(options.MENU), wipe(options.SERVER)
+        wipe(options.COMMAND), wipe(options.MENU), wipe(options.OLD_MENU), wipe(options.SERVER)
     elif args[1] == "--startup":
         put(options.RUN, f'"{args[0]}"' if args[2] == "on" else "", "Fotarka drag")
     return 0
@@ -91,6 +91,9 @@ try:
     check("a folder that isn't there is refused", len(warned) == 1 and f.winfo_exists() and first.needed(), warned)
     f.vars["out"].set(WORK)
     f.apply()
+    tips = lambda: [w for w in root.winfo_children() if isinstance(w, first.Tip)]
+    check("then the tip about the right-click menu", len(tips()) == 1, tips())
+    [w.destroy() for w in tips()]
     now = options.load(me)
     check("the choices are saved", (now["out"], now["take_video"], now["threads"], now["remember"]) == (WORK, "0", "1", "1"), now)
     check("only the right-click menu is set up too, if that is chosen", now["viewer"] == "off" and now["thumbnails"] == "0" and options.used_opener() == me, (now["viewer"], ran))
@@ -101,7 +104,7 @@ try:
     f = first.First(root, SOURCE, "Fotarka.exe", values, me, lambda: None)
     before = dict(values)
     f.apply()
-    check("opened again, it shows what is set, and saving that changes nothing", {k: v for k, v in values.items() if k != "threads"} == {k: v for k, v in before.items() if k != "threads"} and not ran, (ran, {k: (before[k], values[k]) for k in values if before[k] != values[k]}))
+    check("opened again, it shows what is set, and saving that changes nothing", not tips() and {k: v for k, v in values.items() if k != "threads"} == {k: v for k, v in before.items() if k != "threads"} and not ran, (ran, {k: (before[k], values[k]) for k in values if before[k] != values[k]}))
 
     # -- two versions
     values.update(viewer="default", thumbnails="1", menu="1")

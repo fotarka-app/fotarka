@@ -9,7 +9,7 @@ EXE = os.path.join(HERE, "fka.exe")
 DRAGGER = os.path.join(HERE, "fotarka-drag.exe")
 OPENER = os.path.join(HERE, "fotarka-open.exe")
 HIDE = subprocess.CREATE_NO_WINDOW
-TITLE = "Fotarka 1.6.1"
+TITLE = "Fotarka 1.7.0"
 PHOTOS = (*options.RAWS, *options.KINDS["take_jpeg"], *options.KINDS["take_other"])
 VIDEOS = options.KINDS["take_video"]
 DOWNLOADS = "https://github.com/fotarka-app/fotarka/releases/latest"
@@ -157,7 +157,7 @@ class App:
                              ("Estimate the savings...", self.estimate), ("Statistics...", lambda: tools.Statistics(root)), ("Test with your own photos...", self.trial), None,
                              ("Repair damaged .fka files", lambda: self.begin("repair")), ("Add repair data to older files", lambda: self.begin("protect")), ("Rename .arwz files to .fka...", self.rename), None,
                              ("Schedule and watched folders...", lambda: tools.Schedule(root, self.set)), ("Lightroom plug-in...", lambda: tools.Lightroom(root, HERE, jobs.command()[0])), None,
-                             ("First setup...", self.first_setup), ("Versions and Windows...", lambda: versions.Versions(root, HERE, self.set, self.options_changed)),
+                             ("First setup...", self.first_setup), ("Tip: the right-click menu...", lambda: first.Tip(root, HERE)), ("Versions and Windows...", lambda: versions.Versions(root, HERE, self.set, self.options_changed)),
                              ("Look for a new version...", self.new_version)):
             menu.add_separator() if item is None else menu.add_command(label=item[0], command=item[1])
         more.configure(menu=menu)
@@ -248,7 +248,7 @@ class App:
         line.live = True  # screen readers say what changes here
         line.pack(anchor="w", pady=(4, 0))
         self.options_changed()
-        dnd.accept_files(root, self.dropped.put)
+        self.hwnd = None
         options.drag_helper(self.set, OPENER)
         self.poll()
 
@@ -1111,6 +1111,7 @@ class App:
     def poll(self):
         """Whatever goes wrong here, the next look comes: otherwise the window would stand still for ever."""
         try:
+            self.hwnd = dnd.still_accept(self.root, self.dropped.put, self.hwnd)
             while not self.dropped.empty():
                 paths = self.dropped.get()
                 if not self.dragging:  # not our own files

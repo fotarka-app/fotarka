@@ -104,5 +104,17 @@ words = [c["text"] for c in w.body.winfo_children() if c.winfo_class() == "TLabe
 check("the first window says what the program does", any("smaller without losing anything" in t for t in words), words)
 w.destroy()
 
+# -- the tip after it
+w = first.Tip(root, SOURCE)
+root.update()
+c = w.picture
+words = [c.itemcget(i, "text") for i in c.find_all() if c.type(i) == "text"]
+menu = open(os.path.join(SOURCE, "engine", "src", "bin", "fotarka-open", "menu.rs"), encoding="utf-8").read()
+check("the tip shows the menu as it really is", "Fotarka" in words and all(t in words and f'"{t}"' in menu for t in first.Tip.CHOICES), words)
+x1, y1, x2, y2 = c.bbox("all")
+check("all of the drawing fits", x1 >= -1 and y1 >= -1 and x2 <= c.winfo_width() + 1 and y2 <= c.winfo_height() + 1, (c.bbox("all"), c.winfo_width(), c.winfo_height()))
+w.event_generate("<Escape>"), root.update()
+w.winfo_exists() and w.destroy()
+
 root.destroy()
 done()

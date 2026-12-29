@@ -40,7 +40,8 @@ FOLDER = os.environ.get("FOTARKA_SETTINGS") or own_folder()
 FILE = os.path.join(FOLDER, "settings.txt")
 COMMAND = r"Software\Classes\Fotarka.File\shell\open\command"
 SERVER = r"Software\Classes\CLSID\{B1E6C2A4-7D3F-4C58-9A21-5F0E8D6C3B72}\InprocServer32"
-MENU = r"Software\Classes\Directory\shell\Fotarka\command"
+MENU = r"Software\Classes\Directory\shell\Fotarka\shell\1\command"
+OLD_MENU = r"Software\Classes\Directory\shell\Fotarka\command"  # before 1.7
 CACHE = "Fotarka cache"  # the folder next to packed files with restored copies
 CACHE_NAMES = (CACHE.lower(), "arwz cache")  # the second one before 1.0: where it exists it stays in use
 RUN = r"Software\Microsoft\Windows\CurrentVersion\Run"
@@ -78,7 +79,7 @@ def ours(key, program, name=None):
 
 def used_opener():
     """The fotarka-open.exe that Windows uses now, of this or of another version. Nothing if none is set up, or if it is gone."""
-    for key in (COMMAND, MENU, SERVER):
+    for key in (COMMAND, MENU, OLD_MENU, SERVER):
         try:
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as k:
                 text = winreg.QueryValueEx(k, None)[0]

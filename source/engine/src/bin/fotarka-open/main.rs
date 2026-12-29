@@ -222,10 +222,6 @@ fn register(s: &Settings) -> Result<(), String> {
     if s.viewer != "off" {
         set(&format!("{class}\\shell"), "open")?;
         set(&format!("{class}\\shell\\open\\command"), &format!("\"{exe}\" \"%1\""))?;
-        for (key, text, option) in [("full", "Open the full RAW photo", "--full"), ("quick", "Open a quick preview", "--quick")] {
-            set(&format!("{class}\\shell\\{key}"), text)?;
-            set(&format!("{class}\\shell\\{key}\\command"), &format!("\"{exe}\" {option} \"%1\""))?;
-        }
     }
     if s.thumbnails {
         let server = format!("Software\\Classes\\CLSID\\{THUMBNAILS}");
@@ -234,21 +230,12 @@ fn register(s: &Settings) -> Result<(), String> {
         set_name(&format!("{server}\\InprocServer32"), Some("ThreadingModel"), "Both")?;
         set(&format!("{class}\\ShellEx\\{THUMBNAIL_KIND}"), THUMBNAILS)?;
     }
-    if s.menu {
-        for (key, text) in [("check", "Check the integrity"), ("repair", "Repair damage")] {
-            set(&format!("{class}\\shell\\{key}"), text)?;
-            set_name(&format!("{class}\\shell\\{key}"), Some("MultiSelectModel"), "Player")?;
-            set(&format!("{class}\\shell\\{key}\\command"), &format!("\"{exe}\" --menu {key} \"%1\""))?;
-        }
-    }
-    set(&format!("{class}\\shell\\restore"), "Restore the original here")?;
-    // Windows itself gives "Open" no icon.
+    // The choices for a .fka file, in a menu of their own.
     let icon = me.parent().and_then(|p| p.parent()).map(|p| p.join("Fotarka.exe")).filter(|p| p.exists()).unwrap_or_else(|| me.clone()).display().to_string();
-    let mut own = vec!["restore"];
-    if s.viewer != "off" { own.extend(["full", "quick"]) }
-    if s.menu { own.extend(["check", "repair"]) }
-    for key in own { set_name(&format!("{class}\\shell\\{key}"), Some("Icon"), &icon)? }
-    set(&format!("{class}\\shell\\restore\\command"), &format!("\"{}\" unpack \"%1\"", packer.display()))?;
+    let mut own = vec![("Restore the original here", format!("\"{}\" unpack \"%1\"", packer.display()))];
+    if s.viewer != "off" { for (text, option) in [("Open the full RAW photo", "--full"), ("Open a quick preview", "--quick")] { own.push((text, format!("\"{exe}\" {option} \"%1\""))) } }
+    if s.menu { for (text, mode) in [("Check the integrity", "check"), ("Repair damage", "repair")] { own.push((text, format!("\"{exe}\" --menu {mode} \"%1\""))) } }
+    menu::submenu(&format!("{class}\\shell\\Fotarka"), &icon, &own)?;
     for e in PACKED { set(&format!("Software\\Classes\\.{e}"), TYPE)?; }
     unsafe { SHChangeNotify(0x0800_0000, 0, std::ptr::null(), std::ptr::null()) }
     Ok(())

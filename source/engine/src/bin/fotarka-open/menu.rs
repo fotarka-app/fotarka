@@ -18,20 +18,35 @@ const OLD_NAME: &str = "ARWPacker"; // before 1.0: the menu would have everythin
 
 fn keys(name: &str) -> impl Iterator<Item = String> + '_ {
     RAWS.iter().chain(&JPEGS).chain(&PICTURES).chain(&VIDEOS).map(move |e| format!("Software\\Classes\\SystemFileAssociations\\.{e}\\shell\\{name}"))
-        .chain(["", ".Archive", ".Check"].iter().map(move |k| format!("Software\\Classes\\Directory\\shell\\{name}{k}")))
+        .chain(["", ".Archive", ".Check"].iter() // the last two only before 1.7
+        .map(move |k| format!("Software\\Classes\\Directory\\shell\\{name}{k}")))
 }
 
 pub fn register() -> Result<(), String> {
     let me = std::env::current_exe().map_err(|e| e.to_string())?;
     let app = me.parent().and_then(|p| p.parent()).map(|p| p.join("Fotarka.exe")).filter(|p| p.exists()).unwrap_or_else(|| me.clone());
     remove(OLD_NAME);
-    for k in keys(NAME) {
-        let (text, mode) = if k.ends_with(".Check") { ("Check .fka files with Fotarka", "check") } else if k.ends_with(".Archive") { ("Archive in one file with Fotarka", "archive") } else { ("Compress with Fotarka", "pack") };
-        set(&k, text)?;
-        set_name(&k, Some("Icon"), &app.display().to_string())?;
-        set_name(&k, Some("MultiSelectModel"), "Player")?;
-        set(&format!("{k}\\command"), &format!("\"{}\" --menu {} \"%1\"", me.display(), mode))?;
-    }
+    let icon = app.display().to_string();
+    let command = |mode: &str| format!("\"{}\" --menu {mode} \"%1\"", me.display());
+    for k in keys(NAME).filter(|k| k.contains("SystemFileAssociations")) { entry(&k, "Compress with Fotarka", &icon, &command("pack"))? }
+    let folder = format!("Software\\Classes\\Directory\\shell\\{NAME}");
+    submenu(&folder, &icon, &[("Compress the photos and videos in it", command("pack")), ("Archive in one file", command("archive")), ("Check the .fka files in it", command("check"))])
+}
+
+fn entry(key: &str, text: &str, icon: &str, command: &str) -> Result<(), String> {
+    set(key, text)?;
+    set_name(key, Some("Icon"), icon)?;
+    set_name(key, Some("MultiSelectModel"), "Player")?;
+    set(&format!("{key}\\command"), command)
+}
+
+/// One entry "Fotarka" that opens to these. Windows sorts them by the names of their keys.
+pub fn submenu(key: &str, icon: &str, entries: &[(&str, String)]) -> Result<(), String> {
+    set_name(key, Some("MUIVerb"), NAME)?;
+    set_name(key, Some("Icon"), icon)?;
+    set_name(key, Some("MultiSelectModel"), "Player")?;
+    set_name(key, Some("SubCommands"), "")?;
+    for (n, (text, command)) in entries.iter().enumerate() { entry(&format!("{key}\\shell\\{}", n + 1), text, icon, command)? }
     Ok(())
 }
 

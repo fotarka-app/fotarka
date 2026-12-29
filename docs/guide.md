@@ -26,7 +26,7 @@ Drop photos, videos or whole folders on the window and click **Compress**. Every
 **Damaged originals.** Files that are empty, cut off or broken in a visible way are named when they are packed, so you can copy them again while the camera card still has them.
 This looks at how the file is built, not at every pixel: no message is no proof that a photo is fine.
 
-**Right-click menu.** In Explorer, right-click photos, videos or folders and choose "Compress with Fotarka". In Windows 11 it is under "Show more options".
+**Right-click menu.** In Explorer, right-click photos, videos or folders and choose "Compress with Fotarka". For a folder the choices are in a menu of their own, **Fotarka**: compress the photos and videos in it, archive it in one file, or check its `.fka` files. A `.fka` file has such a menu too. In Windows 11 they are under "Show more options".
 Only a small window opens, and each new right-click gets its own. It shows the time left, how much smaller the files are so far, and about how large everything will be when it is done.
 
 ![The small window while it works](small-dark.png)
@@ -44,13 +44,16 @@ Files that are packed with a general method have no view.
 ![The contents of an archive of a folder](archive-dark.png)
 
 Some folders are only of use as a whole. A project archive of DaVinci Resolve, for example, is a folder that ends in `.dra`, with the project and all of its media.
-**Tools > Archive a whole folder** puts such a folder in one file, such as `My film.dra.fka`, and restoring gives back the same folder. In Explorer it is "Archive in one file with Fotarka" in the right-click menu of a folder.
+**Tools > Archive a whole folder** puts such a folder in one file, such as `My film.dra.fka`, and restoring gives back the same folder. In Explorer, right-click the folder and choose **Fotarka > Archive in one file**.
 
 - **Everything is in it:** files of any kind, hidden ones too, subfolders and empty folders, with their names, dates and attributes. Nothing is left out in silence: if a file can't be read, no archive is made, and you hear which file it was.
 - Photos and videos in the folder are compressed with the same methods as always, everything else with a general one. Files that are there twice take space only once.
 - **It is checked twice:** every compressed file is restored and compared while the archive is made, and the finished archive is read again from the disk. The original folder is never changed or deleted.
 - The folder must stand still. If a file changes while the archive is made, Fotarka stops and tells you. Close Resolve first.
 - Double-click the archive, or use **Tools > Open an archive of a folder**, to see what is in it. You can restore everything, or only some files or folders.
+- **Add files later:** open the archive and drop files or folders on its window, or click **Add files...** or **Add a folder...**. If a folder in the list is chosen, you can put them in there. If a name is there already, you choose: replace it, or leave it.
+- **Delete parts:** choose files or folders in the list and press <kbd>Delete</kbd>. Their space is free again.
+- **A change can't hurt the archive:** the changed archive is written next to the old one and checked. Only then it takes its place, and the archive from before goes to the Recycle Bin. Without a Recycle Bin, such as on a server, you are asked whether to keep it. This needs room for a second copy, and you can stop at any time.
 - Check, repair and the backup work as for other `.fka` files. If an archive is damaged beyond repair, all files that are still good are restored in a folder with "(incomplete)" in its name.
 - Dropping a `.dra` folder on the window asks whether you want one archive or only its photos and videos.
 
@@ -173,7 +176,9 @@ fka repair E:\Archive                # mends small damage
 fka compare D:\Photos                # are they packed, and does that restore exactly these files?
 fka archive -o E:\Archive "D:\My film.dra"    # a whole folder in one file
 fka list "E:\Archive\My film.dra.fka"        # what is in it
-fka unpack --only "project.drp" "E:\Archive\My film.dra.fka"   # takes one file out of it
+fka unpack --only "project.drp" "E:\Archive\My film.dra.fka"   # restores one file from it
+fka add "E:\Archive\My film.dra.fka" D:\Music --into MediaFiles   # puts more in it: --replace or --leave says what to do with names that are there
+fka remove "E:\Archive\My film.dra.fka" "MediaFiles\old.mov"     # deletes a part; the archive from before stays as "My film.dra (before).fka"
 fka estimate D:\Photos               # packs a few files to see how much would be saved
 ```
 
@@ -186,7 +191,7 @@ and `--types arw,jpg` takes only these kinds from folders. Run `fka` without arg
 - **Options...** sets the viewer, quick previews, how many photos are prepared in advance, thumbnails, processor use, disk space, the kinds of files to take from folders, and light or dark colours.
 - They also apply to double-clicking a `.fka` in Explorer.
 - If you move the program to another folder, choose it again with **Tools > Versions and Windows**.
-- **Tools > First setup** shows the most important choices in one window. It opens by itself the first time.
+- **Tools > First setup** shows the most important choices in one window. It opens by itself the first time. Then a tip shows where Fotarka is in the right-click menu; **Tools > Tip: the right-click menu** shows it again.
 - **Tools > Look for a new version** opens the download page in your browser. Fotarka itself never goes online.
 - **Screen readers:** buttons, lists, fields and messages have names, and nearly everything works with the keyboard. This was tested with the interfaces that NVDA, JAWS and Narrator use,
   not yet by somebody who depends on one. Please tell us what is missing.

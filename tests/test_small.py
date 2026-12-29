@@ -84,6 +84,7 @@ check("checking: no size", "1 OK" in app.small.text.get(), app.small.text.get())
 app.small.list_button.invoke()
 until(lambda: False, .5)
 check("the list can be shown", root.state() != "withdrawn" and not app.small and not tops() and len(app.items) == 1, root.state())
+check("files can be dropped on it", app.hwnd == int(root.wm_frame(), 16), app.hwnd)
 app.close()
 
 start("pack", large)
