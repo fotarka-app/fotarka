@@ -734,10 +734,14 @@ def plugin_install(here, exe):
         f.write(exe)
 
 
+def plugin_away():
+    shutil.rmtree(os.path.join(MODULES, PLUGIN), ignore_errors=True)
+
+
 def plugin_remove(exe):
     """For the uninstaller: only if it uses this copy of the program."""
     if plugin_state(exe) == "here":
-        shutil.rmtree(os.path.join(MODULES, PLUGIN), ignore_errors=True)
+        plugin_away()
 
 
 class Lightroom(Window):
@@ -774,5 +778,5 @@ class Lightroom(Window):
         self.show()
 
     def remove(self):
-        shutil.rmtree(os.path.join(MODULES, PLUGIN), ignore_errors=True)
+        plugin_away()
         self.show()

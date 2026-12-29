@@ -40,6 +40,7 @@ FOLDER = os.environ.get("FOTARKA_SETTINGS") or own_folder()
 FILE = os.path.join(FOLDER, "settings.txt")
 COMMAND = r"Software\Classes\Fotarka.File\shell\open\command"
 SERVER = r"Software\Classes\CLSID\{B1E6C2A4-7D3F-4C58-9A21-5F0E8D6C3B72}\InprocServer32"
+MENU = r"Software\Classes\Directory\shell\Fotarka\command"
 CACHE = "Fotarka cache"  # the folder next to packed files with restored copies
 CACHE_NAMES = (CACHE.lower(), "arwz cache")  # the second one before 1.0: where it exists it stays in use
 RUN = r"Software\Microsoft\Windows\CurrentVersion\Run"
@@ -71,6 +72,20 @@ def ours(key, program, name=None):
             return os.path.normcase(program) in os.path.normcase(winreg.QueryValueEx(k, name)[0])
     except OSError:
         return False
+
+
+def used_opener():
+    """The fotarka-open.exe that Windows uses now, of this or of another version. Nothing if none is set up, or if it is gone."""
+    for key in (COMMAND, MENU, SERVER):
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as k:
+                text = winreg.QueryValueEx(k, None)[0]
+        except OSError:
+            continue
+        exe = os.path.join(os.path.dirname(text.split('"')[1] if text.startswith('"') and text.count('"') > 1 else text), "fotarka-open.exe")
+        if os.path.isfile(exe):
+            return exe
+    return None
 
 
 def count(value):
@@ -125,6 +140,7 @@ def load(opener):
         values["view_threads"] = "0" if values["view_threads"] == "8" else values["view_threads"]
     if "cache" not in old and values["drag_out"]:  # chosen in v0.11
         values["cache"] = "folder"
+    opener = used_opener() or opener  # with several versions, one of them does this for all
     values["startup"] = "1" if ours(RUN, dragger(opener), "Fotarka drag") else "0"
     # Show what is really set up in Windows.
     if not ours(COMMAND, opener):
@@ -146,10 +162,22 @@ def cache(v):
 
 def drag_helper(values, opener):
     """Dragging from Explorer needs a small program that waits in the background, also when the window is closed."""
+    opener = used_opener() or opener
     try:
         subprocess.Popen([dragger(opener)] + ([] if values["explorer_drag"] == "1" else ["--stop-all"]), cwd=os.path.dirname(opener), creationflags=subprocess.CREATE_NO_WINDOW)
     except OSError:
         pass  # everything else works without it
+
+
+def tell_windows(before, now, opener, first=False):
+    """Sets up what changed in Windows, with the version that Windows uses already. Returns what went wrong. `first`: also what is on but not set up."""
+    wrong, first, opener = [], first and not used_opener() and (now["viewer"] != "off" or "1" in (now["thumbnails"], now["menu"])), used_opener() or opener
+    if (first or any(before[k] != now[k] for k in ("viewer", "program", "thumbnails", "menu"))) and subprocess.run([opener, "--register"], creationflags=subprocess.CREATE_NO_WINDOW).returncode:
+        wrong.append("Windows refused the change for .fka files.")
+    if before["startup"] != now["startup"] and subprocess.run([dragger(opener), "--startup", "on" if now["startup"] == "1" else "off"], creationflags=subprocess.CREATE_NO_WINDOW).returncode:
+        wrong.append("Windows refused to start the helper by itself.")
+    drag_helper(now, opener)
+    return wrong
 
 
 def save(values):
@@ -333,20 +361,14 @@ class Options(tk.Toplevel):
             return
         if new.pop("prepare") == "0":
             new["ahead"] = new["behind"] = "0"
-        before = {k: self.values[k] for k in ("viewer", "program", "thumbnails", "menu")}
-        starts = self.values["startup"]
+        before = dict(self.values)
         self.values.update(new)
         try:
             save(self.values)
         except OSError as e:
             messagebox.showerror("Options", f"The options can't be saved: {e}", parent=self)
             return
-        if before != {k: self.values[k] for k in before}:
-            r = subprocess.run([self.opener, "--register"], creationflags=subprocess.CREATE_NO_WINDOW)
-            if r.returncode:
-                messagebox.showerror("Options", "Windows refused the change for .fka files.", parent=self)
-        if starts != new["startup"] and subprocess.run([dragger(self.opener), "--startup", "on" if new["startup"] == "1" else "off"], creationflags=subprocess.CREATE_NO_WINDOW).returncode:
-            messagebox.showerror("Options", "Windows refused to start the helper by itself.", parent=self)
-        drag_helper(self.values, self.opener)
+        for text in tell_windows(before, self.values, self.opener):
+            messagebox.showerror("Options", text, parent=self)
         self.destroy()
         self.changed()

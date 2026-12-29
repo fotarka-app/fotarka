@@ -2,14 +2,14 @@
 import glob, io, json, os, queue, re, subprocess, sys, tempfile, threading, time, tkinter as tk, traceback
 from tkinter import filedialog, messagebox, ttk
 from PIL import Image, ImageOps, ImageTk
-import access, backup, dnd, jobs, options, plugin, style, survey, tools, watch
+import access, backup, dnd, first, jobs, options, plugin, style, survey, tools, versions, watch
 
 HERE = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
 EXE = os.path.join(HERE, "fka.exe")
 DRAGGER = os.path.join(HERE, "fotarka-drag.exe")
 OPENER = os.path.join(HERE, "fotarka-open.exe")
 HIDE = subprocess.CREATE_NO_WINDOW
-TITLE = "Fotarka 1.2.2"
+TITLE = "Fotarka 1.3.0"
 PHOTOS = (*options.RAWS, *options.KINDS["take_jpeg"], *options.KINDS["take_other"])
 VIDEOS = options.KINDS["take_video"]
 DOWNLOADS = "https://github.com/fotarka-app/fotarka/releases/latest"
@@ -117,6 +117,7 @@ class App:
                              ("Estimate the savings...", self.estimate), ("Statistics...", lambda: tools.Statistics(root)), ("Test with your own photos...", self.trial), None,
                              ("Repair damaged .fka files", lambda: self.begin("repair")), ("Add repair data to older files", lambda: self.begin("protect")), ("Rename .arwz files to .fka...", self.rename), None,
                              ("Schedule and watched folders...", lambda: tools.Schedule(root, self.set)), ("Lightroom plug-in...", lambda: tools.Lightroom(root, HERE, jobs.command()[0])), None,
+                             ("First setup...", self.first_setup), ("Versions and Windows...", lambda: versions.Versions(root, HERE, self.set, self.options_changed)),
                              ("Look for a new version...", self.new_version)):
             menu.add_separator() if item is None else menu.add_command(label=item[0], command=item[1])
         more.configure(menu=menu)
@@ -567,6 +568,12 @@ class App:
     # -- options
     def show_options(self):
         options.Options(self.root, self.set, OPENER, self.options_changed)
+
+    def first_setup(self):
+        def changed():
+            self.folder.set(self.set["out"] if self.set["remember"] == "1" else "")
+            self.options_changed()
+        first.First(self.root, HERE, jobs.command()[0], self.set, OPENER, changed)
 
     def change_threads(self, value):
         self.set["threads"] = value
@@ -1286,6 +1293,8 @@ def begin(args):
         root.after(200, lambda: app.when_added(lambda: app.start(args[1])))
     elif args:
         app.add(args)
+    elif first.needed():
+        root.after(200, app.first_setup)
     else:
         root.after(300, app.unfinished_work)
     root.mainloop()
@@ -1299,5 +1308,7 @@ if __name__ == "__main__":
     elif sys.argv[1:2] == ["--goodbye"]:  # the uninstaller
         jobs.remove_tasks()
         tools.plugin_remove(sys.executable)
+    elif sys.argv[1:2] == ["--machine-path"] and len(sys.argv) > 2:  # with administrator rights
+        sys.exit(versions.machine_path(sys.argv[2]))
     else:
         begin(sys.argv[1:])

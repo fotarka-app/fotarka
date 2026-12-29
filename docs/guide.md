@@ -2,7 +2,7 @@
 
 [Compress and restore](#compress-and-restore) · [Look at packed photos](#look-at-packed-photos) · [Use them in other programs](#use-them-in-other-programs) · [Lightroom Classic](#lightroom-classic) ·
 [Keep the archive healthy](#keep-the-archive-healthy) · [Backup to a server or drive](#backup-to-a-server-or-drive) · [Free up space](#free-up-space) · [Scheduled work](#scheduled-work) · [See what you save](#see-what-you-save) ·
-[Command line](#command-line) · [Options](#options) · [Speed](#speed) · [Where things are kept](#where-things-are-kept) · [Coming from ARW Packer](#coming-from-arw-packer)
+[Command line](#command-line) · [Options](#options) · [Several versions](#several-versions) · [Speed](#speed) · [Where things are kept](#where-things-are-kept) · [Coming from ARW Packer](#coming-from-arw-packer)
 
 ## Compress and restore
 
@@ -151,10 +151,36 @@ and `--types arw,jpg` takes only these kinds from folders. Run `fka` without arg
 
 - **Options...** sets the viewer, previews, thumbnails, processor use, disk space, the kinds of files to take from folders, and light or dark colours.
 - They also apply to double-clicking a `.fka` in Explorer.
-- If you move the program to another folder, set the viewer again.
+- If you move the program to another folder, choose it again with **Tools > Versions and Windows**.
+- **Tools > First setup** shows the most important choices in one window. It opens by itself the first time.
 - **Tools > Look for a new version** opens the download page in your browser. Fotarka itself never goes online.
 - **Screen readers:** buttons, lists, fields and messages have names, and nearly everything works with the keyboard. This was tested with the interfaces that NVDA, JAWS and Narrator use,
   not yet by somebody who depends on one. Please tell us what is missing.
+
+## Several versions
+
+When the setup finds an installed Fotarka, it asks what you want:
+
+| Choice | What happens |
+|---|---|
+| Update it | The new version takes the place of the old one |
+| Install separately | The new version gets a folder, a Start menu entry and an uninstaller of its own, such as "Fotarka 1.3.0". Windows keeps using the other one, unless you tick something |
+
+Options and statistics are kept either way, and all versions share them.
+
+**Tools > Versions and Windows** chooses which version Windows uses, separately for:
+
+- double-click, thumbnails, the right-click menu and dragging from Explorer
+- the `fka` command (PATH)
+
+Good to know:
+
+- If a version was added to the PATH for all users, Windows asks for administrator rights to change that.
+- Choose with version 1.3.0 or later. An older version that is opened next to it takes over dragging until you sign in again, and can switch off the viewer in the shared options when it closes.
+- Planned work and the Lightroom plug-in stay with the version in which you set them up.
+- If you remove the version that Windows uses, choose another one there.
+- Later setups update the normal installation, not one that was installed separately. Remove that one yourself when you don't need it.
+- For scripts: `/VERYSILENT` updates, and `/VERYSILENT /SEPARATE` installs separately.
 
 ## Speed
 

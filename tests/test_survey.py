@@ -83,7 +83,7 @@ opened = []
 app_module.os.startfile, real = (lambda x: opened.append(x)), os.startfile
 ANSWER["value"] = False
 asked.clear(), app.new_version()
-check("No doesn't go online", not opened and "1.2" in asked[0])
+check("No doesn't go online", not opened and app_module.TITLE in asked[0])
 ANSWER["value"] = True
 app.new_version()
 check("Yes opens the page", opened == ["https://github.com/fotarka-app/fotarka/releases/latest"])

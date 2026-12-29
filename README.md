@@ -53,11 +53,13 @@ Some files hardly get smaller because the camera compressed them well already: C
 
 You need 64-bit Windows 10 or 11.
 
-1. Download `Fotarka-Setup-1.2.2.exe` from the [latest release](https://github.com/fotarka-app/fotarka/releases/latest).
+1. Download `Fotarka-Setup-1.3.0.exe` from the [latest release](https://github.com/fotarka-app/fotarka/releases/latest).
 2. Run it. The setup is not signed, so Windows may warn about an unknown publisher: choose "More info", then "Run anyway".
 3. Choose what you want: opening `.fka` files with a double-click, dragging them into other programs, a desktop icon, and `fka` on the command line.
+4. The first time you open Fotarka, a short setup asks where packed files should go, what to pack, and what to set up in Windows.
 
-The SHA-256 of the setup is in the release notes. To update, run the new setup over the old version.
+The SHA-256 of the setup is in the release notes. If Fotarka is installed already, the setup asks whether to update it, which keeps your options, or to install the new version next to it.
+With two versions, you choose [which one Windows uses](docs/guide.md#several-versions).
 
 > [!WARNING]
 > **Scheduled work can set off your antivirus program.** On one computer Microsoft Defender moved `Fotarka.exe` to its quarantine right after a planned task was made.
