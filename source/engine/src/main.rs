@@ -10,7 +10,7 @@ use std::time::Instant;
 /// A line for whoever listens. If the window is gone, the work must end properly, not with a crash that leaves half a file.
 macro_rules! say { ($($a:tt)*) => {{ let _ = writeln!(std::io::stdout(), $($a)*); }} }
 
-const HELP: &str = "Fotarka 1.9.0 - packs photos and videos without losing anything
+const HELP: &str = "Fotarka 1.9.1 - packs photos and videos without losing anything
 
   fka pack    [-o folder] photos or folders...   makes photo.arw.fka files
   fka unpack  [-o folder] files or folders...    restores the exact files
@@ -949,6 +949,11 @@ fn main() {
                         if mode == "pack" || mode == "archive" && !CONVERT.load(SeqCst) { // .fka files were counted when they were made
                             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
                             settings::note("history.tsv", &format!("{now}\t{a}\t{b}\t{:.2}\t{}\t{}", began.elapsed().as_secs_f32(), camera_of(p), full(p)));
+                        }
+                        // Files that went in an archive from .fka files were counted when those were made.
+                        if mode == "join" && !files.iter().any(|f| f.is_dir() || is_packed(f)) {
+                            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+                            settings::note("history.tsv", &format!("{now}\t{a}\t{b}\t{:.2}\t\t{}", began.elapsed().as_secs_f32(), full(p)));
                         }
                         if mode == "cache" { settings::note("cached.tsv", &format!("{}\t{}", full(&out), full(p))) }
                         sum_in.fetch_add(a, SeqCst);

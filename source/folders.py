@@ -236,13 +236,16 @@ class Make(Work):
 
 
 class Join(Make):
-    """Puts single .fka files in one new archive."""
-    called = "One archive from .fka files"
+    """Puts chosen files in one new archive: photos, videos and others, and .fka files as what they were made of."""
+    called = "One archive from chosen files"
 
     def __init__(self, root, exe, values, paths, out=""):
         Work.__init__(self, root, self.called, "760x330")
         self.exe, self.values, self.made, self.paths = exe, values, None, paths
-        self.note("Puts these .fka files in one archive. Each of them is in it as the file that it was made of: photo.jpg.fka becomes photo.jpg. Nothing is packed again, so this is quick, and no quality is lost. "
+        self.single = len([p for p in paths if options.packed(p)])  # .fka files
+        self.note("Packs these files, and puts them in one archive. " + ("The .fka files among them go in as the files that they were made of, without packing them again. " if self.single else "")
+                  + "Every file is restored and compared before the archive counts as done, and your files stay where they are." if self.single < len(paths) else
+                  "Puts these .fka files in one archive. Each of them is in it as the file that it was made of: photo.jpg.fka becomes photo.jpg. Nothing is packed again, so this is quick, and no quality is lost. "
                   "Every file is restored and compared before the archive counts as done, and the single .fka files stay where they are.")
         try:
             base = os.path.commonpath([os.path.dirname(p) for p in paths])
@@ -308,8 +311,8 @@ class Join(Make):
         if e[0] == "ok":
             self.made = e[5]
             self.bar.configure(value=float(self.bar["maximum"]))
-            self.status.set(f"Done, and checked: {len(self.paths)} file(s) in one archive of {size(int(e[3]))}. Their originals have {size(int(e[2]))}.\n{self.made}\n"
-                            "The single .fka files are still there. Before you delete them, open the archive once and look at what is in it.")
+            self.status.set(f"Done, and checked: {len(self.paths)} file(s) in one archive of {size(int(e[3]))}. " + (f"Before they had {size(int(e[2]))}" + (f" ({100 * int(e[3]) / int(e[2]):.1f}% is left)." if int(e[2]) else ".") if self.single < len(self.paths) else f"Their originals have {size(int(e[2]))}.") + f"\n{self.made}\n"
+                            f"{'Your files' if self.single < len(self.paths) else 'The single .fka files'} are still there. Before you delete them, open the archive once and look at what is in it.")
         else:
             self.status.set("No archive was made: " + e[2])
         self.working(False)

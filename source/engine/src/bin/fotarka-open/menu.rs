@@ -28,7 +28,8 @@ pub fn register() -> Result<(), String> {
     remove(OLD_NAME);
     let icon = app.display().to_string();
     let command = |mode: &str| format!("\"{}\" --menu {mode} \"%1\"", me.display());
-    for k in keys(NAME).filter(|k| k.contains("SystemFileAssociations")) { entry(&k, "Compress with Fotarka", &icon, &command("pack"))? }
+    let own = [("Compress", command("pack")), ("Put in one archive", command("join"))];
+    for k in keys(NAME).filter(|k| k.contains("SystemFileAssociations")) { submenu(&k, &icon, &own)? }
     let folder = format!("Software\\Classes\\Directory\\shell\\{NAME}");
     submenu(&folder, &icon, &[("Compress the photos and videos in it", command("pack")), ("Archive in one file", command("archive")), ("Check the .fka files in it", command("check"))])
 }
