@@ -94,25 +94,33 @@ fn steps(px: &[u16], version: usize, bits: usize) -> Vec<u16> {
 #[test]
 fn panasonic() {
     for (version, bits, w) in [(4usize, 12usize, 1400usize), (5, 12, 1400), (5, 14, 1008), (6, 14, 1100), (6, 12, 1400), (7, 14, 1008)] {
-        let h = 900;
-        let px = picture(w, h, bits, 16);
-        let n = [0, 0, 0, 0, 14, 128 / bits, if bits == 14 { 11 } else { 14 }, 9][version];
-        let (how, mut a, px) = if version == 4 || version == 6 { (How::Steps, [version, bits, 0, 0, 0, 0, 0, 0], steps(&px, version, bits)) } else { (How::Panasonic, [bits, 0, 0, 0, 0, 0, 0, 0], px) };
-        let mut size = w * h / n * 16;
-        let mut left = Vec::new();
-        if version < 6 { let all = size.div_ceil(0x4000) * 0x4000; left = vec![0; all - size]; size = all; if version == 4 { a[2] = 0x1FF8 } else { a[1] = 0x1FF8 } }
-        let data = more::write(&plan(how, w, h, a, size), &px, &left).unwrap();
-        let d = tiff(b"IIU\0", &[(2, 3, w as u32), (3, 3, h as u32), (10, 3, bits as u32), (45, 3, version as u32)], &data, 0x118, 0x117);
+        let (d, how) = rw2(version, bits, w, 900);
         back(&format!("Panasonic {version} with {bits} bits"), &d, how);
     }
+}
+fn rw2(version: usize, bits: usize, w: usize, h: usize) -> (Vec<u8>, How) {
+    let px = picture(w, h, bits, 16);
+    let n = [0, 0, 0, 0, 14, 128 / bits, if bits == 14 { 11 } else { 14 }, 9][version];
+    let (how, mut a, px) = if version == 4 || version == 6 { (How::Steps, [version, bits, 0, 0, 0, 0, 0, 0], steps(&px, version, bits)) } else { (How::Panasonic, [bits, 0, 0, 0, 0, 0, 0, 0], px) };
+    let mut size = w * h / n * 16;
+    let mut left = Vec::new();
+    if version < 6 { let all = size.div_ceil(0x4000) * 0x4000; left = vec![0; all - size]; size = all; if version == 4 { a[2] = 0x1FF8 } else { a[1] = 0x1FF8 } }
+    let data = more::write(&plan(how, w, h, a, size), &px, &left).unwrap();
+    let d = tiff(b"IIU\0", &[(2, 3, w as u32), (3, 3, h as u32), (10, 3, bits as u32), (45, 3, version as u32)], &data, 0x118, 0x117);
+    (d, how)
 }
 
 #[test]
 fn olympus_and_pentax() {
-    let (w, h) = (1200, 800);
+    back("Olympus", &orf(1200, 800), How::Olympus);
+    back("Pentax", &pef(1200, 800), How::Pentax);
+}
+fn orf(w: usize, h: usize) -> Vec<u8> {
+    let data = more::write(&plan(How::Olympus, w, h, [0; 8], 0), &picture(w, h, 12, 0), &[0; 7]).unwrap();
+    tiff(b"IIRO", &[(256, 4, w as u32), (257, 4, h as u32), (258, 3, 16), (259, 3, 1)], &data, 273, 279)
+}
+fn pef(w: usize, h: usize) -> Vec<u8> {
     let px = picture(w, h, 12, 0);
-    let data = more::write(&plan(How::Olympus, w, h, [0; 8], 0), &px, &[0; 7]).unwrap();
-    back("Olympus", &tiff(b"IIRO", &[(256, 4, w as u32), (257, 4, h as u32), (258, 3, 16), (259, 3, 1)], &data, 273, 279), How::Olympus);
     let tags = [(256, 4, w as u32), (257, 4, h as u32), (258, 3, 12), (259, 3, 65535)];
     let empty = tiff(b"II*\0", &tags, &[0; 100], 273, 279);
     let p = camera::find(&empty).into_iter().find(|p| p.how == How::Pentax).unwrap();
@@ -120,7 +128,7 @@ fn olympus_and_pentax() {
     let mut size = 0;
     // (The writer wants to know the size: try until it is right.)
     let data = loop { p.areas[0].1 = size; match camera::write_any(&p, &px, &[]) { Ok(d) => break d, Err(n) => size = n } };
-    back("Pentax", &tiff(b"II*\0", &tags, &data, 273, 279), How::Pentax);
+    tiff(b"II*\0", &tags, &data, 273, 279)
 }
 
 #[test]
@@ -139,5 +147,23 @@ fn fujifilm() {
         let mut px = picture(w, h, bits, 0);
         if xtrans { for (i, v) in px.iter_mut().enumerate() { let g = [[1, 1, 0, 1, 1, 2], [1, 1, 2, 1, 1, 0], [2, 0, 1, 0, 2, 1]][[0, 1, 2, 1, 0, 2][i / w % 6]][i % w % 6]; let _ = g; *v = (*v as usize * [3, 4, 2][g] / 4) as u16 } }
         back(&format!("Fujifilm {}, {bits} bits", if xtrans { "X-Trans" } else { "Bayer" }), &fuji::made(&px, w, h, xtrans, bits), How::Fuji);
+    }
+}
+
+/// Which of these does the graphics card pack? The guide has the same list.
+#[test]
+fn with_the_card() {
+    crate::gpu::USE.store(true, std::sync::atomic::Ordering::SeqCst); // (pictures as small as those above never get there)
+    if crate::gpu::name().is_none() { return println!("no graphics card") }
+    let (w, h) = (2520usize, 1680usize);
+    let px = picture(w, h, 14, 0);
+    let all = [("Canon CR3, lossless", crx::made(&px, w, h, 0, 2), true), ("Canon CR3, C-RAW", crx::made(&px, w, h, 3, 2), false), ("Fujifilm, Bayer", fuji::made(&px, w, h, false, 14), true), ("Fujifilm, X-Trans", fuji::made(&px, w, h, true, 14), false),
+        ("Olympus", orf(w, h), true), ("Pentax", pef(w, h), true), ("Panasonic 5", rw2(5, 12, w, h).0, true), ("Panasonic 7", rw2(7, 14, w, h).0, true), ("Panasonic 6", rw2(6, 14, 2530, h).0, false)];
+    for (name, d, card) in all {
+        let t = Tables::new();
+        let z = format::pack(&t, &d).unwrap();
+        println!("{name}: kind {}, {:.1}%", z[16], 100.0 * z.len() as f64 / d.len() as f64);
+        assert_eq!(z[16] == 12, card, "{name}");
+        assert!(format::unpack(&t, &z).unwrap() == d, "{name}: not the same");
     }
 }

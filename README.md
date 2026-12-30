@@ -44,8 +44,26 @@ Every photo or video becomes one `.fka` file, and restoring gives back **exactly
 Fotarka is made to keep an archive that you still open every day. For JPEG there is one smaller method, paq8px, but it needs minutes for a single photo.
 **Smallest files for JPEG photos** (in the options) comes close to it at about 20 times its speed. [How this was measured](docs/savings.md#compared-with-other-programs)
 
+### How fast it is
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/speed-dark.svg">
+  <img src="docs/speed-light.svg" width="820" alt="Megabytes per second. Packing RAW photos: ZIP 26, 7-Zip 4.8, ZPAQ 2.7, Fotarka 74, Fotarka with a graphics card 269. Restoring them: 142, 95, 2.7, 122 and 331. Packing JPEG photos: ZIP 28, 7-Zip 16, ZPAQ 1.2, Fotarka 27. Restoring them: ZIP 540, 7-Zip 727, ZPAQ 1.4, Fotarka 45">
+</picture>
+
+Fotarka's times for packing include testing every file before it is saved; the other programs were not asked to test theirs. ZIP and 7-Zip restore JPEG photos much faster, because they stored them almost unchanged. [How this was measured](docs/savings.md#speed-compared-with-other-programs)
+
+A graphics card makes RAW photos much faster still. This is [off until you switch it on](docs/guide.md#graphics-card):
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/card-dark.svg">
+  <img src="docs/card-light.svg" width="820" alt="Packing 27 Hasselblad photos of 100 MP: processor only 78 seconds, Radeon 780M 49, RTX 5070 Laptop 10.8. Restoring them: 45 seconds, or 13.2 and 5.4 for files that the card packed. Packing 62 Sony photos of 24 MP: 41.5, 22 and 7.0 seconds. Restoring them: 23.4, 9.0 and 3.7 seconds">
+</picture>
+
+### Good to know
+
 Some files hardly get smaller because they were compressed very well already, such as HEIC and AV1. Fotarka leaves those as they are.
-New in 1.6 are methods for compressed RAW photos of Canon CR3, Fujifilm RAF, Panasonic RW2, OM System ORF and Pentax PEF. So far they were only tested with generated files, not with real photos: every file is still
+Since version 1.6 there are methods for compressed RAW photos of Canon CR3, Fujifilm RAF, Panasonic RW2, OM System ORF and Pentax PEF. So far they were only tested with generated files, not with real photos: every file is still
 restored and compared before it is saved, but how much smaller they get isn't measured yet.
 
 [All measurements](docs/savings.md), from about 1,300 files and 289 RAW cameras.
@@ -54,7 +72,7 @@ restored and compared before it is saved, but how much smaller they get isn't me
 
 - 📦 **Lossless:** every file is tested before it is saved, and originals are never changed or overwritten.
 - 🗂️ **Whole folders in one file:** keeps everything together that must stay together, such as the `.dra` archive of a DaVinci Resolve project, and gives back the same folder. You can see the photos and how large everything is, drag files out, add files later, or delete parts. [More](docs/guide.md#whole-folders-in-one-file)
-- ⚡ **Can use the graphics card:** RAW photos are then packed 3.5 to 6 times as fast, and checked and restored faster too. Off by default. [More](docs/guide.md#graphics-card)
+- ⚡ **Can use the graphics card:** RAW photos are then packed up to 7 times as fast, and checked and restored faster too. Off by default. [More](docs/guide.md#graphics-card)
 - 🔎 **Search all archives:** finds a file by its name or date, also when the drive with the archive is not connected. [More](docs/guide.md#search-all-archives)
 - 🖼️ **Opens like a photo:** double-click a `.fka` to view it, with thumbnails in Explorer and the arrow keys for the whole folder.
 - 🎞️ **Works with other programs:** drag packed files onto Lightroom, Photoshop and others. There is a plug-in for Lightroom Classic, tested with JPEG, TIFF and PNG but not yet with RAW photos.
@@ -69,7 +87,7 @@ restored and compared before it is saved, but how much smaller they get isn't me
 
 You need 64-bit Windows 10 or 11.
 
-1. Download `Fotarka-Setup-1.12.1.exe` from the [latest release](https://github.com/fotarka-app/fotarka/releases/latest).
+1. Download `Fotarka-Setup-1.13.0.exe` from the [latest release](https://github.com/fotarka-app/fotarka/releases/latest).
 2. Run it. The setup is not signed, so Windows may warn about an unknown publisher: choose "More info", then "Run anyway".
 3. Choose what you want: opening `.fka` files with a double-click, dragging them into other programs, a desktop icon, and `fka` on the command line.
 4. The first time you open Fotarka, a short setup asks where packed files should go, what to pack, and what to set up in Windows.

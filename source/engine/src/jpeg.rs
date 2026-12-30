@@ -840,14 +840,7 @@ pub fn pack_shown(t: &Tables, d: &[u8], show: Option<watch::Claim>, best: bool) 
     });
     if !same { return Err(ODD.into()) }
     let mut streams = streams.into_iter().collect::<Option<Vec<_>>>().ok_or(ODD)?;
-    streams.insert(0, work(|| {
-        let mut e = Encoder::new();
-        bytes::code(&mut e, t, &mut other);
-        let z = e.finish();
-        let mut again = vec![0u8; headers];
-        bytes::code(&mut Decoder::new(&z), t, &mut again);
-        (again == other).then_some(z)
-    }).ok_or(ODD)?);
+    streams.insert(0, work(|| bytes::sure(t, &other)).ok_or(ODD)?);
     if let Some(s) = show { s.show(how(&l, d)) }
     let mut out = Vec::new();
     for v in [headers, pad as usize, count, l.blocks()] { out.extend_from_slice(&(v as u32).to_le_bytes()) }

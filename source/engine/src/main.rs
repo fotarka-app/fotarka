@@ -1,4 +1,5 @@
 //! Fotarka: packs photos and videos without losing anything.
+mod reuse;
 use fotarka::{archive, camera, repair::{self, Healed}, watch, blocks, coder::Tables, format, look, kinds::*, pool::{self, STOP}, settings::{self, Settings}, sha256::Sha256};
 use std::fs;
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -10,7 +11,7 @@ use std::time::Instant;
 /// A line for whoever listens. If the window is gone, the work must end properly, not with a crash that leaves half a file.
 macro_rules! say { ($($a:tt)*) => {{ let _ = writeln!(std::io::stdout(), $($a)*); }} }
 
-const HELP: &str = "Fotarka 1.12.1 - packs photos and videos without losing anything
+const HELP: &str = "Fotarka 1.13.0 - packs photos and videos without losing anything
 
   fka pack    [-o folder] photos or folders...   makes photo.arw.fka files
   fka unpack  [-o folder] files or folders...    restores the exact files
@@ -829,6 +830,9 @@ fn watch_one(t: &Tables, source: &Path, to: &Path) -> Result<(), String> {
     if packed { format::unpack(t, &d).map(|_| ()) } else if d.starts_with(&[0xFF, 0xD8]) { format::pack(t, &d).map(|_| ()) } else { format::pack_picture(t, &d); Ok(()) }
 }
 
+#[global_allocator]
+static MEMORY: reuse::Reuse = reuse::Reuse::new();
+
 fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let mode = args.first().and_then(|a| a.to_str()).unwrap_or("").to_string();
@@ -1003,7 +1007,7 @@ fn main() {
     let weight = |p: &Path| {
         let size = fs::metadata(p).map_or(0, |m| m.len());
         if ["same", "join", "add", "remove", "archive"].contains(&mode.as_str()) { return 1000 }
-        if card && is_raw(p) { return (size >> 23).clamp(6, 16) as usize } // the card needs many photos at once
+        if card && is_raw(p) { return (size >> 23).clamp(4, 16) as usize } // the card needs many photos at once
         if is_raw(p) || (mode != "pack" && size > 8 << 20) { 16 } else if !jpeg_name(p) { size.div_ceil(blocks::BLOCK as u64).clamp(4, 1000) as usize } else { (size as usize / 600_000).clamp(1, 16) }
     };
     // With a graphics card there is more waiting. A photo of 100 MP (16) needs about 1 GB then: at most half of what is free is used.
@@ -1013,7 +1017,7 @@ fn main() {
     let workers = (pool::processors() + 2).min(64).min(list.len().max(1));
     let (next, bad, sum_in, sum_out) = (AtomicUsize::new(0), AtomicUsize::new(failed), AtomicUsize::new(0), AtomicUsize::new(0));
     let start = Instant::now();
-    let warm = if list.is_empty() { None } else { fotarka::gpu::warm() };
+    let warm = if list.is_empty() { None } else { fotarka::gpu::warm(list.len()) };
     say!("start\t{}", list.len());
     std::thread::scope(|s| {
         for _ in 0..workers {

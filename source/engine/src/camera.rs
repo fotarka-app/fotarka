@@ -229,6 +229,12 @@ fn unpack_row(d: &[u8], bits: usize, order: usize, px: &mut [u16]) {
     }
 }
 
+/// Numbers as they are in a file, if that is how the memory has them.
+pub fn plain(px: &[u16]) -> Option<&[u8]> {
+    // SAFETY: a number is two bytes.
+    if cfg!(target_endian = "little") { Some(unsafe { std::slice::from_raw_parts(px.as_ptr().cast(), px.len() * 2) }) } else { None }
+}
+
 fn pack_row(px: &[u16], bits: usize, order: usize, d: &mut [u8]) {
     let flip = [0, 0, 3, 1][order];
     let (mut v, mut n, mut at) = (0u64, 0, 0);
@@ -395,7 +401,11 @@ pub fn read(d: &[u8], p: &Plan) -> Option<(Vec<u16>, Vec<u8>)> {
             let b = &d[p.areas[0].0..][..p.areas[0].1];
             let big = p.a[0] == 1;
             parallel(px.chunks_mut(1 << 21).zip(b.chunks(1 << 22)).map(|(p, b)| move || {
-                for (p, b) in p.iter_mut().zip(b.chunks_exact(2)) { *p = u16::from_le_bytes([b[0], b[1]]) }
+                // SAFETY: every two bytes are a number.
+                match unsafe { p.align_to_mut::<u8>() } {
+                    ([], to, []) if cfg!(target_endian = "little") && to.len() == b.len() => to.copy_from_slice(b),
+                    _ => for (p, b) in p.iter_mut().zip(b.chunks_exact(2)) { *p = u16::from_le_bytes([b[0], b[1]]) }
+                }
                 if big { p.iter_mut().for_each(|p| *p = p.swap_bytes()) }
             }).collect());
         }
@@ -481,8 +491,9 @@ fn write_out(p: &Plan, px: &[u16], left: &[u8]) -> Result<Vec<u8>, usize> {
     let mut out = Vec::with_capacity(size);
     match p.how {
         How::Plain => {
-            out = vec![0u8; px.len() * 2];
             let big = p.a[0] == 1;
+            if let (false, Some(b)) = (big, plain(px)) { return Some(b.to_vec()) }
+            out = vec![0u8; px.len() * 2];
             parallel(out.chunks_mut(1 << 22).zip(px.chunks(1 << 21)).map(|(o, p)| move || for (o, &v) in o.chunks_exact_mut(2).zip(p) { o.copy_from_slice(&if big { v.swap_bytes() } else { v }.to_le_bytes()) }).collect());
         }
         How::Sony => return None,

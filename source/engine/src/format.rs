@@ -218,7 +218,7 @@ pub fn pack_with(t: &Tables, d: &[u8], mut show: Option<&mut Vec<u8>>) -> Result
         }).collect());
         let small = small.join().unwrap();
         if small.is_some() { side.drain(8192 + at..8192 + at + size); }
-        let side = work(|| sure(&mut side, |e, d| bytes::code(e, t, d), |c, d| bytes::code(c, t, d)));
+        let side = work(|| bytes::sure(t, &side));
         (side, small, strips, hash.join().unwrap())
     });
     let (strips, seen): (Vec<_>, Vec<_>) = strips.into_iter().unzip();

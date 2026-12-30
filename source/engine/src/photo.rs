@@ -237,7 +237,7 @@ pub fn pack(t: &Tables, d: &[u8], show: Option<&mut Vec<u8>>, only: bool) -> Opt
     }
     if soft.len() > MOST_SIDE { return None }
     let size = part(soft.len());
-    let mut soft = parallel(soft.chunks_mut(size).map(|p| move || sure(p, |e, d| bytes::code(e, t, d), |c, d| bytes::code(c, t, d))).collect()).into_iter().collect::<Option<Vec<_>>>()?;
+    let mut soft = parallel(soft.chunks_mut(size).map(|p| move || bytes::sure(t, p)).collect()).into_iter().collect::<Option<Vec<_>>>()?;
     crate::gpu::time("photo: side", &mut clock);
     soft.resize(PARTS, Vec::new());
     let kind = if ready.waves { Kind::Waves } else if n.plan.how.new() { Kind::Later } else { Kind::Camera };

@@ -150,7 +150,7 @@ impl Sets {
 
 /// Memory for the planes. It is kept for the next photo, because new memory takes time.
 static SPARE: std::sync::Mutex<Vec<Vec<u16>>> = std::sync::Mutex::new(Vec::new());
-struct Room(Vec<u16>);
+pub struct Room(Vec<u16>);
 impl Room {
     fn new(n: usize) -> Self {
         let old = { let mut s = SPARE.lock().unwrap_or_else(|e| e.into_inner()); s.iter().position(|v| v.len() == n).map(|k| s.swap_remove(k)) };
@@ -408,6 +408,35 @@ pub fn solve(a: &mut [f64], b: &mut [f64]) {
     for i in (0..n).rev() { for k in i + 1..n { b[i] -= a[k * n + i] * b[k] } b[i] /= a[i * n + i] }
 }
 
+/// `solve` for four problems of the same size at once, with exactly the same results.
+pub fn solve_four(a: &mut [[f64; 4]], b: &mut [[f64; 4]]) {
+    #[cfg(target_arch = "x86_64")]
+    if crate::mix::quick() {
+        #[target_feature(enable = "avx2")]
+        unsafe fn quick(a: &mut [[f64; 4]], b: &mut [[f64; 4]]) { four(a, b) }
+        // SAFETY: the processor was just checked.
+        return unsafe { quick(a, b) };
+    }
+    four(a, b)
+}
+#[inline(always)]
+fn four(a: &mut [[f64; 4]], b: &mut [[f64; 4]]) {
+    let n = b.len();
+    let less = |s: &mut [f64; 4], x: &[f64; 4], y: &[f64; 4]| for l in 0..4 { s[l] -= x[l] * y[l] };
+    let part = |s: &mut [f64; 4], x: &[f64; 4]| for l in 0..4 { s[l] /= x[l] };
+    let mut mean = [0f64; 4];
+    for i in 0..n { for l in 0..4 { mean[l] += a[i * n + i][l] } }
+    for i in 0..n { for l in 0..4 { a[i * n + i][l] += mean[l] / n as f64 * 1e-5 + 1e-9 } }
+    for i in 0..n { for j in 0..=i {
+        let mut s = a[i * n + j];
+        for (x, y) in a[i * n..][..j].iter().zip(&a[j * n..][..j]) { less(&mut s, x, y) }
+        if i == j { for l in 0..4 { s[l] = s[l].max(1e-12).sqrt() } } else { part(&mut s, &a[j * n + j]) }
+        a[i * n + j] = s;
+    } }
+    for i in 0..n { let mut s = b[i]; for k in 0..i { less(&mut s, &a[i * n + k], &b[k]) } part(&mut s, &a[i * n + i]); b[i] = s }
+    for i in (0..n).rev() { let mut s = b[i]; for k in i + 1..n { less(&mut s, &a[k * n + i], &b[k]) } part(&mut s, &a[i * n + i]); b[i] = s }
+}
+
 /// Whole numbers for the weights that were found.
 pub fn whole_weights(x: &[f64]) -> Vec<i32> {
     let r = |v: f64| if v.is_finite() { v.round().clamp(-32767.0, 32767.0) as i32 } else { 0 };
@@ -659,8 +688,14 @@ pub fn guides(from: &[u32]) -> Vec<u8> {
     from.chunks(SYMBOLS).flat_map(|c| { let mut k = 0; (0..128).map(move |g| { while k + 1 < SYMBOLS && c[k + 1] <= g * 128 { k += 1 } k as u8 }).collect::<Vec<_>>() }).collect()
 }
 
-/// One pass, for restoring or checking.
-struct Work<'a> { v: View<'a>, sets: Sets, n: usize, c: usize }
+/// One pass, for restoring or checking. `last`: the last column where `many` can begin (none if it is less than 0).
+struct Work<'a> { v: View<'a>, sets: Sets, n: usize, c: usize, last: isize }
+
+/// What is expected at 64 places, and what is there if that is known. `many` can write a little more at both ends.
+struct Spots { at: [usize; TEAM + 32], mu: [i32; TEAM + 32], size: [i32; TEAM + 32], value: [i32; TEAM + 32], error: [i32; TEAM + 32] }
+impl Spots { fn new() -> Self { Spots { at: [0; TEAM + 32], mu: [0; TEAM + 32], size: [0; TEAM + 32], value: [0; TEAM + 32], error: [0; TEAM + 32] } } }
+/// The first of the 64.
+const HERE: usize = 16;
 
 struct Job<'a> { all: Vec<Work<'a>>, lanes: usize, from: Vec<u32>, both: Vec<u32>, guide: Vec<u8>, chances: &'a [u32], words: Vec<u16>, px: Shared<u16>, err: Shared<u16> }
 
@@ -676,7 +711,11 @@ impl<'a> Job<'a> {
         let lanes = m.lanes;
         if ends.len() != lanes || states.len() != lanes || ends.windows(2).any(|e| e[0] > e[1]) || ends[lanes - 1] as usize != words.len() { return None }
         let from = starts(&m.chances);
-        let all = all.iter().enumerate().map(|(k, p)| Work { v: View::new(m, p, k, Layout::planes(m)), sets: Sets::new(m, k), n: p.rows(m.height) * p.columns(m.width), c: p.columns(m.width) }).collect();
+        let all = all.iter().enumerate().map(|(k, p)| {
+            let (v, c) = (View::new(m, p, k, Layout::planes(m)), p.columns(m.width));
+            let end = (v.inner.3 as isize - p.ox as isize + p.step as isize - 1).div_euclid(p.step as isize).min(c as isize); // the columns that are inside
+            Work { v, sets: Sets::new(m, k), n: p.rows(m.height) * c, c, last: (end - 16) & !3 }
+        }).collect();
         let mut w = Vec::with_capacity(words.len() + 2);
         w.extend_from_slice(words);
         w.extend_from_slice(&[0, 0]); // for damaged files
@@ -700,14 +739,13 @@ impl<'a> Job<'a> {
     #[inline(always)]
     fn run<const AVX: bool, const CHECK: bool>(&self, pass: usize, first: usize, now: &mut [Team]) -> bool {
         let w = &self.all[pass];
-        let (v, part, mut good) = (&w.v, part(w.n, self.lanes), true);
+        let (v, part, mut good, mut spots) = (&w.v, part(w.n, self.lanes), true, Spots::new());
         for (k, now) in now.iter_mut().enumerate() { let from = (first + k) * part; for base in (from..w.n.min(from + part)).step_by(TEAM) {
             let count = TEAM.min(w.n - base);
-            let (mut at, mut mus, mut sizes) = ([0usize; TEAM], [0i32; TEAM], [0i32; TEAM]);
             // SAFETY: every place is in the picture, is written by one thread, and everything around it was done in the passes before.
-            unsafe { self.places::<AVX, true>(w, base, count, &mut at, &mut mus, &mut sizes) }
+            unsafe { self.places::<AVX, true, CHECK>(w, base, count, &mut spots) }
             #[cfg(target_arch = "x86_64")]
-            if AVX && CHECK && count == TEAM { good &= unsafe { self.compare(v, now, &at, &mus, &sizes) }; continue }
+            if AVX && CHECK && count == TEAM { good &= unsafe { self.compare(v, now, &spots) }; continue }
             for k in 0..count {
                 let (x, next) = (&mut now.x[k], &mut now.next[k]);
                 // (Without a jump: whether a word is needed can't be foreseen.)
@@ -716,7 +754,7 @@ impl<'a> Job<'a> {
                     *x = std::hint::select_unpredictable(need, *x << 16 | word, *x);
                     *next = next.wrapping_add(need as u32);
                 };
-                let (i, mu, size) = (at[k], mus[k], sizes[k] as usize);
+                let (i, mu, size) = (spots.at[HERE + k], spots.mu[HERE + k], spots.size[HERE + k] as usize);
                 // SAFETY: as above.
                 unsafe {
                     let ctx = v.context(size, mu);
@@ -737,7 +775,7 @@ impl<'a> Job<'a> {
                     *x >>= bits;
                     take(x);
                     let value = if s == 0 { rest } else { ((s as i32 + View::zero(size, mu)) << bits) as u32 | rest } as u16;
-                    if CHECK { good &= *self.px.get().add(i) == value ^ v.flip as u16; continue }
+                    if CHECK { good &= *self.px.get().add(i) == value ^ v.flip as u16 && *self.err.get().add(i) == v.error(value, mu); continue }
                     *self.px.get().add(i) = value ^ v.flip as u16;
                     *self.err.get().add(i) = v.error(value, mu);
                 }
@@ -746,9 +784,24 @@ impl<'a> Job<'a> {
         good
     }
 
-    /// What is expected at the next pixels of a pass, up to 64.
+    /// 16 numbers of the planes that belong to one of the finest passes.
+    /// # Safety
+    /// For a processor with AVX2. All of them must be in the planes, and there must be room for them.
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2,bmi1,bmi2,lzcnt")]
+    #[inline]
+    unsafe fn sixteen<const S: usize>(from: *const u16, flip: i32, to: *mut i32) {
+        use std::arch::x86_64::*;
+        let flip = _mm256_set1_epi32(flip);
+        for k in 0..2 {
+            let v = if S == 1 { _mm256_cvtepu16_epi32(_mm_loadu_si128(from.add(8 * k).cast())) } else { _mm256_and_si256(_mm256_loadu_si256(from.add(16 * k).cast()), _mm256_set1_epi32(0xFFFF)) };
+            _mm256_storeu_si256(to.add(8 * k).cast(), _mm256_xor_si256(v, flip));
+        }
+    }
+
+    /// What is expected at the next pixels of a pass, up to 64. `KNOWN`: also what is there.
     #[inline(always)]
-    unsafe fn places<const AVX: bool, const FULL: bool>(&self, w: &Work, base: usize, count: usize, at: &mut [usize; TEAM], mus: &mut [i32; TEAM], sizes: &mut [i32; TEAM]) {
+    unsafe fn places<const AVX: bool, const FULL: bool, const KNOWN: bool>(&self, w: &Work, base: usize, count: usize, to: &mut Spots) {
         let (v, c, step) = (&w.v, w.c, w.v.p.step);
         let (px, err) = (self.px.get() as *const u16, self.err.get() as *const u16);
         let (mut row, mut col, mut k) = (base / c, base % c, 0);
@@ -757,24 +810,35 @@ impl<'a> Job<'a> {
             let i = v.at.place(yy, xx);
             #[cfg(target_arch = "x86_64")]
             if AVX && v.inside(yy, xx) {
-                if step <= 8 && col & 3 == 0 && k + 16 <= count && col + 16 <= c && v.inside(yy, xx + 15 * step) {
+                // 16 at once have to begin at every fourth column, and end inside. If that is a little earlier than here,
+                // some are done twice, with the same result; at the end some are done that nobody asked for.
+                let first = (col & !3).min(w.last.max(0) as usize);
+                let (twice, x) = (col - first, v.p.ox + first * step);
+                if step <= 8 && w.last >= 0 && twice < 16 && v.inside(yy, x) {
                     let groups = v.m.groups.as_ptr().add(yy / BLOCK * v.m.width.div_ceil(BLOCK));
-                    let sets = std::array::from_fn(|n| w.sets.0[*groups.add((xx + 4 * n * step) / BLOCK) as usize & (SETS - 1)].as_ptr());
-                    let (mu, size) = (mus.as_mut_ptr().add(k), sizes.as_mut_ptr().add(k));
+                    let sets = std::array::from_fn(|n| w.sets.0[*groups.add((x + 4 * n * step) / BLOCK) as usize & (SETS - 1)].as_ptr());
+                    let (i, k0) = (i - twice * (step / 4), HERE + k - twice);
+                    let (mu, size) = (to.mu.as_mut_ptr().add(k0), to.size.as_mut_ptr().add(k0));
                     if step == 4 { v.many::<1, FULL>(px.add(i), err.add(i), sets, mu, size) } else { v.many::<2, FULL>(px.add(i), err.add(i), sets, mu, size) }
-                    for n in 0..16 { at[k + n] = i + n * (step / 4) }
-                    (k, col) = (k + 16, col + 16);
+                    if KNOWN {
+                        let (value, error) = (to.value.as_mut_ptr().add(k0), to.error.as_mut_ptr().add(k0));
+                        if step == 4 { Self::sixteen::<1>(px.add(i), v.flip, value); Self::sixteen::<1>(err.add(i), 0, error) } else { Self::sixteen::<2>(px.add(i), v.flip, value); Self::sixteen::<2>(err.add(i), 0, error) }
+                    }
+                    for n in 0..16 { to.at[k0 + n] = i + n * (step / 4) }
+                    (k, col) = (k + 16 - twice, col + 16 - twice);
                 } else {
                     let (mu, size) = v.both(px, err, yy, xx);
-                    (at[k], mus[k], sizes[k]) = (i, mu, size as i32);
+                    (to.at[HERE + k], to.mu[HERE + k], to.size[HERE + k]) = (i, mu, size as i32);
+                    if KNOWN { (to.value[HERE + k], to.error[HERE + k]) = (*px.add(i) as i32 ^ v.flip, *err.add(i) as i32) }
                     (k, col) = (k + 1, col + 1);
                 }
                 if col == c { (row, col) = (row + 1, 0) }
                 continue;
             }
             let place = v.predict(px, yy, xx);
-            (at[k], mus[k]) = (i, place.mu);
-            if FULL { sizes[k] = v.size(&v.parts(&v.around(err, yy, xx, 16, 0), &place)) as i32 }
+            (to.at[HERE + k], to.mu[HERE + k]) = (i, place.mu);
+            if FULL { to.size[HERE + k] = v.size(&v.parts(&v.around(err, yy, xx, 16, 0), &place)) as i32 }
+            if KNOWN { (to.value[HERE + k], to.error[HERE + k]) = (*px.add(i) as i32 ^ v.flip, *err.add(i) as i32) }
             (k, col) = (k + 1, col + 1);
             if col == c { (row, col) = (row + 1, 0) }
         }
@@ -784,16 +848,18 @@ impl<'a> Job<'a> {
     #[cfg(target_arch = "x86_64")]
     #[target_feature(enable = "avx2,bmi1,bmi2,lzcnt")]
     #[inline]
-    unsafe fn compare(&self, v: &View, now: &mut Team, at: &[usize; TEAM], mus: &[i32; TEAM], sizes: &[i32; TEAM]) -> bool {
+    unsafe fn compare(&self, v: &View, now: &mut Team, spots: &Spots) -> bool {
         use std::arch::x86_64::*;
         let (all, zero) = (|v: i32| _mm256_set1_epi32(v), _mm256_setzero_si256());
-        let px = self.px.get();
-        let values: [i32; TEAM] = std::array::from_fn(|k| (*px.add(*at.get_unchecked(k)) ^ 1 << 15) as i32);
+        let coarse = _mm_cvtsi32_si128(v.coarse as i32);
         let last = all(self.words.len() as i32 - 2);
         let mut bad = zero;
         for k in (0..TEAM).step_by(8) {
             let get = |a: *const i32| _mm256_loadu_si256(a.add(k).cast());
-            let (mu, size, value) = (get(mus.as_ptr()), get(sizes.as_ptr()), get(values.as_ptr()));
+            let spot = |a: &[i32; TEAM + 32]| get(a.as_ptr().add(HERE));
+            let (mu, size, value) = (spot(&spots.mu), spot(&spots.size), spot(&spots.value));
+            let error = _mm256_srl_epi32(_mm256_abs_epi32(_mm256_sub_epi32(_mm256_slli_epi32::<4>(value), mu)), coarse);
+            bad = _mm256_or_si256(bad, _mm256_xor_si256(_mm256_min_epi32(error, all(0xFFFF)), spot(&spots.error)));
             let (mut x, mut next) = (get(now.x.as_ptr().cast()), get(now.next.as_ptr().cast()));
             let mut take = |x: __m256i| {
                 let need = _mm256_cmpeq_epi32(_mm256_srli_epi32::<16>(x), zero);
@@ -836,14 +902,14 @@ impl<'a> Job<'a> {
     fn errors_<const AVX: bool>(&self, rows: std::ops::Range<usize>) {
         for w in &self.all {
             let (p, v) = (w.v.p, &w.v);
+            let mut spots = Spots::new();
             let row = |y: usize| y.saturating_sub(p.oy).div_ceil(p.step);
             for base in (row(rows.start) * w.c..row(rows.end) * w.c).step_by(TEAM) {
                 let count = TEAM.min(row(rows.end) * w.c - base);
-                let (mut at, mut mus, mut sizes) = ([0usize; TEAM], [0i32; TEAM], [0i32; TEAM]);
                 // SAFETY: every place is in the picture, and written by one thread.
                 unsafe {
-                    self.places::<AVX, false>(w, base, count, &mut at, &mut mus, &mut sizes);
-                    for k in 0..count { *self.err.get().add(at[k]) = v.error(*self.px.get().add(at[k]) ^ v.flip as u16, mus[k]) }
+                    self.places::<AVX, false, false>(w, base, count, &mut spots);
+                    for k in HERE..HERE + count { *self.err.get().add(spots.at[k]) = v.error(*self.px.get().add(spots.at[k]) ^ v.flip as u16, spots.mu[k]) }
                 }
             }
         }
@@ -851,16 +917,17 @@ impl<'a> Job<'a> {
 }
 
 /// Between rows and planes.
-fn arrange(at: Layout, width: usize, rows: &mut [u16], planes: Shared<u16>, back: bool) {
+fn arrange(at: Layout, width: usize, rows: &mut [u16], planes: Shared<u16>, back: bool, flip: u16, alone: bool) {
     let height = rows.len() / width;
-    parallel(rows.chunks_mut(width * height.div_ceil(64).max(4)).enumerate().map(|(k, part)| move || for (y, r) in part.chunks_mut(width).enumerate() {
+    let jobs = rows.chunks_mut(width * height.div_ceil(64).max(4)).enumerate().map(|(k, part)| move || for (y, r) in part.chunks_mut(width).enumerate() {
         let y = k * height.div_ceil(64).max(4) + y;
         // SAFETY: every row has places of its own in the planes.
         unsafe {
             let p: [*mut u16; 4] = std::array::from_fn(|x| planes.get().add(at.place(y, x)));
-            for (c, r) in r.chunks_mut(4).enumerate() { for (r, p) in r.iter_mut().zip(p) { if back { *r = *p.add(c) ^ 1 << 15 } else { *p.add(c) = *r ^ 1 << 15 } } }
+            for (c, r) in r.chunks_mut(4).enumerate() { for (r, p) in r.iter_mut().zip(p) { if back { *r = *p.add(c) ^ flip } else { *p.add(c) = *r ^ flip } } }
         }
-    }).collect());
+    });
+    if alone { jobs.for_each(|mut j| j()) } else { parallel(jobs.collect()); }
 }
 
 /// Restores the pixels. None if the streams don't fit; damaged streams give wrong pixels, but nothing worse.
@@ -879,22 +946,34 @@ pub fn decode(m: &Model, ends: &[u32], states: &[u32], words: &[u16]) -> Option<
         job.go::<DECODE>(k, first, unsafe { std::slice::from_raw_parts_mut(now.get().add(first), sizes[k].min(teams - first)) });
     });
     let mut out = vec![0u16; m.width * m.height];
-    arrange(at, m.width, &mut out, p, true);
+    arrange(at, m.width, &mut out, p, true, 1 << 15, false);
     Some(out)
+}
+
+/// The errors of all pixels, row by row, as `check` wants them. The card waits for this: no other thread helps, because
+/// those have enough to do.
+pub fn errors_in_planes(m: &Model, err: &mut [u16]) -> Room {
+    let at = Layout::planes(m);
+    let mut room = Room::new(at.whole());
+    arrange(at, m.width, err, Shared(room.0.as_mut_ptr()), false, 0, true);
+    room
 }
 
 /// Would `decode` restore exactly these pixels? Because they are known, there is no need to wait for one pass after the
 /// other, and nothing has to be searched: this takes much less time.
-pub fn check(m: &Model, ends: &[u32], states: &[u32], words: &[u16], px: &mut [u16]) -> bool {
+/// `err` are the errors that somebody found already, see `errors_in_planes`. They are not trusted: they are compared with
+/// those that belong to the predictions here, which need nothing but the pixels.
+pub fn check(m: &Model, ends: &[u32], states: &[u32], words: &[u16], px: &mut [u16], err: Option<Room>) -> bool {
     if px.len() != m.width * m.height { return false }
     let at = Layout::planes(m);
-    let (mut planes, mut err) = (Room::new(at.whole()), Room::new(at.whole()));
+    if err.as_ref().is_some_and(|e| e.0.len() != at.whole()) { return false }
+    let (known, mut planes, mut err) = (err.is_some(), Room::new(at.whole()), err.unwrap_or_else(|| Room::new(at.whole())));
     let (p, e, all) = (Shared(planes.0.as_mut_ptr()), Shared(err.0.as_mut_ptr()), passes(m.swap));
-    arrange(at, m.width, px, p, false);
+    arrange(at, m.width, px, p, false, 1 << 15, false);
     let Some((job, mut now)) = Job::new(m, ends, states, words, p, e, &all) else { return false };
     let (job, height) = (&job, m.height);
     let n = height.div_ceil(crate::pool::limit().max(1) * 4).next_multiple_of(4);
-    parallel((0..height).step_by(n).map(|y| move || job.errors(y..height.min(y + n))).collect());
+    if !known { parallel((0..height).step_by(n).map(|y| move || job.errors(y..height.min(y + n))).collect()); }
     let n = now.len().div_ceil(crate::pool::limit().max(1) * 4);
     parallel(now.chunks_mut(n).enumerate().map(|(k, now)| move || {
         let mut good = true;
@@ -907,29 +986,39 @@ pub fn check(m: &Model, ends: &[u32], states: &[u32], words: &[u16], px: &mut [u
 /// Bytes of the parts of the model, before they are packed.
 fn sizes(blocks: usize) -> [usize; 5] { [blocks, PASSES * SETS * WEIGHTS * 2, PASSES * PARTS * 4, PASSES * CELLS, CONTEXTS * SYMBOLS * 2] }
 
-/// Everything in the model as bytes. The high and the low halves of numbers are apart: that is easier to pack.
+/// The parts of the model as bytes. The high and the low halves of numbers are apart: that is easier to pack.
+fn parts(m: &Model) -> [Vec<u8>; 5] {
+    let put = |v: &[u32], n: usize| -> Vec<u8> { (0..n).rev().flat_map(|k| v.iter().map(move |v| (v >> (8 * k)) as u8)).collect() };
+    let signed = |v: &[i32]| v.iter().map(|&v| v as u32).collect::<Vec<_>>();
+    [m.groups.clone(), put(&signed(&m.weights), 2), put(&signed(&m.scale), 4), put(&signed(&m.mend), 1), put(&m.chances, 2)]
+}
+
 fn write_model(t: &Tables, m: &Model) -> Vec<u8> {
     let mut out = Vec::new();
     for v in [m.max, m.swap as u32, m.lanes as u32, m.mean] { out.extend_from_slice(&v.to_le_bytes()) }
-    let put = |v: &[u32], n: usize| -> Vec<u8> { (0..n).rev().flat_map(|k| v.iter().map(move |v| (v >> (8 * k)) as u8)).collect() };
-    let signed = |v: &[i32]| v.iter().map(|&v| v as u32).collect::<Vec<_>>();
-    let parts = [m.groups.clone(), put(&signed(&m.weights), 2), put(&signed(&m.scale), 4), put(&signed(&m.mend), 1), put(&m.chances, 2)];
-    let packed = parallel(parts.into_iter().map(|mut p| move || { let mut e = Encoder::new(); crate::bytes::code(&mut e, t, &mut p); e.finish() }).collect());
+    let packed = parallel(parts(m).into_iter().map(|p| move || { let mut e = Encoder::new(); crate::bytes::code_like(&mut e, t, &mut p.clone(), &p); e.finish() }).collect());
     packed.iter().for_each(|p| out.extend_from_slice(&(p.len() as u32).to_le_bytes()));
     packed.iter().for_each(|p| out.extend_from_slice(p));
     out
 }
 
-fn read_model(t: &Tables, z: &[u8], width: usize, height: usize) -> Option<Model> {
+/// `like`: what will probably come out, if that is known. It only makes it quicker.
+fn read_model(t: &Tables, z: &[u8], width: usize, height: usize, like: Option<&Model>) -> Option<Model> {
+    let like = like.map(parts);
     let n: Vec<u32> = z.get(..36)?.chunks_exact(4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
     let (max, lanes) = (n[0], n[2] as usize);
     if max > 65535 || n[1] > 1 || lanes != self::lanes(width * height) || n[3] > max { return None }
     let mut at = 36usize;
     let mut jobs = Vec::new();
-    for (&z_size, size) in n[4..].iter().zip(sizes(width.div_ceil(BLOCK) * height.div_ceil(BLOCK))) {
+    for (k, (&z_size, size)) in n[4..].iter().zip(sizes(width.div_ceil(BLOCK) * height.div_ceil(BLOCK))).enumerate() {
         let part = z.get(at..at.checked_add(z_size as usize)?)?;
         at += z_size as usize;
-        jobs.push(move || { let mut p = vec![0u8; size]; crate::bytes::code(&mut Decoder::new(part), t, &mut p); p });
+        let like = like.as_ref().map(|l| &l[k][..]);
+        jobs.push(move || {
+            let (mut p, mut c) = (vec![0u8; size], Decoder::new(part));
+            match like { Some(l) => crate::bytes::code_like(&mut c, t, &mut p, l), None => crate::bytes::code(&mut c, t, &mut p) }
+            p
+        });
     }
     let parts = parallel(jobs);
     let get = |p: &[u8], n: usize| -> Vec<u32> { let k = p.len() / n; (0..k).map(|i| (0..n).fold(0, |v, b| v << 8 | p[b * k + i] as u32)).collect() };
@@ -952,11 +1041,15 @@ pub fn pack(t: &Tables, px: &mut [u16], width: usize, height: usize, max: u32) -
         a += px[i + 1].abs_diff(px[i + width]) as u64;
         b += px[i].abs_diff(px[i + width + 1]) as u64;
     } }
-    let (m, ends, states, words) = crate::gpu::with(|g| g.encode(px, width, height, max, b < a))?;
+    let (m, ends, states, words, err) = crate::gpu::with(|g| {
+        let (m, ends, states, words) = g.encode(px, width, height, max, b < a)?;
+        let err = g.errors(&m)?;
+        Some((m, ends, states, words, err))
+    })?;
     let mut clock = std::time::Instant::now();
     let (same, model) = std::thread::scope(|s| {
-        let model = s.spawn(|| Some(write_model(t, &m)).filter(|z| read_model(t, z, width, height).is_some_and(|again| again == m)));
-        let same = check(&m, &ends, &states, &words, px);
+        let model = s.spawn(|| Some(write_model(t, &m)).filter(|z| read_model(t, z, width, height, Some(&m)).is_some_and(|again| again == m)));
+        let same = check(&m, &ends, &states, &words, px, Some(err));
         (same, model.join().ok().flatten())
     });
     crate::gpu::time("check by the processor", &mut clock);
@@ -971,7 +1064,7 @@ pub fn pack(t: &Tables, px: &mut [u16], width: usize, height: usize, max: u32) -
 /// The pixels, with the graphics card if it may be used, or else with the processor. `sure`: only with the processor.
 pub fn unpack(t: &Tables, z: &[&[u8]], width: usize, height: usize, sure: bool) -> Option<Vec<u16>> {
     if width < LEAST || height < LEAST || width.checked_mul(height)? > 1 << 30 || z.len() != STREAMS { return None }
-    let m = read_model(t, z[0], width, height)?;
+    let m = read_model(t, z[0], width, height, None)?;
     let (states, sizes) = z[1].split_at_checked(4 * m.lanes)?;
     if sizes.len() != 2 * m.lanes || z[2].len() % 2 != 0 { return None }
     let states: Vec<u32> = states.chunks_exact(4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
@@ -985,9 +1078,8 @@ pub fn unpack(t: &Tables, z: &[&[u8]], width: usize, height: usize, sure: bool) 
 }
 
 fn bytes_of(words: &[u16]) -> Vec<u8> {
-    let (mut out, n) = (vec![0u8; words.len() * 2], 1 << 20);
-    parallel(out.chunks_mut(2 * n).zip(words.chunks(n)).map(|(o, w)| move || o.chunks_exact_mut(2).zip(w).for_each(|(o, w)| o.copy_from_slice(&w.to_le_bytes()))).collect());
-    out
+    if let Some(b) = crate::camera::plain(words) { return b.to_vec() }
+    words.iter().flat_map(|w| w.to_le_bytes()).collect()
 }
 
 #[cfg(test)]
@@ -1011,17 +1103,41 @@ mod tests {
             let mut m = learn(&px, w, h, max, k % 2 == 1);
             let (ends, states, mut words) = encode(&px, &mut m);
             assert!(decode(&m, &ends, &states, &words).unwrap() == px, "{w} {h}");
-            assert!(check(&m, &ends, &states, &words, &mut px));
+            assert!(check(&m, &ends, &states, &words, &mut px, None));
+            let mut err = errors(&px, &m, &passes(m.swap));
+            assert!(check(&m, &ends, &states, &words, &mut px, Some(errors_in_planes(&m, &mut err))));
+            for i in [0, w * 100 + 77, w * h - 1] {
+                err[i] ^= 1;
+                assert!(!check(&m, &ends, &states, &words, &mut px, Some(errors_in_planes(&m, &mut err))));
+                err[i] ^= 1;
+            }
             let t = Tables::new();
-            assert!(read_model(&t, &write_model(&t, &m), w, h).unwrap() == m);
+            for like in [None, Some(&m)] { assert!(read_model(&t, &write_model(&t, &m), w, h, like).unwrap() == m) }
             let old = px[w * h / 2];
             px[w * h / 2] ^= 1;
-            assert!(!check(&m, &ends, &states, &words, &mut px));
+            assert!(!check(&m, &ends, &states, &words, &mut px, None));
             px[w * h / 2] = old;
             let n = words.len() / 3;
             words[n] ^= 1 << (k * 2);
-            assert!(!check(&m, &ends, &states, &words, &mut px));
+            assert!(!check(&m, &ends, &states, &words, &mut px, None));
             assert!(decode(&m, &ends, &states, &words).unwrap() != px);
+        }
+    }
+    #[test]
+    fn four_at_once() {
+        let mut r = 1u32;
+        let mut next = || { r = r.wrapping_mul(1664525).wrapping_add(1013904223); (r >> 8) as f64 / 65536.0 - 90.0 };
+        for n in [1, 2, WEIGHTS] {
+            let rows: Vec<Vec<f64>> = (0..4).map(|l| (0..if l == 3 { 0 } else { n * 2 } * n).map(|_| next()).collect()).collect(); // the last one is empty
+            let mut one: Vec<(Vec<f64>, Vec<f64>)> = rows.iter().map(|v| {
+                let at = |i: usize, j: usize| v.chunks(n).map(|r| r[i] * r[j]).sum::<f64>();
+                ((0..n * n).map(|k| at(k / n, k % n)).collect(), (0..n).map(|k| v.chunks(n).map(|r| r[k] * r[0] * 0.3 + r[k]).sum()).collect())
+            }).collect();
+            let mut a: Vec<[f64; 4]> = (0..n * n).map(|k| std::array::from_fn(|l| one[l].0[k])).collect();
+            let mut b: Vec<[f64; 4]> = (0..n).map(|k| std::array::from_fn(|l| one[l].1[k])).collect();
+            solve_four(&mut a, &mut b);
+            one.iter_mut().for_each(|(a, b)| solve(a, b));
+            assert!((0..n).all(|k| (0..4).all(|l| b[k][l].to_bits() == one[l].1[k].to_bits())), "{n}");
         }
     }
     #[test]
@@ -1030,6 +1146,7 @@ mod tests {
         for (k, (w, h, max)) in SIZES.into_iter().enumerate() {
             let px = made(w, h, max);
             let (m, ends, states, words) = g.encode(&px, w, h, max, k % 2 == 1).unwrap();
+            assert!(check(&m, &ends, &states, &words, &mut px.clone(), Some(g.errors(&m).unwrap())));
             let mut again = m.clone();
             again.chances.clear();
             assert!(encode(&px, &mut again) == (ends.clone(), states.clone(), words.clone()) && again == m, "{w} {h}");
@@ -1048,7 +1165,7 @@ mod tests {
         let z = [write_model(&t, &m), table, bytes_of(&words)];
         let get = |z: &[Vec<u8>; 3]| unpack(&t, &[&z[0], &z[1], &z[2]], w, h, true);
         assert!(get(&z).unwrap() == px);
-        assert!(check(&m, &ends, &states, &words, &mut px));
+        assert!(check(&m, &ends, &states, &words, &mut px, None));
         let mut r = 5u32;
         let mut next = |n: usize| { r = r.wrapping_mul(1664525).wrapping_add(1013904223); (r >> 8) as usize % n };
         for k in 0..240 {

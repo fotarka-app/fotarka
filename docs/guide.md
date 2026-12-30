@@ -31,7 +31,7 @@ This looks at how the file is built, not at every pixel: no message is no proof 
 **Right-click menu.** In Explorer, right-click photos, videos or folders and choose **Fotarka**. For photos and videos: compress each of them, or put the chosen ones in one archive. For a folder: compress the photos and videos in it, archive it in one file, or check its `.fka` files. A `.fka` file has such a menu too. In Windows 11 they are under "Show more options".
 Only a small window opens, and each new right-click gets its own. It shows the time left, how much smaller the files are so far, and about how large everything will be when it is done.
 
-![The small window while it works](small-dark.png)
+<img src="small-dark.png" width="547" alt="The small window while it works">
 
 - The estimate takes the rest to be like what is done already, so it moves at the start and gets better on the way.
 - **Show the list** opens the large window, with everything else that Fotarka can do. The work goes on.
@@ -72,6 +72,8 @@ This was tested with folders that are built like a Resolve archive, not yet in R
 Versions before 1.6 can't open these archives.
 
 ## Search all archives
+
+![Search all archives](search-dark.png)
 
 **Tools > Search all archives** finds a file in every archive that Fotarka knows, also when its drive is not connected.
 
@@ -249,7 +251,7 @@ Good to know:
 
 ## Speed
 
-Measured on a computer with 16 threads:
+RAW and JPEG photos, compared with other programs: see [What it saves](savings.md#speed-compared-with-other-programs). Videos and PNG, measured on a computer with 16 threads:
 
 | Files | Pack | Restore |
 |---|---|---|
@@ -272,12 +274,16 @@ Measured on a computer with 16 threads:
 
 ### Graphics card
 
+<img src="options-dark.png" width="596" alt="The options for the processor and the graphics card">
+
 **Options > Processor and disk > Use the graphics card for RAW photos** is off until you switch it on. The line below it shows which card was found.
 
-- It works for RAW photos with the usual colour pattern (Bayer) and at least 4 megapixels: uncompressed Sony ARW, Hasselblad 3FR, Nikon NEF, DNG and others, and also most that are losslessly compressed, such as DNG files from Lightroom.
-  All other files are packed by the processor, as before: JPEG, videos and other pictures, Sony ARW with lossy compression, Canon CR3, Fujifilm X-Trans, and the newest RW2 files of Panasonic.
-- A batch of such photos is packed about 3.5 to 6 times as fast on the computer that was tested, and checked and restored faster too. For a single photo the difference is small. [Measurements](savings.md#with-the-graphics-card)
-- **To see whether it is used:** the list says "Compressed by the graphics card", and the line at the end how many photos it packed. In the Task Manager the card is only partly busy (20 to 50% here), and the processor stays at or near 100%: it reads, checks and saves every photo, and the card waits for that.
+- It works for RAW photos with the usual colour pattern (Bayer) and at least 4 megapixels: Sony ARW, Hasselblad 3FR, Nikon NEF, Canon CR2 and CR3, Pentax PEF, Olympus ORF, Fujifilm RAF, Panasonic RW2, DNG and others, if they are uncompressed or losslessly compressed.
+  All other files are packed by the processor, as before: JPEG, videos and other pictures, Sony ARW and Nikon NEF with lossy compression, Canon CR3 with C-RAW, Fujifilm X-Trans, and some RW2 files of Panasonic. Only Hasselblad, Sony and DNG were tested with real photos, the others with generated files.
+- A batch of such photos is packed about 6 to 7 times as fast on the computer that was tested, and checked and restored faster too. For a single photo the difference is small. [Measurements](savings.md#with-the-graphics-card)
+- **To see whether it is used:** the list says "Compressed by the graphics card", and the line at the end how many photos it packed. In the Task Manager the card is about half busy (choose "Compute" above one of its graphs, or it may show only a few percent), and the processor stays at or near 100%: it reads, checks and saves every photo, packs the previews, and the card waits for that.
+- Since version 1.13 the card works on up to three photos at once, and the processor needs about a third less time for its part. The files are the same as before.
+- Photos of more than 134 MP are packed by the card since version 1.13.
 - Version 1.12.0 did not use the card for photos of 14 or 12 bits in two bytes, such as those of the Sony A7 III. Version 1.12.1 does. The files that 1.12.0 made of them are fine.
 - DNG files of Lightroom's noise reduction ("Enhanced-NR") are mostly compressed data already. They get only about 3% smaller, and are not faster with the card.
 - The files get about as small: from slightly smaller to about 1% larger with large photos, and up to 5% larger with small ones.

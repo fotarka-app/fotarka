@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "fotarka"
-version = "1.12.1"
+version = "1.13.0"
 
 [[package]]
 name = "fotarka_thumbs"

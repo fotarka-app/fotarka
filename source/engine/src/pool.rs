@@ -86,13 +86,72 @@ pub fn work<T>(f: impl FnOnce() -> T) -> T {
     f()
 }
 
+type Job = Box<dyn FnOnce() + Send>;
+/// Threads that stay for the next work: Windows takes long to make one, above all when the driver of a graphics card is loaded.
+struct Crew { jobs: VecDeque<Job>, threads: usize, idle: usize }
+static CREW: Mutex<Crew> = Mutex::new(Crew { jobs: VecDeque::new(), threads: 0, idle: 0 });
+static CALL: Condvar = Condvar::new();
+
+/// Gives work to the crew. More threads are only made if there are fewer than processors. No job waits for another one.
+fn hand_out(jobs: Vec<Job>) {
+    let mut c = CREW.lock().unwrap_or_else(|e| e.into_inner());
+    let n = jobs.len();
+    c.jobs.extend(jobs);
+    while c.idle < c.jobs.len() && c.threads < processors() {
+        let made = std::thread::Builder::new().spawn(|| {
+            let mut c = CREW.lock().unwrap_or_else(|e| e.into_inner());
+            loop {
+                if let Some(j) = c.jobs.pop_front() {
+                    c.idle -= 1;
+                    drop(c);
+                    j();
+                    c = CREW.lock().unwrap_or_else(|e| e.into_inner());
+                    c.idle += 1;
+                } else { c = CALL.wait(c).unwrap_or_else(|e| e.into_inner()) }
+            }
+        });
+        if made.is_err() { assert!(c.threads > 0, "no threads"); break }
+        c.threads += 1;
+        c.idle += 1;
+    }
+    drop(c);
+    for _ in 0..n { CALL.notify_one() }
+}
+
 /// Runs the tasks side by side and returns their results in order.
 pub fn parallel<T: Send, F: FnOnce() -> T + Send>(tasks: Vec<F>) -> Vec<T> {
-    if inside() { return tasks.into_iter().map(|f| f()).collect() }
-    std::thread::scope(|s| {
-        let all: Vec<_> = tasks.into_iter().map(|f| s.spawn(move || work(f))).collect();
-        all.into_iter().map(|h| h.join().unwrap()).collect()
-    })
+    if inside() || tasks.is_empty() { return tasks.into_iter().map(|f| f()).collect() }
+    let left = Arc::new((Mutex::new(tasks.len()), Condvar::new()));
+    let mut results: Vec<Option<std::thread::Result<T>>> = tasks.iter().map(|_| None).collect();
+    let jobs = tasks.into_iter().zip(&mut results).map(|(f, to)| {
+        let left = left.clone();
+        let job: Box<dyn FnOnce() + Send + '_> = Box::new(move || {
+            *to = Some(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(f))));
+            // From here on nothing is touched any more but `left`, which this job owns a part of.
+            let mut n = left.0.lock().unwrap_or_else(|e| e.into_inner());
+            *n -= 1;
+            if *n == 0 { left.1.notify_one() }
+        });
+        // SAFETY: everything that the job borrows lives until this function ends, and that waits for all of the jobs. A job
+        // never ends before it has counted itself: a panic of the task is caught.
+        unsafe { std::mem::transmute::<Box<dyn FnOnce() + Send + '_>, Job>(job) }
+    }).collect();
+    hand_out(jobs);
+    let mut n = left.0.lock().unwrap_or_else(|e| e.into_inner());
+    while *n > 0 { n = left.1.wait(n).unwrap_or_else(|e| e.into_inner()) }
+    drop(n);
+    results.into_iter().map(|r| r.unwrap().unwrap_or_else(|e| std::panic::resume_unwind(e))).collect()
+}
+
+#[test]
+fn the_crew() {
+    std::thread::scope(|s| for k in 0..20usize { s.spawn(move || for n in [1usize, 3, 40] {
+        let own = vec![k; n];
+        assert!(parallel(own.iter().enumerate().map(|(i, v)| move || { let more = parallel(vec![|| i]); *v * 1000 + more[0] }).collect()) == (0..n).map(|i| k * 1000 + i).collect::<Vec<_>>());
+        assert!(std::panic::catch_unwind(|| parallel((0..n).map(|i| move || assert!(i != n / 2)).collect())).is_err());
+    }); });
+    let c = CREW.lock().unwrap();
+    assert!(c.jobs.is_empty() && c.threads <= processors());
 }
 
 /// Work in rounds: the parts of a round are done side by side, and all of them are finished before the next round

@@ -598,7 +598,7 @@ pub fn pack(t: &Tables, d: &[u8]) -> Option<(Vec<Vec<u8>>, bool)> {
     text.extend_from_slice(&extra);
     let (a, b) = std::thread::scope(|s| {
         let a = s.spawn(|| work(|| squeeze(&text).filter(|z| expand(z, text.len()).as_ref() == Some(&text))));
-        let b = if text.len() < 4 << 20 { let mut x = text.clone(); work(|| crate::format::sure(&mut x, |e, d| bytes::code(e, t, d), |c, d| bytes::code(c, t, d))) } else { None };
+        let b = if text.len() < 4 << 20 { work(|| bytes::sure(t, &text)) } else { None };
         (a.join().ok().flatten(), b)
     });
     let (how, z) = [(1u8, a), (2, b)].into_iter().filter_map(|(k, z)| z.map(|z| (k, z))).min_by_key(|z| z.1.len()).filter(|z| z.1.len() < text.len()).unwrap_or((0, text.clone()));

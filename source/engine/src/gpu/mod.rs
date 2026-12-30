@@ -1,7 +1,8 @@
 //! waves.rs on a graphics card. Every step gives what the version for processors would give; the checks compare them.
 mod vk;
 use crate::waves::*;
-use std::sync::{atomic::{AtomicBool, Ordering::Relaxed}, Mutex, OnceLock};
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::{atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed}, Condvar, Mutex, OnceLock};
 use vk::{Buffer, Card, Work, BINDINGS, NUMBERS};
 
 static PROGRAMS: [&[u8]; 10] = [include_bytes!("waves0.spv"), include_bytes!("waves1.spv"), include_bytes!("waves2.spv"), include_bytes!("waves3.spv"), include_bytes!("waves4.spv"),
@@ -15,7 +16,7 @@ const LANE: usize = 8; const WORD: usize = 9; const NOTE: usize = 10; const COUN
 const TASK: usize = 8192; // samples of one group of the least squares
 const JOBS: usize = 8192;
 
-pub struct Gpu { card: Card, b: Vec<Buffer>, up: Buffer, down: Buffer, room: usize }
+pub struct Gpu { card: Card, b: Vec<Buffer>, up: Buffer, down: Buffer, room: usize, /** The card had no memory left. */ full: bool }
 
 /// This thread goes before others as long as it exists: it has little to do itself, but keeps the card at work. That is
 /// also why it does everything alone: new threads would have to wait for a free processor first.
@@ -47,28 +48,55 @@ pub fn time(what: &str, t: &mut std::time::Instant) {
 impl Gpu {
     pub fn open(wanted: &str) -> Option<Gpu> {
         let card = Card::open(wanted, &PROGRAMS)?;
-        let mut g = Gpu { up: card.buffer(16, true, false)?, down: card.buffer(16, true, true)?, b: Vec::new(), room: 0, card };
+        let mut g = Gpu { up: card.buffer(16, true, false)?, down: card.buffer(16, true, true)?, b: Vec::new(), room: 0, full: false, card };
         g.reserve(1 << 22)?;
         Some(g)
     }
     pub fn name(&self) -> &str { &self.card.name }
     pub fn lost(&self) -> bool { self.card.lost }
+    /// The bytes of the card that may be used. FOTARKA_GPU_MEMORY is for tests: less than there is, in MB.
+    fn memory(&self) -> u64 {
+        let less = std::env::var("FOTARKA_GPU_MEMORY").ok().and_then(|v| v.parse::<u64>().ok()).map_or(u64::MAX, |v| v << 20);
+        self.card.memory().min(less) / 10 * 8
+    }
+    /// Gives back everything that it has on the card.
+    fn close(mut self) {
+        self.clear();
+        for b in [self.up, self.down] { self.card.free(b) }
+    }
+    /// How many photos can be on the card at once? Each needs room for more than 100 MP, about 1.4 GB. Graphics that are part
+    /// of the processor have no pauses to fill: there it would only take more memory.
+    fn places(&self) -> usize { ((self.memory() / 1_500_000_000) as usize).clamp(1, if self.card.shared { 1 } else { MOST }) }
 
     /// Room for pictures of this many pixels.
     fn reserve(&mut self, pixels: usize) -> Option<()> {
         if pixels <= self.room { return Some(()) }
+        let r = self.grow(pixels);
+        if r.is_none() { self.clear() }
+        r
+    }
+    fn clear(&mut self) {
+        for b in self.b.drain(..) { self.card.free(b) }
+        self.room = 0;
+    }
+    fn grow(&mut self, pixels: usize) -> Option<()> {
+        self.full = false;
         let n = pixels as u64;
         let size = |k: usize| -> u64 { match k {
             PX | ERR => n * 2, GEO => 64 * 72 * 4, GROUP | LIST => (n / 512 + 4096) * 4, WEIGHT => (PASSES * SETS * WEIGHTS * 4) as u64, SCALE => (PASSES * (PARTS + CELLS) * 4) as u64,
-            CHANCE => (CONTEXTS * SYMBOLS * 4) as u64, GUIDE => (CONTEXTS * 128) as u64, LANE => 32768 * 8, WORD => n * 5 / 2 + (4 << 20), NOTE => n * 4, COUNT => (CONTEXTS * SYMBOLS * 4).max(PASSES * CELLS * 8) as u64,
+            CHANCE => (CONTEXTS * SYMBOLS * 4) as u64, GUIDE => (CONTEXTS * 128) as u64, LANE => 32768 * 8, WORD => n * 5 / 2 + (8 << 20), NOTE => n * 4, COUNT => (CONTEXTS * SYMBOLS * 4).max(PASSES * CELLS * 8) as u64,
             SUMS => (JOBS * 630 * 4) as u64, JOB => JOBS as u64 * 16, _ => n * 9 / 4 + (1 << 20) } };
-        if (0..BINDINGS).any(|k| size(k) > self.card.largest) || (0..BINDINGS).map(size).sum::<u64>() > self.card.memory() / 10 * 8 { return None }
-        for b in self.b.drain(..) { self.card.free(b) }
-        self.room = 0;
+        let (all, most) = ((0..BINDINGS).map(size).sum::<u64>(), self.memory());
+        if (0..BINDINGS).any(|k| size(k) > self.card.largest) || all > most { return None }
+        self.clear();
+        // A very large photo needs more than its share: then there have to be fewer at once.
+        if all > most / SHARES.load(Relaxed).max(1) as u64 { self.full = true; return None }
+        self.full = true;
         for k in 0..BINDINGS { let b = self.card.buffer(size(k), false, false)?; self.b.push(b) }
         for (b, read) in [(&mut self.up, false), (&mut self.down, true)] { let new = self.card.buffer(n * 9 / 4 + (32 << 20), true, read)?; self.card.free(std::mem::replace(b, new)) }
         self.card.bind(&std::array::from_fn(|k| &self.b[k]));
         self.room = pixels;
+        self.full = false;
         Some(())
     }
     /// Puts something in a buffer of the card, before the next work.
@@ -127,14 +155,11 @@ impl Gpu {
             let sums = &*self.fetch::<f32>(SUMS, jobs.len() * 630)?;
             let mut each: Vec<Vec<&[f32]>> = vec![Vec::new(); PASSES * SETS];
             for (j, s) in jobs.iter().zip(sums.chunks_exact(630)) { each[(j[0] & 255) as usize * SETS + (j[0] >> 8) as usize].push(s) }
-            for (w, e) in m.weights.chunks_mut(N).zip(&each) {
-                let mut t = [0f64; 630];
+            solved::<N>(&mut m.weights, each.iter().map(|e| {
+                let mut t = vec![0f64; 630];
                 for s in e { t.iter_mut().zip(*s).for_each(|(t, s)| *t += *s as f64) }
-                let (mut a, mut b) = (vec![0f64; N * N], vec![0f64; N]);
-                for i in 0..N { a[i * N..][..=i].copy_from_slice(&t[i * (i + 1) / 2..][..=i]); b[i] = t[N * (N + 1) / 2 + i] }
-                solve(&mut a, &mut b);
-                w.copy_from_slice(&whole_weights(&b));
-            }
+                t
+            }), whole_weights);
             self.send(WEIGHT, &m.weights)?;
             if round + 1 == ROUNDS { break }
             self.run(|w, _| for a in (0..blocks).step_by(32768) { w.start(CHOOSE, &numbers(0, [a as i32, blocks as i32, 0, 0]), 32768.min(blocks - a), 1) })?;
@@ -159,14 +184,9 @@ impl Gpu {
             self.run(|w, _| w.start(EXPECT, &numbers(0, [0; 4]), jobs.len(), 1))?;
             const N: usize = PARTS;
             let sums = &*self.fetch::<f32>(SUMS, jobs.len() * 136)?;
-            let mut each = vec![[0f64; 136]; PASSES];
+            let mut each = vec![vec![0f64; 136]; PASSES];
             for (j, s) in jobs.iter().zip(sums.chunks_exact(136)) { each[j[0] as usize].iter_mut().zip(s).for_each(|(t, s)| *t += *s as f64) }
-            for (s, t) in m.scale.chunks_mut(N).zip(&each) {
-                let (mut a, mut b) = (vec![0f64; N * N], vec![0f64; N]);
-                for i in 0..N { a[i * N..][..=i].copy_from_slice(&t[i * (i + 1) / 2..][..=i]); b[i] = t[N * (N + 1) / 2 + i] }
-                solve(&mut a, &mut b);
-                s.copy_from_slice(&whole_scale(&b));
-            }
+            solved::<N>(&mut m.scale, each.into_iter(), whole_scale);
         }
         self.send(SCALE, &[&m.scale[..], &m.mend].concat())?;
         self.run(|w, b| {
@@ -209,6 +229,14 @@ impl Gpu {
         Some((m, ends, states, words))
     }
 
+    /// The errors of all pixels of the picture that `encode` just packed.
+    pub fn errors(&mut self, m: &Model) -> Option<Room> {
+        let mut t = std::time::Instant::now();
+        let r = errors_in_planes(m, self.fetch::<u16>(ERR, m.width * m.height)?);
+        time("errors from the card", &mut t);
+        Some(r)
+    }
+
     /// Restores the pixels, as `decode` does.
     pub fn decode(&mut self, m: &Model, ends: &[u32], states: &[u32], words: &[u16]) -> Option<Vec<u16>> {
         let mut t = std::time::Instant::now();
@@ -236,6 +264,19 @@ impl Gpu {
     }
 }
 
+/// Solves the least squares of these sums (the lower half of a matrix, then the right side), four at a time.
+fn solved<const N: usize>(to: &mut [i32], mut sums: impl Iterator<Item = Vec<f64>>, whole: fn(&[f64]) -> Vec<i32>) {
+    let (mut a, mut b) = (vec![[0f64; 4]; N * N], vec![[0f64; 4]; N]);
+    for to in to.chunks_mut(4 * N) {
+        for l in 0..to.len() / N {
+            let Some(t) = sums.next() else { return };
+            for i in 0..N { for j in 0..=i { a[i * N + j][l] = t[i * (i + 1) / 2 + j] } b[i][l] = t[N * (N + 1) / 2 + i] }
+        }
+        solve_four(&mut a, &mut b);
+        for (l, to) in to.chunks_mut(N).enumerate() { to.copy_from_slice(&whole(&b.iter().map(|b| b[l]).collect::<Vec<_>>())) }
+    }
+}
+
 fn both(chances: &[u32]) -> Vec<u32> { chances.iter().zip(starts(chances)).map(|(&c, s)| c << 16 | s).collect() }
 
 /// The numbers that all programs get, then the pass and four more.
@@ -248,33 +289,74 @@ fn numbers(m: &Model) -> impl Fn(usize, [i32; 4]) -> [i32; NUMBERS] {
 /// May the graphics card be used? Only if somebody asked for it.
 pub static USE: AtomicBool = AtomicBool::new(false);
 
-static CARD: OnceLock<Option<Mutex<Option<Gpu>>>> = OnceLock::new();
+/// The card, ready for several photos at once: while one of them is sent, or waits for the processor, the card works on
+/// another. Each has buffers of its own.
+struct Places { name: String, state: Mutex<State>, changed: Condvar }
+struct State { free: Vec<Gpu>, all: usize }
+
+/// Photos on the card at the same time.
+const MOST: usize = 3;
+/// How many share its memory now: as `State.all`.
+static SHARES: AtomicUsize = AtomicUsize::new(1);
+
+static CARD: OnceLock<Option<Places>> = OnceLock::new();
 /// The card, if there is one that can be used. FOTARKA_GPU has a part of its name, if there are several.
-fn card() -> Option<&'static Mutex<Option<Gpu>>> {
+fn card() -> Option<&'static Places> {
     CARD.get_or_init(|| {
         let mut g = Gpu::open(&std::env::var("FOTARKA_GPU").unwrap_or_default())?;
-        g.test().then(|| Mutex::new(Some(g)))
+        g.test().then(|| Places { name: g.name().to_string(), state: Mutex::new(State { free: vec![g], all: 1 }), changed: Condvar::new() })
     }).as_ref()
 }
 
-/// Gets the card ready in the background: that takes a moment.
-pub fn warm() -> Option<std::thread::JoinHandle<()>> { USE.load(Relaxed).then(|| std::thread::spawn(|| { card(); })) }
+/// Makes room on the card for `n` photos at once, as far as its memory allows.
+fn more(n: usize) {
+    let Some(c) = card() else { return };
+    for k in 1..n {
+        let Some(mut g) = Gpu::open(&c.name) else { return };
+        if g.places() <= k || !g.test() { return g.close() }
+        let mut s = c.state.lock().unwrap_or_else(|e| e.into_inner());
+        if s.all == 0 { return } // it failed meanwhile
+        s.all += 1;
+        SHARES.store(s.all, Relaxed);
+        s.free.push(g);
+        drop(s);
+        c.changed.notify_one();
+    }
+}
+
+/// Gets the card ready in the background for this many files: that takes a moment.
+pub fn warm(files: usize) -> Option<std::thread::JoinHandle<()>> { USE.load(Relaxed).then(|| std::thread::spawn(move || { more(files.min(MOST)) })) }
 
 /// As `with`, but only if the card is ready. Restoring one photo takes no longer with the processor than getting the card ready.
-pub fn with_ready<T>(f: impl FnOnce(&mut Gpu) -> Option<T>) -> Option<T> { CARD.get()?; with(f) }
+pub fn with_ready<T>(f: impl Fn(&mut Gpu) -> Option<T>) -> Option<T> { CARD.get()?; with(f) }
 
-/// Lets the card work, one file at a time. None if there is no card, if it may not be used, or if it failed. After a
-/// failure of the card itself it is not used any more.
-pub fn with<T>(f: impl FnOnce(&mut Gpu) -> Option<T>) -> Option<T> {
+/// Lets the card work, as soon as it has a place. None if there is no card, if it may not be used, or if it failed. After
+/// a failure of the card itself it is not used any more.
+pub fn with<T>(f: impl Fn(&mut Gpu) -> Option<T>) -> Option<T> {
     if !USE.load(Relaxed) { return None }
-    let mut g = card()?.lock().ok()?;
-    let r = { let _first = First::new(); f(g.as_mut()?) };
-    if g.as_ref().is_some_and(|g| g.lost()) { *g = None }
-    r
+    let c = card()?;
+    let lock = || c.state.lock().unwrap_or_else(|e| e.into_inner());
+    loop {
+        let mut s = lock();
+        let mut g = loop {
+            if s.all == 0 { return None }
+            if let Some(g) = s.free.pop() { break g }
+            s = c.changed.wait(s).unwrap_or_else(|e| e.into_inner());
+        };
+        drop(s);
+        let r = { let _first = First::new(); catch_unwind(AssertUnwindSafe(|| f(&mut g))).ok().flatten() };
+        let mut s = lock();
+        // Other programs may need the memory of the card: then there is one photo less on it, and this one tries again.
+        let again = g.full && s.all > 1 && !g.lost();
+        if g.lost() { s.all = 0; s.free.clear() } else if again { g.close(); s.all -= 1; SHARES.store(s.all, Relaxed) } else if s.all > 0 { s.free.push(g) }
+        drop(s);
+        c.changed.notify_all();
+        if !again { return r }
+    }
 }
 
 /// Its name, for the window. None if there is none that can be used.
-pub fn name() -> Option<String> { card()?.lock().ok()?.as_ref().map(|g| g.name().to_string()) }
+pub fn name() -> Option<String> { card().map(|c| c.name.clone()) }
 
 impl Gpu {
     /// The processor and the card must restore a small picture that is made here.
@@ -287,6 +369,7 @@ impl Gpu {
             if x > 250 && y > 200 { 4095 } else { (300 + x * 5 + y * 3 + (x & 1) * 200 + (r >> 20) as usize % (20 + x / 4) + if x % 50 < 3 { 900 } else { 0 }) as u16 }
         }).collect();
         let Some((m, ends, states, words)) = self.encode(&px, w, h, 4095, false) else { return false };
-        self.decode(&m, &ends, &states, &words).is_some_and(|p| p == px) && decode(&m, &ends, &states, &words).is_some_and(|p| p == px) && check(&m, &ends, &states, &words, &mut px)
+        let Some(err) = self.errors(&m) else { return false };
+        self.decode(&m, &ends, &states, &words).is_some_and(|p| p == px) && decode(&m, &ends, &states, &words).is_some_and(|p| p == px) && check(&m, &ends, &states, &words, &mut px, Some(err))
     }
 }

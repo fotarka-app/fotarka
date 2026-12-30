@@ -60,7 +60,7 @@ Canon CR3, Fujifilm RAF, Panasonic RW2, OM System ORF and Pentax PEF. Those coul
 
 ## Compared with other programs
 
-Measured in December 2026 with version 1.6.0. Every number is the average size left. Lower is better, and the best one is bold.
+Measured in December 2026 with version 1.6.0. Every number is the average size left. Lower is better, and the best one is bold. Version 1.13.0 still makes files of the same size: checked with 44 files: Hasselblad 3FR, Sony ARW, DNG, JPEG, PNG and TIFF.
 
 | Program | JPEG photos (24) | RAW without compression, Hasselblad 3FR (3) | Phone videos (8) | PNG (6) | TIFF without compression (6) |
 |---|---|---|---|---|---|
@@ -84,28 +84,47 @@ Measured in December 2026 with version 1.6.0. Every number is the average size l
 - Not compared here: the RAW photos of other brands, because no samples could be had for this measurement.
 
 
+## Speed, compared with other programs
+
+Measured in December 2026 with version 1.13.0, a Ryzen 7 7840HS with 16 threads and an NVIDIA GeForce RTX 5070 Laptop. "Size left" is of the whole set, and speeds are megabytes of originals per second.
+
+| Program | RAW: pack | RAW: restore | RAW: size left | JPEG: pack | JPEG: restore | JPEG: size left |
+|---|---|---|---|---|---|---|
+| ZIP (7-Zip, `-mx9`) | 26 | 142 | 74.9% | 28 | 540 | 99.8% |
+| 7-Zip (LZMA2, `-mx9`) | 4.8 | 95 | 61.7% | 16 | **727** | 99.8% |
+| Zstandard (`--ultra -22 --long=27`) | 1.5 | **380** | 72.4% | | | |
+| ZPAQ (`-m5`, 16 threads) | 2.7 | 2.7 | 53.3% | 1.2 | 1.4 | 98.3% |
+| **Fotarka 1.13.0** | 74 | 122 | **51.6%** | 27 | 45 | **88.2%** |
+| **Fotarka 1.13.0, graphics card** | **269** | 331 | 52.3% | | | |
+
+- The RAW photos are 12 uncompressed ARW of one Sony A7 III (592 MB), the JPEG photos 27 of phones and cameras (356 MB). These are other files than in the comparison of sizes above.
+- Fotarka restores and compares every photo while it packs, and adds repair data. The other programs were not asked to test their files, and add none. Its files here include that repair data, about 1.6%.
+- Each time is the better of two runs, from start to end of the program and with writing to a fast SSD. Programs that needed more than 40 seconds ran once. The originals were in memory already.
+- These settings are the strongest of each program. With weaker ones, the others are faster and their files larger.
+- The graphics card doesn't pack JPEG photos. RAR, JPEG XL, packJPG and paq8px were not on this computer, so they are not in this table.
+
 ## With the graphics card
 
-Measured in December 2026 with version 1.12.0, a Ryzen 7 7840HS with 16 threads and an NVIDIA GeForce RTX 5070 Laptop. All times are for the whole batch with repair data, and every file was compared with its original.
+Measured in December 2026 with version 1.13.0, a Ryzen 7 7840HS with 16 threads and an NVIDIA GeForce RTX 5070 Laptop. All times are for the whole batch with repair data, and every file was compared with its original.
 
-| | 27 photos of 100 MP, Hasselblad 3FR (5.7 GB) | 30 photos of 24 MP, Sony ARW (1.4 GB) |
+| | 27 photos of 100 MP, Hasselblad 3FR (5.7 GB) | 62 photos of 24 MP, Sony A7 III, uncompressed ARW (3.1 GB) |
 |---|---|---|
-| Pack, processor only | 83 s | 19.3 s |
-| Pack, GeForce RTX 5070 Laptop | **14.4 s** (5.8 times as fast) | **4.4 s** (4.4 times as fast) |
-| Pack, Radeon 780M, part of the processor | 47 s | 12.1 s |
-| Restore the usual files, processor only | 48 s | 10.7 s |
-| Restore the new files, processor only | 14.3 s | 4.2 s |
-| Restore the new files, GeForce RTX 5070 Laptop | **6.3 s** (7.6 times as fast) | **1.9 s** (5.6 times as fast) |
-| Size left, processor | 51.1% | 48.8% |
-| Size left, graphics card | 51.6% | 48.6% |
+| Pack, processor only | 78 s | 41.5 s |
+| Pack, GeForce RTX 5070 Laptop | **10.8 s** (7.2 times as fast) | **7.0 s** (5.9 times as fast) |
+| Pack, Radeon 780M, part of the processor | 49 s | 22 s |
+| Restore the usual files, processor only | 45 s | 23.4 s |
+| Restore the new files, processor only | 13.2 s | 9.0 s |
+| Restore the new files, GeForce RTX 5070 Laptop | **5.4 s** (8.4 times as fast) | **3.7 s** (6.3 times as fast) |
+| Size left, processor | 51.1% | 51.6% |
+| Size left, graphics card | 51.6% | 52.2% |
 
 - "Restore" is the check, which restores everything in memory: how fast a disk writes makes no difference here.
 - Restoring is faster on every computer, because the new method also suits the processor better. "Restore the new files, processor only" shows that: the card has no part in it.
-- The Hasselblad photos are nine photos of one person, three times each. The Sony photos are generated files, not real ones.
-- 62 real photos of a Sony A7 III (uncompressed ARW, 3.1 GB) took 10.5 seconds instead of 45.7, and the check 4.1 instead of 26.1. They were 52.2% of their size instead of 51.6%. This was measured with version 1.12.1, because version 1.12.0 did not use the card for them.
-- For losslessly compressed RAW photos the difference is smaller: 11 generated DNG files of 24 MP took 2.9 seconds instead of 10.4. They were 4% larger than with the processor.
-- One photo of 100 MP takes 1.2 seconds instead of 3.6. With one photo of 24 MP there is no difference.
-- The card needs about 1.4 GB of its own memory, and Fotarka up to 5 GB of the computer's with photos of 100 MP. If less is free, it works on fewer at once.
+- The Hasselblad photos are nine photos of one person, three times each. All photos are real ones.
+- Version 1.12.1 took 10.5 seconds for the Sony photos with the card, and 45.7 without it; version 1.12.0 took 14.4 for the Hasselblad photos, and 83 without. The files are exactly the same.
+- For losslessly compressed RAW photos the difference is smaller: 11 generated DNG files of 24 MP took 2.9 seconds instead of 10.4 with version 1.12.0. They were 4% larger than with the processor.
+- One photo of 100 MP takes 1.2 seconds instead of 3.6 (version 1.12.0). With one photo of 24 MP there is no difference.
+- The card needs about 1.4 GB of its own memory for each photo of 100 MP, and works on up to three at once. Fotarka needs up to 7.5 GB of the computer's memory with photos of 100 MP, and 3.5 GB with 24 MP. If less is free, it works on fewer at once.
 
 ## New in version 1.6.0
 

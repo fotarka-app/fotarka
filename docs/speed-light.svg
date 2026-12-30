@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 386" width="820" height="386" role="img" aria-label="Speed, compared with other programs">
+<rect width="820" height="386" rx="8" fill="#ffffff"/>
+<text x="20" y="30" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="16" font-weight="600" fill="#191919">Speed, compared with other programs</text>
+<text x="20" y="51" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" fill="#666666">Megabytes of photos per second, with 16 processor threads. Longer is better. &quot;Left&quot; is the size after packing.</text>
+<text x="20" y="86" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="14" font-weight="600" fill="#191919">Pack RAW photos</text>
+<text x="20" y="104" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#666666">12 photos, Sony ARW without compression</text>
+<text x="162" y="127" text-anchor="end" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#191919">ZIP</text>
+<path d="M170 116h6.9a4 4 0 0 1 4 4v6a4 4 0 0 1 -4 4h-6.9z" fill="#c3c2b7"/>
+<text x="187.9" y="127" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#191919">26 MB/s</text>
+<text x="392" y="127" text-anchor="end" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#666666">75% left</text>
+<text x="162" y="149" text-anchor="end" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#191919">7-Zip</text>
+<path d="M170 138h1.5a1.5 1.5 0 0 1 1.5 1.5v11a1.5 1.5 0 0 1 -1.5 1.5h-1.5z" fill="#c3c2b7"/>
+<text x="180.0" y="149" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#191919">4.8 MB/s</text>
+<text x="392" y="149" text-anchor="end" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#666666">62% left</text>
+<text x="162" y="171" text-anchor="end" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#191919">ZPAQ</text>
+<path d="M170 160h1.5a1.5 1.5 0 0 1 1.5 1.5v11a1.5 1.5 0 0 1 -1.5 1.5h-1.5z" fill="#c3c2b7"/>
+<text x="180.0" y="171" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#191919">2.7 MB/s</text>
+<text x="392" y="171" text-anchor="end" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#666666">53% left</text>
+<text x="162" y="193" text-anchor="end" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#191919">Fotarka</text>
+<path d="M170 182h26.6a4 4 0 0 1 4 4v6a4 4 0 0 1 -4 4h-26.6z" fill="#257de0"/>
+<text x="207.6" y="193" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#191919">74 MB/s</text>
+<text x="392" y="193" text-anchor="end" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#666666">52% left</text>
+<text x="162" y="215" text-anchor="end" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#191919">Fotarka, graphics card</text>
+<path d="M170 204h108.0a4 4 0 0 1 4 4v6a4 4 0 0 1 -4 4h-108.0z" fill="#257de0"/>
+<text x="289.0" y="215" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#191919">269 MB/s</text>
+<text x="392" y="215" text-anchor="end" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#666666">52% left</text>
+<text x="20" y="254" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="14" font-weight="600" fill="#191919">Pack JPEG photos</text>
+<text x="20" y="272" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#666666">27 photos of phones and cameras</text>
+<text x="162" y="295" text-anchor="end" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#191919">ZIP</text>
+<path d="M170 284h7.6a4 4 0 0 1 4 4v6a4 4 0 0 1 -4 4h-7.6z" fill="#c3c2b7"/>
+<text x="188.6" y="295" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#191919">28 MB/s</text>
+<text x="392" y="295" text-anchor="end" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#666666">100% left</text>
+<text x="162" y="317" text-anchor="end" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#191919">7-Zip</text>
+<path d="M170 306h3.3a3.25324 3.25324 0 0 1 3.25324 3.25324v7.49351a3.25324 3.25324 0 0 1 -3.25324 3.25324h-3.3z" fill="#c3c2b7"/>
+<text x="183.5" y="317" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#191919">16 MB/s</text>
+<text x="392" y="317" text-anchor="end" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#666666">100% left</text>
+<text x="162" y="339" text-anchor="end" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#191919">ZPAQ</text>
+<path d="M170 328h1.5a1.5 1.5 0 0 1 1.5 1.5v11a1.5 1.5 0 0 1 -1.5 1.5h-1.5z" fill="#c3c2b7"/>
+<text x="180.0" y="339" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#191919">1.2 MB/s</text>
+<text x="392" y="339" text-anchor="end" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#666666">98% left</text>
+<text x="162" y="361" text-anchor="end" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#191919">Fotarka</text>
+<path d="M170 350h7.4a4 4 0 0 1 4 4v6a4 4 0 0 1 -4 4h-7.4z" fill="#257de0"/>
+<text x="188.4" y="361" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#191919">27 MB/s</text>
+<text x="392" y="361" text-anchor="end" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#666666">88% left</text>
+<text x="420" y="86" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="14" font-weight="600" fill="#191919">Restore RAW photos</text>
+<text x="420" y="104" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#666666">the same 12, on another scale</text>
+<text x="562" y="127" text-anchor="end" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#191919">ZIP</text>
+<path d="M570 116h17.9a4 4 0 0 1 4 4v6a4 4 0 0 1 -4 4h-17.9z" fill="#c3c2b7"/>
+<text x="598.9" y="127" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#191919">142 MB/s</text>
+<text x="562" y="149" text-anchor="end" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#191919">7-Zip</text>
+<path d="M570 138h10.7a4 4 0 0 1 4 4v6a4 4 0 0 1 -4 4h-10.7z" fill="#c3c2b7"/>
+<text x="591.7" y="149" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#191919">95 MB/s</text>
+<text x="562" y="171" text-anchor="end" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#191919">ZPAQ</text>
+<path d="M570 160h1.5a1.5 1.5 0 0 1 1.5 1.5v11a1.5 1.5 0 0 1 -1.5 1.5h-1.5z" fill="#c3c2b7"/>
+<text x="580.0" y="171" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#191919">2.7 MB/s</text>
+<text x="562" y="193" text-anchor="end" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#191919">Fotarka</text>
+<path d="M570 182h14.8a4 4 0 0 1 4 4v6a4 4 0 0 1 -4 4h-14.8z" fill="#257de0"/>
+<text x="595.8" y="193" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#191919">122 MB/s</text>
+<text x="562" y="215" text-anchor="end" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#191919">Fotarka, graphics card</text>
+<path d="M570 204h47.0a4 4 0 0 1 4 4v6a4 4 0 0 1 -4 4h-47.0z" fill="#257de0"/>
+<text x="628.0" y="215" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#191919">331 MB/s</text>
+<text x="420" y="254" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="14" font-weight="600" fill="#191919">Restore JPEG photos</text>
+<text x="420" y="272" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#666666">the same 27, which the others hardly made smaller</text>
+<text x="562" y="295" text-anchor="end" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#191919">ZIP</text>
+<path d="M570 284h79.2a4 4 0 0 1 4 4v6a4 4 0 0 1 -4 4h-79.2z" fill="#c3c2b7"/>
+<text x="660.2" y="295" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#191919">540 MB/s</text>
+<text x="562" y="317" text-anchor="end" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#191919">7-Zip</text>
+<path d="M570 306h108.0a4 4 0 0 1 4 4v6a4 4 0 0 1 -4 4h-108.0z" fill="#c3c2b7"/>
+<text x="689.0" y="317" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#191919">727 MB/s</text>
+<text x="562" y="339" text-anchor="end" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#191919">ZPAQ</text>
+<path d="M570 328h1.5a1.5 1.5 0 0 1 1.5 1.5v11a1.5 1.5 0 0 1 -1.5 1.5h-1.5z" fill="#c3c2b7"/>
+<text x="580.0" y="339" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#191919">1.4 MB/s</text>
+<text x="562" y="361" text-anchor="end" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#191919">Fotarka</text>
+<path d="M570 350h3.5a3.48223 3.48223 0 0 1 3.48223 3.48223v7.03553a3.48223 3.48223 0 0 1 -3.48223 3.48223h-3.5z" fill="#257de0"/>
+<text x="584.0" y="361" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#191919">45 MB/s</text>
+</svg>

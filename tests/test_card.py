@@ -142,8 +142,30 @@ os.environ["FOTARKA_FREE"] = str(1 << 28)
 fka("pack", "--gpu", "-o", join(WORK, "little"), src)
 check("little free memory makes no difference either", all(sha(place(n, join(WORK, "little"))) == sha(place(n)) for n in names))
 del os.environ["FOTARKA_FREE"]
+for mb in ("9000", "900", "10"):
+    os.environ["FOTARKA_GPU_MEMORY"] = mb
+    code, lines = fka("pack", "--gpu", "-o", join(WORK, "card " + mb), src)
+    same = [sha(place(n, join(WORK, "card " + mb))) == sha(place(n, out if mb != "10" else join(WORK, "plain"))) for n in names]
+    check(f"a card with only {mb} MB packs them as well, or leaves it to the processor", code == 0 and all(same), (lines, same))
+del os.environ["FOTARKA_GPU_MEMORY"]
 check("photos that are done are left out", all(l[0] in ("start", "skip", "begin", "end") for l in fka("pack", "--skip", "--gpu", "-o", out, src)[1]) and all(l[0] in ("start", "skip", "begin", "end") for l in fka("pack", "--skip", "-o", out, src)[1]))
 check("compared with the originals", fka("compare", "-o", out, src)[0] == 0)
+
+# -- a very large photo needs more than its share of the card's memory: then there are fewer at once
+huge = join(WORK, "huge")
+os.makedirs(huge)
+raw(join(huge, "a.arw"), 13200, 10600)
+for n in "bc":
+    shutil.copy(join(huge, "a.arw"), join(huge, n + ".arw"))
+raw(join(huge, "d.arw"), 3000, 2000)
+code, lines = fka("pack", "--gpu", "-o", join(WORK, "huge out"), huge)
+by = sum(l[0] == "ok" and l[6:] == ["card"] for l in lines)
+check("very large photos are packed", code == 0 and sum(l[0] == "ok" for l in lines) == 4, lines)
+check("by the card, if it has 3 GB or more", by == 4 or by == 1, lines)
+print("      by the card:", by, "of 4")
+check("and restored", fka("check", join(WORK, "huge out"))[0] == 0)
+shutil.rmtree(huge)
+shutil.rmtree(join(WORK, "huge out"))
 
 # -- everything around it
 for n in ("usual.arw", "other order.dng"):
