@@ -2,7 +2,7 @@
 mod vk;
 use crate::waves::*;
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::sync::{atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed}, Condvar, Mutex, OnceLock};
+use std::sync::{atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed}, Arc, Condvar, Mutex, OnceLock};
 use vk::{Buffer, Card, Work, BINDINGS, NUMBERS};
 
 static PROGRAMS: [&[u8]; 10] = [include_bytes!("waves0.spv"), include_bytes!("waves1.spv"), include_bytes!("waves2.spv"), include_bytes!("waves3.spv"), include_bytes!("waves4.spv"),
@@ -16,7 +16,7 @@ const LANE: usize = 8; const WORD: usize = 9; const NOTE: usize = 10; const COUN
 const TASK: usize = 8192; // samples of one group of the least squares
 const JOBS: usize = 8192;
 
-pub struct Gpu { card: Card, b: Vec<Buffer>, up: Buffer, down: Buffer, room: usize, /** The card had no memory left. */ full: bool }
+pub struct Gpu { card: Card, b: Vec<Buffer>, up: Buffer, down: Buffer, room: usize, /** The card had no memory left. */ full: bool, /** How many photos share the memory of this card. */ shares: Arc<AtomicUsize> }
 
 /// This thread goes before others as long as it exists: it has little to do itself, but keeps the card at work. That is
 /// also why it does everything alone: new threads would have to wait for a free processor first.
@@ -46,13 +46,15 @@ pub fn time(what: &str, t: &mut std::time::Instant) {
 }
 
 impl Gpu {
-    pub fn open(wanted: &str) -> Option<Gpu> {
-        let card = Card::open(wanted, &PROGRAMS)?;
-        let mut g = Gpu { up: card.buffer(16, true, false)?, down: card.buffer(16, true, true)?, b: Vec::new(), room: 0, full: false, card };
+    fn open(name: &str, shares: &Arc<AtomicUsize>) -> Option<Gpu> {
+        let card = Card::open(name, &PROGRAMS)?;
+        let mut g = Gpu { shares: shares.clone(), up: card.buffer(16, true, false)?, down: card.buffer(16, true, true)?, b: Vec::new(), room: 0, full: false, card };
         g.reserve(1 << 22)?;
         Some(g)
     }
-    pub fn name(&self) -> &str { &self.card.name }
+    /// The first of the chosen cards, for tests.
+    #[cfg(test)]
+    pub fn first() -> Option<Gpu> { Gpu::open(&chosen().first()?.name, &Default::default()) }
     pub fn lost(&self) -> bool { self.card.lost }
     /// The bytes of the card that may be used. FOTARKA_GPU_MEMORY is for tests: less than there is, in MB.
     fn memory(&self) -> u64 {
@@ -90,7 +92,7 @@ impl Gpu {
         if (0..BINDINGS).any(|k| size(k) > self.card.largest) || all > most { return None }
         self.clear();
         // A very large photo needs more than its share: then there have to be fewer at once.
-        if all > most / SHARES.load(Relaxed).max(1) as u64 { self.full = true; return None }
+        if all > most / self.shares.load(Relaxed).max(1) as u64 { self.full = true; return None }
         self.full = true;
         for k in 0..BINDINGS { let b = self.card.buffer(size(k), false, false)?; self.b.push(b) }
         for (b, read) in [(&mut self.up, false), (&mut self.down, true)] { let new = self.card.buffer(n * 9 / 4 + (32 << 20), true, read)?; self.card.free(std::mem::replace(b, new)) }
@@ -289,74 +291,164 @@ fn numbers(m: &Model) -> impl Fn(usize, [i32; 4]) -> [i32; NUMBERS] {
 /// May the graphics card be used? Only if somebody asked for it.
 pub static USE: AtomicBool = AtomicBool::new(false);
 
-/// The card, ready for several photos at once: while one of them is sent, or waits for the processor, the card works on
-/// another. Each has buffers of its own.
-struct Places { name: String, state: Mutex<State>, changed: Condvar }
-struct State { free: Vec<Gpu>, all: usize }
+/// The cards that are used, each of them ready for several photos at once: while one photo is sent, or waits for the
+/// processor, the card works on another. Each has buffers of its own.
+struct Cards { state: Mutex<Vec<One>>, changed: Condvar, begun: AtomicBool, /** Photos that wait for a card now. */ waiting: AtomicUsize }
+struct One { name: String, shared: bool, /** It is not known yet if it works. */ opening: bool, free: Vec<Gpu>, /** Places for photos, also those in use. */ all: usize, shares: Arc<AtomicUsize>,
+    /** What it needs for a million pixels when it has work all the time, in seconds: packing, restoring. */ pace: [f64; 2], /** Photos it has done. */ done: usize }
 
-/// Photos on the card at the same time.
+/// Photos on one card at the same time.
 const MOST: usize = 3;
-/// How many share its memory now: as `State.all`.
-static SHARES: AtomicUsize = AtomicUsize::new(1);
 
-static CARD: OnceLock<Option<Places>> = OnceLock::new();
-/// The card, if there is one that can be used. FOTARKA_GPU has a part of its name, if there are several.
-fn card() -> Option<&'static Places> {
-    CARD.get_or_init(|| {
-        let mut g = Gpu::open(&std::env::var("FOTARKA_GPU").unwrap_or_default())?;
-        g.test().then(|| Places { name: g.name().to_string(), state: Mutex::new(State { free: vec![g], all: 1 }), changed: Condvar::new() })
-    }).as_ref()
+static CARDS: OnceLock<Cards> = OnceLock::new();
+
+/// Names of cards, or parts of them, from --card.
+pub static WANTED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// The cards to use: those of --card or FOTARKA_GPU (with ; between them), and no others. Or those that were chosen in the
+/// window (FOTARKA_CARDS), as far as they are still there. Or else the best one.
+fn chosen() -> Vec<vk::Found> {
+    let list = |v: &str| std::env::var(v).unwrap_or_default().split(';').map(|w| w.trim().to_string()).filter(|w| !w.is_empty()).collect::<Vec<_>>();
+    let all = vk::cards();
+    let take = |wanted: &[String]| -> Vec<bool> {
+        // A whole name means only that card: it can also be the start of another name.
+        let exact = |w: &str| all.iter().any(|c| c.name == w);
+        all.iter().map(|c| wanted.iter().any(|w| if exact(w) { c.name == *w } else { c.name.to_lowercase().contains(&w.to_lowercase()) })).collect()
+    };
+    let mut wanted = WANTED.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    if wanted.is_empty() { wanted = list("FOTARKA_GPU") }
+    let mut use_it = take(&wanted);
+    if wanted.is_empty() {
+        use_it = take(&list("FOTARKA_CARDS"));
+        if !use_it.contains(&true) { use_it.iter_mut().take(1).for_each(|u| *u = true) }
+    }
+    all.into_iter().zip(use_it).filter(|(_, u)| *u).map(|(c, _)| c).collect()
 }
 
-/// Makes room on the card for `n` photos at once, as far as its memory allows.
+impl Cards {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Vec<One>> { self.state.lock().unwrap_or_else(|e| e.into_inner()) }
+}
+
+/// The cards. The first one that asks also gets them ready, all at the same time; the others can use what is ready.
+fn cards() -> &'static Cards {
+    let c = CARDS.get_or_init(|| Cards { changed: Condvar::new(), begun: AtomicBool::new(false), waiting: AtomicUsize::new(0),
+        state: Mutex::new(chosen().into_iter().map(|c| One { shared: c.shared(), name: c.name, opening: true, free: Vec::new(), all: 0, shares: Default::default(), pace: [0.0; 2], done: 0 }).collect()) });
+    if !c.begun.swap(true, Relaxed) {
+        let all: Vec<_> = c.lock().iter().map(|o| (o.name.clone(), o.shares.clone())).collect();
+        std::thread::scope(|s| for (k, (name, shares)) in all.iter().enumerate() {
+            s.spawn(move || {
+                let g = catch_unwind(|| Gpu::open(name, shares).and_then(|mut g| g.test().then_some(g))).ok().flatten();
+                let o = &mut c.lock()[k];
+                o.opening = false;
+                if let Some(g) = g { o.all = 1; o.shares.store(1, Relaxed); o.free.push(g) }
+                c.changed.notify_all();
+            });
+        });
+    }
+    c
+}
+
+/// Makes room for `n` photos at once on every card, as far as its memory allows.
 fn more(n: usize) {
-    let Some(c) = card() else { return };
-    for k in 1..n {
-        let Some(mut g) = Gpu::open(&c.name) else { return };
-        if g.places() <= k || !g.test() { return g.close() }
-        let mut s = c.state.lock().unwrap_or_else(|e| e.into_inner());
-        if s.all == 0 { return } // it failed meanwhile
-        s.all += 1;
-        SHARES.store(s.all, Relaxed);
-        s.free.push(g);
-        drop(s);
-        c.changed.notify_one();
-    }
+    let c = cards();
+    let count = c.lock().len();
+    std::thread::scope(|s| for k in 0..count {
+        s.spawn(move || {
+            let mut all = c.lock();
+            while all[k].opening { all = c.changed.wait(all).unwrap_or_else(|e| e.into_inner()) }
+            let (name, shares) = (all[k].name.clone(), all[k].shares.clone());
+            if all[k].all == 0 { return }
+            drop(all);
+            for i in 1..n {
+                let Some(mut g) = Gpu::open(&name, &shares) else { return };
+                if g.places() <= i || !g.test() { return g.close() }
+                let o = &mut c.lock()[k];
+                if o.all == 0 { return } // it failed meanwhile
+                o.all += 1;
+                shares.store(o.all, Relaxed);
+                o.free.push(g);
+                c.changed.notify_all();
+            }
+        });
+    });
 }
 
-/// Gets the card ready in the background for this many files: that takes a moment.
-pub fn warm(files: usize) -> Option<std::thread::JoinHandle<()>> { USE.load(Relaxed).then(|| std::thread::spawn(move || { more(files.min(MOST)) })) }
+/// Gets the cards ready in the background for this many files: that takes a moment.
+pub fn warm(files: usize) -> Option<std::thread::JoinHandle<()>> {
+    USE.load(Relaxed).then(|| std::thread::spawn(move || { more(files.min(MOST)) }))
+}
 
-/// As `with`, but only if the card is ready. Restoring one photo takes no longer with the processor than getting the card ready.
-pub fn with_ready<T>(f: impl Fn(&mut Gpu) -> Option<T>) -> Option<T> { CARD.get()?; with(f) }
+/// As `with`, but only if a card is ready. Restoring one photo takes no longer with the processor than getting a card ready.
+pub fn with_ready<T>(pixels: usize, f: impl Fn(&mut Gpu) -> Option<T>) -> Option<T> {
+    if !CARDS.get()?.lock().iter().any(|o| o.all > 0) { return None }
+    with(1, pixels, f)
+}
 
-/// Lets the card work, as soon as it has a place. None if there is no card, if it may not be used, or if it failed. After
-/// a failure of the card itself it is not used any more.
-pub fn with<T>(f: impl Fn(&mut Gpu) -> Option<T>) -> Option<T> {
+/// Lets a card work, as soon as one has a place. None if there is no card, if none may be used, or if all of them failed.
+/// A card that fails is not used any more. `what`: 0 is packing, 1 is restoring.
+pub fn with<T>(what: usize, pixels: usize, f: impl Fn(&mut Gpu) -> Option<T>) -> Option<T> {
     if !USE.load(Relaxed) { return None }
-    let c = card()?;
-    let lock = || c.state.lock().unwrap_or_else(|e| e.into_inner());
+    let c = cards();
+    let mut tried: Vec<usize> = Vec::new();
     loop {
-        let mut s = lock();
-        let mut g = loop {
-            if s.all == 0 { return None }
-            if let Some(g) = s.free.pop() { break g }
-            s = c.changed.wait(s).unwrap_or_else(|e| e.into_inner());
+        let mut all = c.lock();
+        let (k, mut g) = loop {
+            let can: Vec<usize> = (0..all.len()).filter(|k| !tried.contains(k) && (all[*k].opening || all[*k].all > 0)).collect();
+            if can.is_empty() { return None }
+            // How long would the photo take on this card, if it has a place? Before anything is known, a card that is part of
+            // the processor counts as much slower: it also takes memory and power from the processor.
+            let known = can.iter().map(|&k| all[k].pace[what]).filter(|&p| p > 0.0).fold(f64::MAX, f64::min);
+            let known = if known == f64::MAX { 1.0 } else { known };
+            let pace = |k: usize| if all[k].pace[what] > 0.0 { all[k].pace[what] } else if all[k].shared { known * 6.0 } else { known };
+            let best = can.iter().copied().min_by(|&a, &b| pace(a).total_cmp(&pace(b))).unwrap();
+            // The quickest card that has a place. A slower one gets the photo only if it would be finished there before the
+            // best one has done all that wait for it: otherwise everybody would wait for the slow one.
+            let free = can.iter().copied().filter(|&k| !all[k].free.is_empty()).min_by(|&a, &b| pace(a).total_cmp(&pace(b)));
+            let queue = (c.waiting.load(Relaxed) + all[best].all) as f64 * pace(best);
+            if let Some(k) = free.filter(|&k| k == best || pace(k) * all[k].all as f64 <= queue) { let g = all[k].free.pop().unwrap(); break (k, g) }
+            c.waiting.fetch_add(1, Relaxed);
+            all = c.changed.wait(all).unwrap_or_else(|e| e.into_inner());
+            c.waiting.fetch_sub(1, Relaxed);
         };
-        drop(s);
+        let several = all[k].all as f64;
+        drop(all);
+        let t = std::time::Instant::now();
+        // For tests: this card fails.
+        if std::env::var("FOTARKA_GPU_BREAK").is_ok_and(|b| !b.is_empty() && c.lock()[k].name.contains(&b)) { g.card.lost = true }
         let r = { let _first = First::new(); catch_unwind(AssertUnwindSafe(|| f(&mut g))).ok().flatten() };
-        let mut s = lock();
+        let took = t.elapsed().as_secs_f64() / several / (pixels.max(1) as f64 / 1e6);
+        let mut all = c.lock();
+        let o = &mut all[k];
         // Other programs may need the memory of the card: then there is one photo less on it, and this one tries again.
-        let again = g.full && s.all > 1 && !g.lost();
-        if g.lost() { s.all = 0; s.free.clear() } else if again { g.close(); s.all -= 1; SHARES.store(s.all, Relaxed) } else if s.all > 0 { s.free.push(g) }
-        drop(s);
+        let again = g.full && o.all > 1 && !g.lost();
+        if g.lost() { o.all = 0; o.free.clear() } else if again { g.close(); o.all -= 1; o.shares.store(o.all, Relaxed) } else if o.all > 0 { o.free.push(g) }
+        if r.is_some() { o.done += 1; o.pace[what] = if o.pace[what] == 0.0 { took } else { (o.pace[what] * 3.0 + took) / 4.0 } }
+        drop(all);
         c.changed.notify_all();
-        if !again { return r }
+        if r.is_some() { return r }
+        if !again { tried.push(k) } // another card may have more memory, or still work
     }
 }
 
-/// Its name, for the window. None if there is none that can be used.
-pub fn name() -> Option<String> { card().map(|c| c.name.clone()) }
+/// What every card has done so far.
+pub fn done() -> Vec<(String, usize)> { CARDS.get().map_or(Vec::new(), |c| c.lock().iter().map(|o| (o.name.clone(), o.done)).collect()) }
+
+/// The names of the cards that are used and work.
+pub fn names() -> Vec<String> {
+    let c = cards();
+    let mut all = c.lock();
+    while all.iter().any(|o| o.opening) { all = c.changed.wait(all).unwrap_or_else(|e| e.into_inner()) }
+    all.iter().filter(|o| o.all > 0).map(|o| o.name.clone()).collect()
+}
+
+/// Every card of this computer that can do the work, the best one first, and if it is a part of the processor.
+pub fn every() -> Vec<(String, bool)> {
+    let all = vk::cards();
+    std::thread::scope(|s| {
+        let all: Vec<_> = all.into_iter().map(|c| s.spawn(move || catch_unwind(|| Gpu::open(&c.name, &Default::default()).is_some_and(|mut g| g.test())).unwrap_or(false).then(|| (c.name.clone(), c.shared())))).collect();
+        all.into_iter().filter_map(|h| h.join().ok().flatten()).collect()
+    })
+}
 
 impl Gpu {
     /// The processor and the card must restore a small picture that is made here.

@@ -11,7 +11,7 @@ use std::time::Instant;
 /// A line for whoever listens. If the window is gone, the work must end properly, not with a crash that leaves half a file.
 macro_rules! say { ($($a:tt)*) => {{ let _ = writeln!(std::io::stdout(), $($a)*); }} }
 
-const HELP: &str = "Fotarka 1.13.0 - packs photos and videos without losing anything
+const HELP: &str = "Fotarka 1.14.0 - packs photos and videos without losing anything
 
   fka pack    [-o folder] photos or folders...   makes photo.arw.fka files
   fka unpack  [-o folder] files or folders...    restores the exact files
@@ -40,6 +40,9 @@ Options:  --threads N  processor threads to use in all (0 = all of this computer
           --smallest-jpeg   JPEG photos: 5 to 7% smaller, but about 10 times slower; versions before 1.6 can't open them
           --gpu        RAW photos: packs and restores them with the graphics card, many times faster and about as small. The
                        processor checks every file. Versions before 1.12 can't open them; without a card it is done as usual
+          --card NAME  the same with this graphics card, or a part of its name (can be given more than once, to use several
+                       at the same time; fka cards shows them all)
+          --copy       pack, with -o: files that would not get at least 3% smaller are copied to that folder as they are
           --only PATH  unpack: only this file or folder of an archive (can be given more than once)
           --convert    archive, add, same: .fka files go in as the files they were made of, as with join
           --anywhere   same: the files may be anywhere in the archive, under any name
@@ -65,6 +68,7 @@ changed, the one from before stays next to it as Name (before).fka.";
 const EXISTS: char = '\u{1}'; // marks the message for --skip
 const TAKEN: char = '\u{4}'; // another program just made this file: look again
 const MEND: char = '\u{3}'; // marks damage that can be put right
+const COPIED: char = '\u{5}'; // marks a file that is left as it is, with the place of its copy
 /// A .fka must be at least 3% smaller than its original, also with its repair data.
 fn gains(packed: u64, original: u64) -> bool {
     (packed + if PROTECT.load(SeqCst) { repair::extra(packed) } else { 0 }) * 100 < original * 97
@@ -76,6 +80,7 @@ static PROTECT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::n
 static CONVERT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false); // .fka files go in an archive as what they were made of
 static BIN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false); // compare: only for drives with a Recycle Bin
 static QUICK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static COPY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false); // pack: what can't be made smaller is copied
 const HEADLESS: [&str; 2] = ["yuv", "raw"]; // pixels from the first byte on, black ones too
 const KEEP: char = '\u{2}'; // marks a file that is left as it is
 
@@ -357,6 +362,34 @@ fn save(source: &Path, target: &Path, write: impl FnOnce(&mut fs::File) -> Resul
 
 fn save_bytes(source: &Path, target: &Path, data: &[u8]) -> Result<(), String> {
     save(source, target, |f| f.write_all(data).map_err(|e| format!("Can't write {}: {e}", target.display())), |p| Ok(fs::read(p).is_ok_and(|d| d == data)))
+}
+
+/// Copies a file that can't be made smaller to the folder for packed files, so that nothing is missing there. What is on
+/// the disk is read again and compared. Says if the same file was there already, or None if the original is in that folder itself.
+fn copy_over(source: &Path, relative: &Path, folder: &Path) -> Result<Option<(PathBuf, bool)>, String> {
+    let to = folder.join(relative);
+    let no = |e: std::io::Error| format!("Can't read this file: {e}");
+    let me = fs::canonicalize(source).map_err(no)?;
+    if fs::canonicalize(folder).is_ok_and(|f| me.starts_with(f)) { return Ok(None) }
+    let there = || -> Result<Option<(PathBuf, bool)>, String> {
+        let same = fs::metadata(&to).is_ok_and(|m| m.is_file() && fs::metadata(source).is_ok_and(|s| s.len() == m.len())) && checksum(&to).is_ok_and(|a| checksum(source).is_ok_and(|b| a == b));
+        if same { Ok(Some((to.clone(), true))) } else { Err(format!("It can't be made smaller, and was not copied: a different file is in the way: {}", to.display())) }
+    };
+    if to.exists() { return there() }
+    let hash = std::cell::Cell::new([0u8; 32]);
+    let r = save(source, &to, |f| {
+        let (mut from, mut h, mut part) = (fs::File::open(source).map_err(no)?, Sha256::new(), vec![0u8; 4 << 20]);
+        loop {
+            if pool::stopped() { return Err(pool::STOPPED.into()) }
+            let n = from.read(&mut part).map_err(no)?;
+            if n == 0 { break }
+            h.update(&part[..n]);
+            f.write_all(&part[..n]).map_err(|e| format!("Can't write {}: {e}", to.display()))?;
+        }
+        hash.set(h.finish());
+        Ok(())
+    }, |tmp| checksum(tmp).map(|h| h == hash.get()).map_err(|e| format!("Can't read {}: {e}", tmp.display())));
+    match r { Err(e) if e.starts_with(TAKEN) => there(), r => r.map(|_| Some((to.clone(), false))) }
 }
 
 /// A new .fka, with repair data at its end. Returns its size.
@@ -872,9 +905,16 @@ fn main() {
         return;
     }
     if mode == "card" && args.len() == 1 {
-        // For the window: the graphics card that --gpu would use.
-        match fotarka::gpu::name() { Some(n) => say!("{n}"), None => std::process::exit(1) }
-        return;
+        // The graphics cards that --gpu would use.
+        let all = fotarka::gpu::names();
+        for n in &all { say!("{n}") }
+        std::process::exit(all.is_empty() as i32);
+    }
+    if mode == "cards" && args.len() == 1 {
+        // For the window: every graphics card that can be chosen.
+        let all = fotarka::gpu::every();
+        for (n, part) in &all { say!("{n}\t{}", if *part { "part of the processor" } else { "" }) }
+        std::process::exit(all.is_empty() as i32);
     }
     if mode == "pictures" && args.len() == 2 {
         low_priority();
@@ -928,6 +968,12 @@ fn main() {
             fotarka::jpeg::SMALLEST.store(true, SeqCst);
         } else if args[i] == "--gpu" {
             fotarka::gpu::USE.store(true, SeqCst);
+        } else if args[i] == "--card" && i + 1 < args.len() {
+            fotarka::gpu::USE.store(true, SeqCst);
+            fotarka::gpu::WANTED.lock().unwrap().push(args[i + 1].to_string_lossy().into_owned());
+            i += 1;
+        } else if args[i] == "--copy" {
+            COPY.store(true, SeqCst);
         } else if args[i] == "--anywhere" {
             anywhere = true;
         } else if args[i] == "--convert" {
@@ -1048,7 +1094,10 @@ fn main() {
                     "same" => covers(t, p, files),
                     "join" => join_files(t, p, files),
                     "remove" => change_folder(t, p, &archive::Change::Remove(only)),
-                    _ => one(t, mode, p, rel, folder.as_deref()),
+                    _ => match (one(t, mode, p, rel, folder.as_deref()), folder) {
+                        (Err(e), Some(f)) if mode == "pack" && COPY.load(SeqCst) && e.starts_with(KEEP) => Err(match copy_over(p, rel, f)? { Some((to, there)) => format!("{COPIED}{}\t{}{}", &e[1..], to.display(), if there { "\tthere" } else { "" }), None => e }),
+                        (r, _) => r,
+                    },
                 }))
                     .unwrap_or_else(|_| Err("Unexpected error (is there enough memory?).".into()));
                 let mut r = work();
@@ -1074,6 +1123,7 @@ fn main() {
                     }
                     Err(e) if skip && e.starts_with(EXISTS) => say!("skip\t{}\t{}", p.display(), &e[1..]),
                     Err(e) if e == pool::STOPPED => {} // the window shows it as not done
+                    Err(e) if e.starts_with(COPIED) => say!("keep\t{}\t{}", p.display(), &e[1..]),
                     Err(e) if e.starts_with(KEEP) => say!("keep\t{}\t{}", p.display(), &e[1..]),
                     Err(e) if e.starts_with(MEND) => {
                         bad.fetch_add(1, SeqCst);
@@ -1090,6 +1140,8 @@ fn main() {
         }
     });
     let (a, b) = (sum_in.into_inner(), sum_out.into_inner());
+    // For the window: what every card did, if there are several.
+    if card && mode != "repair" { let all = fotarka::gpu::done(); if all.len() > 1 { for (n, k) in all { say!("card\t{n}\t{k}") } } }
     say!("end\t{a}\t{b}\t{:.1}\t{:.2}%", start.elapsed().as_secs_f32(), if a > 0 { 100.0 * b as f64 / a as f64 } else { 0.0 });
     if let Some(w) = warm { let _ = w.join(); } // never leave while the driver of the card is still starting
     std::process::exit((bad.into_inner() > 0) as i32);

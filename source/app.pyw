@@ -9,7 +9,7 @@ EXE = os.path.join(HERE, "fka.exe")
 DRAGGER = os.path.join(HERE, "fotarka-drag.exe")
 OPENER = os.path.join(HERE, "fotarka-open.exe")
 HIDE = subprocess.CREATE_NO_WINDOW
-TITLE = "Fotarka 1.13.0"
+TITLE = "Fotarka 1.14.0"
 PHOTOS = (*options.RAWS, *options.KINDS["take_jpeg"], *options.KINDS["take_other"])
 VIDEOS = options.KINDS["take_video"]
 DOWNLOADS = "https://github.com/fotarka-app/fotarka/releases/latest"
@@ -940,7 +940,7 @@ class App:
         if mode == "compare":  # drives without a Recycle Bin need no test: their originals stay
             args.append("--bin")
             self.states = tools.states(todo)
-        args += [a for a in options.pack_arguments(self.set) if mode == "pack" or a not in options.pack_choices(self.set)]
+        args += [a for a in options.pack_arguments(self.set) if mode == "pack" or a not in options.pack_choices(self.set)] + (options.copy_rest(self.set) if mode == "pack" and folder else [])
         if self.set["remember"] == "1" and self.set["out"] != folder and not self.only_now:
             self.set["out"] = folder
             self.keep()
@@ -962,7 +962,8 @@ class App:
             self.tree.item(i[0], values=(size(i[2]), "", "", "waiting"), tags=())
             self.results.pop(i[0], None)
         self.mode, self.began, self.total = mode, time.time(), sum(i[2] for i in todo.values())
-        self.done = self.before = self.after = self.bad = self.good = self.skipped = self.kept = self.by_card = 0
+        self.done = self.before = self.after = self.bad = self.good = self.skipped = self.kept = self.by_card = self.copied = 0
+        self.cards = []  # what each of several graphics cards did
         self.read_now, self.stayed_here, self.passed = {}, set(), [0, 0, 0]  # bytes of files in progress that are packed, and what became of them; files left as they are; the same sums of finished files, and bytes that needed no work
         self.parts, self.job, self.active = {}, set(todo), set()  # large files in progress: bytes done; all files in progress
         self.looks, self.last, self.fresh = {}, None, 0  # fresh: problems of this work
@@ -1015,7 +1016,7 @@ class App:
         if n := len(stayed) + len(self.left_out):
             why = ([f"{len(self.left_out)} because packed before"] if self.left_out else []) + ([f"{len(stayed)} because not made smaller"] if stayed else [])
             self.tell_hint("copy", f"This is not a full copy: {n} of {len(self.job) + len(self.left_out)} file(s) were not put in {self.target} ({', '.join(why)}). They are still where they were before. "
-                           "To copy everything, make a backup.", "Make a backup...", lambda: backup.Backups(self.root, EXE))
+                           "To copy everything, make a backup" + (", or turn on \"Copy files that don't get smaller\" in Options > Compressing." if stayed and self.set["copy_rest"] != "1" else "."), "Make a backup...", lambda: backup.Backups(self.root, EXE))
         elif self.good + self.skipped and self.set["offer_free"] != "1":
             self.tell_hint("free", "The originals are still there, so your disk is not freer yet. You can remove them when you want: every packed file is tested first, and you are asked.",
                            "Free up space...", lambda: self.start("compare", self.job))
@@ -1257,11 +1258,14 @@ class App:
                 self.tree.item(row, values=(size(n), "", "", {"repair": "not damaged", "protect": "has repair data already"}.get(self.mode, "already done") + (f", but {look}" if look else "")), tags=("warn",) if look else ())
             elif e[0] == "keep":
                 self.kept += 1
-                self.stayed_here.add(e[1])
-                if self.mode == "pack":
-                    self.stayed.append(e[1])
+                copied = len(e) > 3  # to the folder for packed files, as it is
+                self.copied += copied
+                if not copied:
+                    self.stayed_here.add(e[1])
+                    if self.mode == "pack":
+                        self.stayed.append(e[1])
                 still = old if self.mode == "compare" and not look else None  # it was not solved by looking
-                self.tree.item(row, values=(size(n), "", "", (f"{look[0].upper()}{look[1:]}" + ("" if "empty" in look else ". Left as it is") if look else ("original stays: " if self.mode == "compare" else "left as it is: ") + ((f"{e[2][0].lower()}{e[2][1:]}".split(", so")[0] if "not supported" in e[2] else "can't be made smaller") + (", not copied" if self.target and not inside(e[1], self.target) else "") if self.mode == "pack" else e[2])) + (f"; before: {still[1]}" if still else "")), tags=("warn",) if look else (still[0],) if still else ())
+                self.tree.item(row, values=(size(n), "", "", (f"{look[0].upper()}{look[1:]}" + ("" if "empty" in look else ". Left as it is") + (", copied unchanged" if copied else "") if look else ("original stays: " if self.mode == "compare" else "left as it is: ") + ((f"{e[2][0].lower()}{e[2][1:]}".split(", so")[0] if "not supported" in e[2] else "can't be made smaller") + (", already copied" if copied and len(e) > 4 else ", copied unchanged" if copied else ", not copied" if self.target and not inside(e[1], self.target) else "") if self.mode == "pack" else e[2])) + (f"; before: {still[1]}" if still else "")), tags=("warn",) if look else (still[0],) if still else ())
             else:
                 self.bad += 1
                 if e[0] == "mend":
@@ -1275,6 +1279,8 @@ class App:
                 self.problem(e[1])
             self.fresh += e[1] in self.problems and (self.mode != "compare" or e[0] != "keep")
             self.follow(row)
+        elif e[0] == "card":
+            self.cards.append((e[1], int(e[2])))
         elif e[0] == "drag":
             self.drag_ready(*e[1:])
         elif e[0] == "finished":
@@ -1296,11 +1302,11 @@ class App:
                     tag, text = self.problems.get(p, ("", ""))
                     self.tree.item(row, values=(*self.tree.item(row, "values")[:3], "not done" + (f"; before: {text}" if text else "")), tags=(tag,) if tag else ())
             self.parts = {}
-            text = f"Done in {clock(time.time() - self.began - self.rest)}: {self.good} OK, {self.bad} failed" + (f", {self.skipped} already done" if self.skipped else "") + (f", {self.kept} left as they are" if self.kept else "") + (f", {left} not done" if left else "")
+            text = f"Done in {clock(time.time() - self.began - self.rest)}: {self.good} OK, {self.bad} failed" + (f", {self.skipped} already done" if self.skipped else "") + (f", {self.copied} copied unchanged" if self.copied else "") + (f", {self.kept - self.copied} left as they are" if self.kept > self.copied else "") + (f", {left} not done" if left else "")
             if self.mode == "pack" and self.before:
                 text += f".  {size(self.before)} -> {size(self.after)} ({100 * self.after / self.before:.1f}%), {size(self.before - self.after)} smaller"
                 if self.set["gpu"] == "1":
-                    text += f".  The graphics card packed {self.by_card or 'none'} of them"
+                    text += f".  The graphics card packed {self.by_card or 'none'} of them" if len(self.cards) < 2 or not self.by_card else ".  Packed by " + ", ".join(f"{n}: {k}" for n, k in self.cards)
             warned = self.fresh - self.bad
             self.status.set(text + (f".  {warned} need{'s' if warned == 1 else ''} a look" if warned > 0 else ""))
             if self.sorting:

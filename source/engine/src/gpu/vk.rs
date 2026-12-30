@@ -109,46 +109,70 @@ impl Buffer {
 pub struct Card {
     f: Functions, device: usize, queue: usize, layout: u64, set: u64, command: usize, fence: u64,
     memory: Vec<(u32, u32)>, heaps: Vec<(u64, u32)>,
-    pub name: String, pub shared: bool, pub largest: u64, pipelines: Vec<u64>, pub lost: bool,
+    pub shared: bool, pub largest: u64, pipelines: Vec<u64>, pub lost: bool,
 }
 unsafe impl Send for Card {}
 
 fn ok(r: i32) -> Option<()> { (r == 0).then_some(()) }
 
+/// A card that can do the work.
+pub struct Found { place: usize, pub name: String, rank: u32, kind: u32, largest: u64 }
+impl Found {
+    /// Is it a part of the processor, with the same memory?
+    pub fn shared(&self) -> bool { self.kind == 1 }
+}
+
+/// Vulkan, and the cards of this computer, as the driver tells them.
+unsafe fn instance() -> Option<(Functions, Vec<Found>)> {
+    unsafe {
+        let name: Vec<u16> = "vulkan-1.dll\0".encode_utf16().collect();
+        let dll = LoadLibraryExW(name.as_ptr(), null_mut(), 0x800); // only from the folder of Windows
+        if dll.is_null() { return None }
+        let get: unsafe extern "system" fn(usize, *const c_char) -> Option<Pfn> = std::mem::transmute(GetProcAddress(dll, c"vkGetInstanceProcAddr".as_ptr())?);
+        let create: unsafe extern "system" fn(P, P, *mut usize) -> i32 = std::mem::transmute(get(0, c"vkCreateInstance".as_ptr())?);
+        let app = Application { kind: 0, next: null(), name: c"Fotarka".as_ptr().cast(), version: 1, engine: null(), engine_version: 0, api: 1 << 22 | 1 << 12 };
+        let info = InstanceInfo { kind: 1, next: null(), flags: 0, app: &app, layers: 0, layer: null(), extensions: 0, extension: null() };
+        let mut instance = 0;
+        ok(create((&raw const info).cast(), null(), &mut instance))?;
+        let f = Functions::load(|n| get(instance, n))?;
+        let mut n = 16;
+        let mut all = [0usize; 16];
+        if (f.vkEnumeratePhysicalDevices)(instance, &mut n, all.as_mut_ptr()) < 0 { return None }
+        let mut found: Vec<Found> = Vec::new();
+        for &place in &all[..n as usize] {
+            let mut b = Bytes([0; 1024]);
+            (f.vkGetPhysicalDeviceProperties)(place, b.0.as_mut_ptr().cast());
+            let u = |at: usize| u32::from_le_bytes(b.0[at..at + 4].try_into().unwrap());
+            let mut name = String::from_utf8_lossy(&b.0[20..276]).split('\0').next().unwrap_or("").replace([';', '\t'], " ");
+            let mut small = Small { kind: 1000083000, next: null_mut(), on: [0; 4] };
+            let mut feats = Features { kind: 1000059000, next: (&raw mut small).cast(), on: [0; 55] };
+            if u(0) < 1 << 22 | 1 << 12 { continue }
+            (f.vkGetPhysicalDeviceFeatures2)(place, (&raw mut feats).cast());
+            let rank = match u(16) { 2 => 3, 1 => 2, 3 => 1, _ => 0 };
+            // (Windows can offer every card a second time, through Direct3D.)
+            if small.on[0] == 0 || rank == 0 || name.starts_with("Microsoft Direct3D12") { continue }
+            let same = found.iter().filter(|f| f.name == name || f.name.starts_with(&format!("{name} ("))).count();
+            if same > 0 { name += &format!(" ({})", same + 1) }
+            found.push(Found { place, name, rank, kind: u(16), largest: u(296 + 28) as u64 });
+        }
+        found.sort_by_key(|f| std::cmp::Reverse(f.rank)); // a card of its own is better than one that is part of the processor
+        Some((f, found))
+    }
+}
+
+/// The cards of this computer, the best one first.
+pub fn cards() -> Vec<Found> {
+    // SAFETY: the structures are those of the Vulkan standard, and live as long as the calls that use them.
+    unsafe { instance() }.map_or(Vec::new(), |i| i.1)
+}
+
 impl Card {
-    /// The best card of this computer. `wanted`: a part of its name, or empty.
-    pub fn open(wanted: &str, programs: &[&[u8]]) -> Option<Card> {
-        // SAFETY: the structures are those of the Vulkan standard, and live as long as the calls that use them.
+    /// Gets the card with this name ready.
+    pub fn open(name: &str, programs: &[&[u8]]) -> Option<Card> {
+        // SAFETY: as in `cards`.
         unsafe {
-            let name: Vec<u16> = "vulkan-1.dll\0".encode_utf16().collect();
-            let dll = LoadLibraryExW(name.as_ptr(), null_mut(), 0x800); // only from the folder of Windows
-            if dll.is_null() { return None }
-            let get: unsafe extern "system" fn(usize, *const c_char) -> Option<Pfn> = std::mem::transmute(GetProcAddress(dll, c"vkGetInstanceProcAddr".as_ptr())?);
-            let create: unsafe extern "system" fn(P, P, *mut usize) -> i32 = std::mem::transmute(get(0, c"vkCreateInstance".as_ptr())?);
-            let app = Application { kind: 0, next: null(), name: c"Fotarka".as_ptr().cast(), version: 1, engine: null(), engine_version: 0, api: 1 << 22 | 1 << 12 };
-            let info = InstanceInfo { kind: 1, next: null(), flags: 0, app: &app, layers: 0, layer: null(), extensions: 0, extension: null() };
-            let mut instance = 0;
-            ok(create((&raw const info).cast(), null(), &mut instance))?;
-            let f = Functions::load(|n| get(instance, n))?;
-            let mut n = 8;
-            let mut all = [0usize; 8];
-            if (f.vkEnumeratePhysicalDevices)(instance, &mut n, all.as_mut_ptr()) < 0 { return None }
-            // A card of its own is better than one that is part of the processor.
-            let mut best: Option<(u32, usize, String, u32, u64)> = None;
-            for &p in &all[..n as usize] {
-                let mut b = Bytes([0; 1024]);
-                (f.vkGetPhysicalDeviceProperties)(p, b.0.as_mut_ptr().cast());
-                let u = |at: usize| u32::from_le_bytes(b.0[at..at + 4].try_into().unwrap());
-                let name = String::from_utf8_lossy(&b.0[20..276]).split('\0').next().unwrap_or("").to_string();
-                let mut small = Small { kind: 1000083000, next: null_mut(), on: [0; 4] };
-                let mut feats = Features { kind: 1000059000, next: (&raw mut small).cast(), on: [0; 55] };
-                if u(0) < 1 << 22 | 1 << 12 { continue }
-                (f.vkGetPhysicalDeviceFeatures2)(p, (&raw mut feats).cast());
-                let rank = match u(16) { 2 => 3, 1 => 2, 3 => 1, _ => 0 };
-                if small.on[0] == 0 || rank == 0 || !name.to_lowercase().contains(&wanted.to_lowercase()) { continue }
-                if best.as_ref().is_none_or(|b| rank > b.0) { best = Some((rank, p, name, u(16), u(296 + 28) as u64)) }
-            }
-            let (_, p, name, kind, largest) = best?;
+            let (f, found) = instance()?;
+            let Found { place: p, kind, largest, .. } = found.into_iter().find(|f| f.name == name)?;
             let mut n = 16;
             let mut families = [[0u32; 6]; 16];
             (f.vkGetPhysicalDeviceQueueFamilyProperties)(p, &mut n, families.as_mut_ptr());
@@ -209,7 +233,7 @@ impl Card {
                 })).collect();
                 all.into_iter().map(|h| h.join().ok().flatten()).collect::<Option<Vec<_>>>()
             })?;
-            Some(Card { f, device, queue, layout, set, command, fence, memory, heaps, name, shared: kind == 1, largest, pipelines, lost: false })
+            Some(Card { f, device, queue, layout, set, command, fence, memory, heaps, shared: kind == 1, largest, pipelines, lost: false })
         }
     }
 

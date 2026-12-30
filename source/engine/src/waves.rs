@@ -1041,7 +1041,7 @@ pub fn pack(t: &Tables, px: &mut [u16], width: usize, height: usize, max: u32) -
         a += px[i + 1].abs_diff(px[i + width]) as u64;
         b += px[i].abs_diff(px[i + width + 1]) as u64;
     } }
-    let (m, ends, states, words, err) = crate::gpu::with(|g| {
+    let (m, ends, states, words, err) = crate::gpu::with(0, px.len(), |g| {
         let (m, ends, states, words) = g.encode(px, width, height, max, b < a)?;
         let err = g.errors(&m)?;
         Some((m, ends, states, words, err))
@@ -1073,7 +1073,7 @@ pub fn unpack(t: &Tables, z: &[&[u8]], width: usize, height: usize, sure: bool) 
     let mut words = vec![0u16; z[2].len() / 2];
     let n = 1 << 20;
     parallel(words.chunks_mut(n).zip(z[2].chunks(2 * n)).map(|(w, z)| move || w.iter_mut().zip(z.chunks_exact(2)).for_each(|(w, b)| *w = u16::from_le_bytes([b[0], b[1]]))).collect());
-    if !sure { if let Some(px) = crate::gpu::with_ready(|g| g.decode(&m, &ends, &states, &words)) { return Some(px) } }
+    if !sure { if let Some(px) = crate::gpu::with_ready(width * height, |g| g.decode(&m, &ends, &states, &words)) { return Some(px) } }
     decode(&m, &ends, &states, &words)
 }
 
@@ -1142,7 +1142,7 @@ mod tests {
     }
     #[test]
     fn card_and_processor() {
-        let Some(mut g) = crate::gpu::Gpu::open(&std::env::var("FOTARKA_GPU").unwrap_or_default()) else { return println!("no graphics card") };
+        let Some(mut g) = crate::gpu::Gpu::first() else { return println!("no graphics card") };
         for (k, (w, h, max)) in SIZES.into_iter().enumerate() {
             let px = made(w, h, max);
             let (m, ends, states, words) = g.encode(&px, w, h, max, k % 2 == 1).unwrap();

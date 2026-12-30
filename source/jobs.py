@@ -206,6 +206,7 @@ class Run:
         except OSError:
             kept = set()
         out = self.job["out"]
+        rest = options.copy_rest(self.values) if out else []
         for top in self.reachable():
             for folder, dirs, files in os.walk(top, onerror=lambda e: self.say(f"This folder can't be read: {e}", True)):
                 dirs[:] = [d for d in dirs if d.lower() not in options.CACHE_NAMES and not (out and os.path.normcase(os.path.join(folder, d)) == os.path.normcase(out))]
@@ -229,23 +230,24 @@ class Run:
                     if out and to:
                         packed.append((to, place + to[-(5 if to.lower().endswith(".arwz") else 4):]))
                     # Files that were just written may still be growing. They get their turn next time.
-                    if not to and s.st_size and time.time() - s.st_mtime > 120 and time.time() - s.st_ctime > 120 and kept_line(p, s) not in kept:
+                    if not to and s.st_size and time.time() - s.st_mtime > 120 and time.time() - s.st_ctime > 120 and (kept_line(p, s) not in kept or rest and not os.path.exists(os.path.join(out, place))):
                         todo.append((p, place))
-        good = before = after = 0
+        good = before = after = copied = 0
         if todo:
-            for e in self.pack("pack", *options.pack_choices(self.values), *(["-o", out] if out else []), files=todo):
+            for e in self.pack("pack", *options.pack_choices(self.values), *(["-o", out] if out else []), *rest, files=todo):
                 if e[0] == "ok":
                     good, before, after = good + 1, before + int(e[2]), after + int(e[3])
                     packed.append((e[5], next(b for a, b in todo if a == e[1]) + options.PACKED[0]))
                 elif e[0] == "look":  # packed all the same, and said only once: it is not tried again
                     self.say(f"{e[1]}: this original looks damaged: {e[2]}", True)
                 elif e[0] == "keep":
+                    copied += len(e) == 4
                     s = os.stat(e[1])
                     with open(KEPT, "a", encoding="utf-8") as f:
                         f.write(kept_line(e[1], s) + "\n")
                 elif e[0] == "fail":
                     self.say(f"{e[1]}: {e[2]}", True)
-        text = f"{good} new file(s) compressed" + (f", {(before - after) / 1e6:.0f} MB less" if good else "")
+        text = f"{good} new file(s) compressed" + (f", {(before - after) / 1e6:.0f} MB less" if good else "") + (f", {copied} copied unchanged" if copied else "")
         if self.job["copy"]:
             if os.path.isdir(self.job["copy"]):
                 text += f", {self.copy(packed)} copied"

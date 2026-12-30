@@ -16,7 +16,8 @@ Drop photos, videos or whole folders on the window and click **Compress**. Every
 - Files that would not get at least 3% smaller are left as they are, and no `.fka` is made.
 - If you choose files in the list, only those are worked on, and the button says so: "Compress selected (3)". <kbd>Esc</kbd> chooses none.
 - With a folder in "Save in", every imported folder keeps its name and its subfolders there. Restoring works the same way.
-  This is not a full copy: files that are packed already, and files that can't be made smaller, are not copied there. Fotarka says how many. For a copy of everything, use [the backup](#backup-to-a-server-or-drive).
+- **For a complete folder**, switch on "Copy files that don't get smaller" in the first setup or in **Options > Compressing**. It is off by default. Files that would not get 3% smaller are then copied to the folder in "Save in" unchanged, with their dates. Every copy is read again and compared, and a different file with the same name is never overwritten. Planned work with a folder does the same.
+  Without this option they are not copied, and Fotarka says how many. Files that are packed already are never copied by Compress. For a copy of everything, use [the backup](#backup-to-a-server-or-drive).
 - The originals stay, so the disk is only freer after [Free up space](#free-up-space). A button for that appears when the work is done.
 - **Pause** holds the work. You can also close the window or restart the computer: Fotarka asks to go on with the rest.
 - Files with a problem are counted until they are fine. "Show only problems" lists just those. Point at a result to read all of it.
@@ -210,7 +211,7 @@ fka remove "E:\Archive\My film.dra.fka" "MediaFiles\old.mov"     # deletes a par
 fka estimate D:\Photos               # packs a few files to see how much would be saved
 ```
 
-`--gpu` lets [the graphics card](#graphics-card) pack and restore RAW photos, and `fka card` says which one that is. `--threads N` sets the processor threads (0 = all), `--low` gives way to other programs, `--skip` leaves out files that are done, `--no-repair` packs without repair data,
+`--gpu` lets [the graphics card](#graphics-card) pack and restore RAW photos, and `--card NAME` a certain one; `fka cards` shows them all. `--copy` copies files that would not get smaller to the folder of `-o` as they are. `--threads N` sets the processor threads (0 = all), `--low` gives way to other programs, `--skip` leaves out files that are done, `--no-repair` packs without repair data,
 `--smallest` packs H.264 and H.265 videos with the slower method, `--smallest-jpeg` does the same for JPEG photos,
 and `--types arw,jpg` takes only these kinds from folders. Run `fka` without arguments for all of it.
 
@@ -274,9 +275,9 @@ RAW and JPEG photos, compared with other programs: see [What it saves](savings.m
 
 ### Graphics card
 
-<img src="options-dark.png" width="596" alt="The options for the processor and the graphics card">
+<img src="options-dark.png" width="612" alt="The options for the processor and the graphics card">
 
-**Options > Processor and disk > Use the graphics card for RAW photos** is off until you switch it on. The line below it shows which card was found.
+**Options > Processor and disk > Use the graphics card for RAW photos** is off until you switch it on. Below it you see which card was found, or a box for every card if there are several.
 
 - It works for RAW photos with the usual colour pattern (Bayer) and at least 4 megapixels: Sony ARW, Hasselblad 3FR, Nikon NEF, Canon CR2 and CR3, Pentax PEF, Olympus ORF, Fujifilm RAF, Panasonic RW2, DNG and others, if they are uncompressed or losslessly compressed.
   All other files are packed by the processor, as before: JPEG, videos and other pictures, Sony ARW and Nikon NEF with lossy compression, Canon CR3 with C-RAW, Fujifilm X-Trans, and some RW2 files of Panasonic. Only Hasselblad, Sony and DNG were tested with real photos, the others with generated files.
@@ -291,7 +292,11 @@ RAW and JPEG photos, compared with other programs: see [What it saves](savings.m
 - These files are of a new kind. **Versions before 1.12 can't open them**, and say that they need a newer version. Version 1.12 and later open them on every computer, also without a graphics card.
 - Files that were packed before stay as they are. Without the option, new ones are the same as those of version 1.11, except that DNG and similar photos with 12 or 14 bits in two bytes may get smaller.
 - It was tested with an NVIDIA GeForce RTX 5070 Laptop and with the AMD Radeon 780M that is part of a Ryzen processor. Intel graphics were not tested.
-- With two cards the separate one is used. To choose the other one, set `FOTARKA_GPU` to a part of its name, such as `AMD`.
+- **Several cards:** at first only the best one is ticked, which is a separate card before one that is part of the processor. Tick more to use them at the same time.
+  - Each photo is done by one card. A slower card only gets a photo when the faster ones have too many waiting. The line at the end says how many each of them did. If a card fails, another one does its photos.
+  - This helps most with two cards that are about equally fast. On the computer that was tested it did **not** help: 62 photos took 7.1 to 7.4 seconds with the GeForce and the Radeon together, and 6.9 with the GeForce alone. The processor has to check every photo, and a card that is part of it takes some of its power and memory. Two separate cards were not tested.
+  - The files can differ by a few hundredths of a percent in size depending on which card made them. They all restore exactly.
+  - On the command line, `fka cards` shows all cards, and `--card NAME` uses one of them. Give it more than once for several.
 - The prediction view shows the method of the processor for these files, because the card's method has nothing to show.
 
 ## Where things are kept

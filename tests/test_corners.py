@@ -56,7 +56,7 @@ with Locked(one):
     for mode in ("pack", "compare"):
         said = fka(mode, one)[1]
         check(f"{mode}: a locked original", any(l[0] == "fail" and "Can't read this file" in l[2] for l in said) and not any("in the way" in l[-1] or "not what is in" in l[-1] for l in said), said)
-app.add([one])
+app.add([one]), wait(lambda: not app.adding)
 os.rename(one, one + ".away")
 button("Compress").invoke(), wait()
 check("a deleted original", "Can't read this file" in state(one), state(one))

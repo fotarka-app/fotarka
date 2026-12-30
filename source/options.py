@@ -48,7 +48,7 @@ RUN = r"Software\Microsoft\Windows\CurrentVersion\Run"
 PROGRAMS = "lightroom.exe; lightroomcc.exe; photoshop.exe; bridge.exe; resolve.exe; adobe premiere pro.exe; afterfx.exe; captureone.exe; darktable.exe; dxo photolab.exe; affinity photo 2.exe"
 DEFAULTS = dict(viewer="", program="", quick="0", folder="1", ahead="1", behind="0", view_threads="0", threads="", low="1", space_gb="3",
                 thumbnails="", pack_low="1", skip="1", remember="1", out="", list_size="0", watch="0",
-                drag_out="", cache="beside", explorer_drag="1", startup="0", drag_programs=PROGRAMS, take_jpeg="1", take_other="1", take_video="1", repair="1", smallest="0", smallest_jpeg="0", gpu="0", offer_free="0", free_archive="0", second="", archive_pictures="1", small_close="0", tip="", menu="1", theme="auto", window="", last="")
+                drag_out="", cache="beside", explorer_drag="1", startup="0", drag_programs=PROGRAMS, take_jpeg="1", take_other="1", take_video="1", repair="1", smallest="0", smallest_jpeg="0", gpu="0", cards="", copy_rest="0", offer_free="0", free_archive="0", second="", archive_pictures="1", small_close="0", tip="", menu="1", theme="auto", window="", last="")
 RAWS = (".arw", ".arq", ".sr2", ".srf", ".dng", ".nef", ".nrw", ".cr2", ".cr3", ".crw", ".raf", ".orf", ".rw2",
         ".rwl", ".raw", ".pef", ".srw", ".3fr", ".fff", ".iiq", ".mos", ".mef", ".mrw", ".erf", ".kdc", ".dcr",
         ".k25", ".gpr", ".x3f")
@@ -165,17 +165,18 @@ def load(opener):
 
 
 def use_card(values):
-    """Everything that fka.exe is started for should use the graphics card, or not."""
+    """Everything that fka.exe is started for should use the graphics card, or not. No names: the best one."""
     os.environ["FOTARKA_USE_GPU"] = values["gpu"]
+    os.environ["FOTARKA_CARDS"] = values["cards"]
 
 
-def card(exe):
-    """The name of the graphics card that fka.exe can use, or nothing."""
+def cards(exe):
+    """The graphics cards that fka.exe can use, the best one first: their names, and what else there is to say."""
     try:
-        r = subprocess.run([exe, "card"], stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", errors="replace", timeout=30, creationflags=subprocess.CREATE_NO_WINDOW)
-        return r.stdout.strip() if r.returncode == 0 else ""
+        r = subprocess.run([exe, "cards"], stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", errors="replace", timeout=30, creationflags=subprocess.CREATE_NO_WINDOW)
+        return [(l.split("\t") + [""])[:2] for l in r.stdout.splitlines() if l.strip()] if r.returncode == 0 else []
     except (OSError, subprocess.TimeoutExpired):
-        return ""
+        return []
 
 
 def dragger(opener):
@@ -238,6 +239,11 @@ def pack_choices(v):
     return ([] if v["repair"] == "1" else ["--no-repair"]) + (["--smallest"] if v["smallest"] == "1" else []) + (["--smallest-jpeg"] if v["smallest_jpeg"] == "1" else [])
 
 
+def copy_rest(v):
+    """With a folder for packed files: what can't be made smaller goes there too."""
+    return ["--copy"] if v["copy_rest"] == "1" else []
+
+
 def pack_arguments(v):
     return ["--threads", str(count(v["threads"]))] + (["--low"] if v["pack_low"] == "1" else []) + (["--skip"] if v["skip"] == "1" else []) + pack_choices(v)
 
@@ -286,10 +292,11 @@ class Options(tk.Toplevel):
         self.check(page, "pack_low", "Give way to other programs when compressing")
         self.check(page, "gpu", "Use the graphics card for RAW photos", "Many photos are compressed, checked and restored several times faster. They get about as small, at most a few percent larger. "
                    "The processor still checks every file before it is saved. Versions before 1.12 can't open these files; this one also opens them without a graphics card.")
-        self.card = ttk.Label(page, text="Looking for a graphics card...", style="Grey.TLabel", wraplength=430, justify="left")
+        self.card = ttk.Label(page, text="Looking for a graphics card...", style="Grey.TLabel", wraplength=525, justify="left")
         self.card.pack(anchor="w", padx=20)
+        self.card_row, self.cards = ttk.Frame(page), {}  # a box for every card, if there are several
         self.found = queue.Queue()
-        threading.Thread(target=lambda: self.found.put(card(os.path.join(os.path.dirname(opener), "fka.exe"))), daemon=True).start()
+        threading.Thread(target=lambda: self.found.put(cards(os.path.join(os.path.dirname(opener), "fka.exe"))), daemon=True).start()
         self.look = self.after(100, self.show_card)
         row = ttk.Frame(page)
         row.pack(fill="x", pady=(10, 0))
@@ -304,18 +311,19 @@ class Options(tk.Toplevel):
         row.pack(fill="x", padx=16)
         for name, text in (("take_jpeg", "JPEG"), ("take_other", "PNG, TIFF, GIF, BMP and other pictures"), ("take_video", "Videos")):
             ttk.Checkbutton(row, text=text, variable=self.var(name), onvalue="1", offvalue="0").pack(side="left", padx=4)
-        ttk.Label(page, style="Grey.TLabel", wraplength=430, justify="left", text="JPEG gets 10 to 20% smaller. Videos from phones and cameras (H.264, H.265) get 5 to 15% "
-                  "smaller, but take long; R3D gets 16 to 20% smaller, PNG and HAP often half, ProRes RAW about a third, and ProRes 20% to much more.").pack(anchor="w", padx=20)
+        ttk.Label(page, style="Grey.TLabel", wraplength=525, justify="left", text="JPEG gets 10 to 20% smaller, R3D 16 to 20%, ProRes 20% or more, ProRes RAW about a third, PNG and "
+                  "HAP often half. Videos of phones and cameras (H.264, H.265) get 5 to 15% smaller, but take long.").pack(anchor="w", padx=20)
         self.check(page, "skip", "Leave out files that are already done", "Off: they are reported as failed. Existing files are never overwritten either way.")
+        self.check(page, "copy_rest", "Copy files that don't get smaller to the \"Save in\" folder too", "Those that would get less than 3% smaller, unchanged. Every copy is compared with its original.")
         self.check(page, "repair", "Add repair data", "Small damage by a bad disk or copy can then be put right completely. Takes about 1.8% of the .fka file. Versions before 0.13 can't open these files.")
-        self.check(page, "smallest_jpeg", "Smallest files for JPEG photos", "5 to 7% smaller still, but takes about 10 times as long to pack and to open. Versions before 1.6 can't open these files.")
-        self.check(page, "smallest", "Smallest files for H.264 and H.265 videos", "Only 0.1 to 0.3% smaller, but takes about 1.4 times as long. Off: versions before 1.4 can't open the packed videos.")
+        self.check(page, "smallest_jpeg", "Smallest files for JPEG photos", "5 to 7% smaller still, but 10 times slower to pack and open. Versions before 1.6 can't open them.")
+        self.check(page, "smallest", "Smallest files for H.264 and H.265 videos", "Only 0.1 to 0.3% smaller, but 1.4 times slower. Off: versions before 1.4 can't open the videos.")
         self.check(page, "offer_free", "Afterwards, offer to move the originals to the Recycle Bin", "Every packed file is tested once more first, and you are asked before anything is removed.")
         self.check(page, "free_archive", "The same after making an archive", "The whole archive is restored from the disk and compared with your originals first, and you are asked. Can also be chosen in the window for one archive.")
         self.check(page, "remember", "Remember the \"Save in\" folder")
-        self.check(page, "watch", "Open the prediction view when work starts", "Shows how photos and videos are predicted while they are compressed. Takes a little processor time.")
-        ttk.Label(page, style="Grey.TLabel", wraplength=430, justify="left",
-                  text="Every file is always unpacked again and compared with the original while it is compressed. That can't be turned off.").pack(anchor="w", pady=10)
+        self.check(page, "watch", "Open the prediction view when work starts", "Shows how photos and videos are predicted. Takes a little processor time.")
+        ttk.Label(page, style="Grey.TLabel", wraplength=525, justify="left",
+                  text="Every file is always unpacked again and compared with its original. That can't be turned off.").pack(anchor="w", pady=10)
 
         page = self.page(book, "Appearance")
         self.choice(page, "theme", "Colours", style.MODES)
@@ -336,7 +344,7 @@ class Options(tk.Toplevel):
         style.path_field(self.cache, self.vars["drag_out"])
         self.cache_button = ttk.Button(row, text="Choose...", command=lambda: self.choose_folder("drag_out"))
         self.cache_button.pack(side="left")
-        ttk.Label(page, style="Grey.TLabel", wraplength=430, justify="left", text="They are restored only once, and take the full size on the disk. Lightroom and others go on using them there. If you delete them, "
+        ttk.Label(page, style="Grey.TLabel", wraplength=525, justify="left", text="They are restored only once, and take the full size on the disk. Lightroom and others go on using them there. If you delete them, "
                   "drag the packed files again: they come back in the same place, and the program finds them.").pack(anchor="w", padx=20, pady=(4, 0))
 
         row = ttk.Frame(self, padding=(10, 0, 10, 10))
@@ -361,7 +369,7 @@ class Options(tk.Toplevel):
     def check(self, page, name, text, note=""):
         ttk.Checkbutton(page, text=text, variable=self.var(name), onvalue="1", offvalue="0").pack(anchor="w", pady=(8, 0))
         if note:
-            ttk.Label(page, text=note, style="Grey.TLabel", wraplength=430, justify="left").pack(anchor="w", padx=20)
+            ttk.Label(page, text=note, style="Grey.TLabel", wraplength=525, justify="left").pack(anchor="w", padx=20)
 
     def destroy(self):
         self.after_cancel(self.look)
@@ -369,11 +377,32 @@ class Options(tk.Toplevel):
 
     def show_card(self):
         try:
-            name = self.found.get_nowait()
+            found = self.found.get_nowait()
         except queue.Empty:
             self.look = self.after(100, self.show_card)
             return
-        self.card["text"] = f"Yours: {name}" if name else "No graphics card that can do this was found here. The processor does the work, as without this option."
+        if len(found) < 2:
+            self.card["text"] = f"Yours: {found[0][0]}" if found else "No graphics card that can do this was found here. The processor does the work, as without this option."
+            return
+        # Names of cards that are not there now stay chosen: a card in a box of its own comes and goes.
+        names, chosen = [n for n, _ in found], [n for n in self.values["cards"].split(";") if n]
+        self.away = [n for n in chosen if n not in names]
+        if not set(chosen) & set(names):
+            chosen = names[:1]
+        self.card_row.pack(anchor="w", padx=20, after=self.card)
+        for name, more in found:
+            self.cards[name] = tk.StringVar(self, "1" if name in chosen else "0")
+            ttk.Checkbutton(self.card_row, text=name + (f"  ({more})" if more else ""), variable=self.cards[name], onvalue="1", offvalue="0").pack(anchor="w")
+        self.card["text"] = "Several can work at the same time. That helps most if they are about equally fast: a much slower one only gets the photos that the others have no time for."
+        self.vars["gpu"].trace_add("write", lambda *_: self.refresh())
+        self.refresh()
+
+    def chosen_cards(self):
+        """For the options. Nothing: the best one, also if there is a better one some day."""
+        if not self.cards:
+            return self.values["cards"]
+        names = [n for n, v in self.cards.items() if v.get() == "1"]
+        return "" if names == list(self.cards)[:1] and not self.away else ";".join(names + self.away)
 
     def choice(self, page, name, title, options):
         ttk.Label(page, text=title).pack(anchor="w", pady=(6, 2))
@@ -390,6 +419,8 @@ class Options(tk.Toplevel):
         self.browse.configure(state=custom)
         for w in (self.cache, self.cache_button):
             w.configure(state="normal" if self.vars["cache"].get() == "folder" else "disabled")
+        for w in self.card_row.winfo_children():
+            w.configure(state="normal" if self.vars["gpu"].get() == "1" else "disabled")
         on = self.vars["prepare"].get() == "1" and self.vars["folder"].get() == "1"
         if on and self.vars["ahead"].get() == "0" and self.vars["behind"].get() == "0":
             self.vars["ahead"].set("1")
@@ -417,6 +448,9 @@ class Options(tk.Toplevel):
             return
         if new.pop("prepare") == "0":
             new["ahead"] = new["behind"] = "0"
+        new["cards"] = self.chosen_cards()
+        if self.cards and not any(v.get() == "1" for v in self.cards.values()):
+            new["gpu"] = "0"  # none is chosen
         before = dict(self.values)
         self.values.update(new)
         try:

@@ -49,6 +49,8 @@ class First(tk.Toplevel):
         style.path_field(self.out, self.vars["out"])
         self.choose_out = ttk.Button(r, text="Choose...", command=self.choose)
         self.choose_out.pack(side="left")
+        self.rest = self.check(g, "copy_rest", "Copy files there too that don't get 3% smaller", now["copy_rest"])
+        self.rest.pack_configure(padx=(20, 0), pady=(4, 0))
         g = self.group(0, "What should be packed from folders?")
         ttk.Label(g, text="RAW photos of all cameras, and:").pack(anchor="w")
         for key, text in (("take_jpeg", "JPEG photos"), ("take_other", "PNG, TIFF and other pictures"), ("take_video", "Videos (these take the longest)")):
@@ -102,7 +104,9 @@ class First(tk.Toplevel):
         ttk.Label(parent, text=text, style="Grey.TLabel", wraplength=330, justify="left").pack(anchor="w", padx=(20, 0))
 
     def check(self, parent, key, text, value):
-        ttk.Checkbutton(parent, text=text, variable=self.var(key, value), onvalue="1", offvalue="0").pack(anchor="w", pady=1)
+        c = ttk.Checkbutton(parent, text=text, variable=self.var(key, value), onvalue="1", offvalue="0")
+        c.pack(anchor="w", pady=1)
+        return c
 
     def radio(self, parent, key, choices, value, side="top"):
         if value not in choices:
@@ -111,7 +115,7 @@ class First(tk.Toplevel):
             ttk.Radiobutton(parent, text=text, value=v, variable=self.var(key, value)).pack(anchor="w", side=side, pady=1, padx=(0, 12 if side == "left" else 0))
 
     def refresh(self):
-        for x in (self.out, self.choose_out):
+        for x in (self.out, self.choose_out, self.rest):
             x.configure(state="normal" if self.vars["where"].get() == "folder" else "disabled")
 
     def choose(self):

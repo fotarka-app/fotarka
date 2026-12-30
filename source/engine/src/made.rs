@@ -154,7 +154,7 @@ fn fujifilm() {
 #[test]
 fn with_the_card() {
     crate::gpu::USE.store(true, std::sync::atomic::Ordering::SeqCst); // (pictures as small as those above never get there)
-    if crate::gpu::name().is_none() { return println!("no graphics card") }
+    if crate::gpu::names().is_empty() { return println!("no graphics card") }
     let (w, h) = (2520usize, 1680usize);
     let px = picture(w, h, 14, 0);
     let all = [("Canon CR3, lossless", crx::made(&px, w, h, 0, 2), true), ("Canon CR3, C-RAW", crx::made(&px, w, h, 3, 2), false), ("Fujifilm, Bayer", fuji::made(&px, w, h, false, 14), true), ("Fujifilm, X-Trans", fuji::made(&px, w, h, true, 14), false),

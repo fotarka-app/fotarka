@@ -234,6 +234,47 @@ for flags in ([], ["--gpu"]):
     wrong.append((len(good), sum(l[0] in ("fail", "mend") for l in lines), [l for l in lines if "Unexpected" in " ".join(l)]))
 check("damage without repair data is always found, and nothing breaks", all(g == 0 and b == 40 and not u for g, b, u in wrong), wrong)
 
+# -- several cards at the same time
+code, every = fka("cards")
+names_of = [l[0] for l in every]
+check("fka cards lists them, the best one first", code == 0 and names_of[0] == card[0][0] and len(set(names_of)) == len(names_of) and all(len(l) == 2 for l in every), every)
+by_cards = lambda lines: sum(l[0] == "ok" and l[6:] == ["card"] for l in lines)
+turn = iter(range(1000))
+exact = lambda f, *flags: fka("check", *flags, f)[0] == 0 and restored(f, f"turn {next(turn)}", *flags)
+os.environ["FOTARKA_GPU_BREAK"] = " "  # every card fails while it works
+code, lines = fka("pack", "--gpu", *(a for n in names_of for a in ("--card", n)), "-o", join(WORK, "all broken"), src)
+check("if every card fails, the processor does the work", code == 0 and all(sha(place(n, join(WORK, "all broken"))) == sha(place(n, join(WORK, "plain"))) for n in names), lines)
+del os.environ["FOTARKA_GPU_BREAK"]
+code, lines = fka("pack", "--card", "there is no such card", "-o", join(WORK, "no such"), src)
+check("a card that isn't there: the processor does the work", code == 0 and all(sha(place(n, join(WORK, "no such"))) == sha(place(n, join(WORK, "plain"))) for n in names), lines)
+os.environ["FOTARKA_USE_GPU"], os.environ["FOTARKA_CARDS"] = "1", "a card that was taken out"
+code, lines = fka("pack", "-o", join(WORK, "gone"), src)
+check("if the chosen card is gone, the window gets the best one", code == 0 and all(sha(place(n, join(WORK, "gone"))) == sha(place(n)) for n in names), lines)
+os.environ["FOTARKA_CARDS"] = names_of[-1]
+check("the window can choose another one", fka("card")[1] == [[names_of[-1]]], fka("card"))
+del os.environ["FOTARKA_USE_GPU"], os.environ["FOTARKA_CARDS"]
+if len(names_of) > 1:
+    both = [a for n in names_of for a in ("--card", n)]
+    code, lines = fka("pack", *both, "-o", join(WORK, "both"), src)
+    did = {l[1]: int(l[2]) for l in lines if l[0] == "card"}
+    check("both cards together pack all of them", code == 0 and by_cards(lines) == len(names) - 1 and set(did) == set(names_of) and sum(did.values()) == len(names) - 1, lines)
+    check("which restore exactly, with both and with the processor", exact(join(WORK, "both")) and exact(join(WORK, "both"), *both))
+    for n in names_of:
+        f = join(WORK, "only " + n.split()[-1])
+        code, lines = fka("pack", "--card", n, "-o", f, src)
+        check(f"{n} alone packs them, and they restore exactly", code == 0 and by_cards(lines) == len(names) - 1 and exact(f) and exact(f, "--card", names_of[0]), lines)
+    for n in names_of:
+        os.environ["FOTARKA_GPU_BREAK"] = n
+        f = join(WORK, "without " + n.split()[-1])
+        code, lines = fka("pack", *both, "-o", f, src)
+        check(f"if {n} fails, the other one does its photos", code == 0 and by_cards(lines) == len(names) - 1 and {l[1]: int(l[2]) for l in lines if l[0] == "card"}[n] == 0 and exact(f), lines)
+        check("also when restoring", exact(join(WORK, "both"), *both))
+    del os.environ["FOTARKA_GPU_BREAK"]
+    os.environ["FOTARKA_GPU_MEMORY"] = "10"
+    code, lines = fka("pack", *both, "-o", join(WORK, "both little"), src)
+    check("two cards without memory leave it to the processor", code == 0 and all(sha(place(n, join(WORK, "both little"))) == sha(place(n, join(WORK, "plain"))) for n in names), lines)
+    del os.environ["FOTARKA_GPU_MEMORY"]
+
 # -- the option in the window
 sys.path.insert(0, SOURCE)
 import options
@@ -243,7 +284,7 @@ options.save({**v, "gpu": "1"})
 check("the window tells the engine", os.environ["FOTARKA_USE_GPU"] == "1" and options.load("")["gpu"] == "1")
 options.save(v)
 check("and tells it again when it is off", os.environ["FOTARKA_USE_GPU"] == "0")
-check("the window knows the name of the card", options.card(EXE) == card[0][0])
+check("the window knows the cards", options.cards(EXE) == every, options.cards(EXE))
 options.save({**v, "gpu": "1"})
 from window import *
 two = [join(src, n) for n in ("says 14.arw", "small.arw")]
@@ -253,8 +294,39 @@ for on, words in (("1", ("Compressed by the graphics card", "packed 1 of them"))
     os.makedirs(join(WORK, "seen " + on))
     app.folder.set(join(WORK, "seen " + on))
     app.add(two), wait()
-    press("Compress"), wait(lambda: app.status.get().startswith("Done"))
+    app.status.set(""), press("Compress"), wait(lambda: app.status.get().startswith("Done"))
     check(f"the list says what the card packed (option {on})", state(two[0]).startswith(words[0]) and state(two[1]).startswith("Compressed, checked"), [state(p) for p in two])
     check(f"and so does the line at the end (option {on})", words[1] in app.status.get() and ("graphics" in app.status.get()) == (on == "1"), app.status.get())
+
+# -- a box for every card in the options
+app.set.update(gpu="1", cards="")
+o = options.Options(root, app.set, app_module.OPENER, lambda: None)
+wait(lambda: o.cards or "Yours" in o.card["text"], 30)
+if len(names_of) > 1:
+    check("the options have a box for every card, and the best one is chosen", list(o.cards) == names_of and [v.get() for v in o.cards.values()] == ["1"] + ["0"] * (len(names_of) - 1), {k: v.get() for k, v in o.cards.items()})
+    o.vars["gpu"].set("0")
+    check("without the option they are grey", all(str(w["state"]) == "disabled" for w in o.card_row.winfo_children()))
+    o.vars["gpu"].set("1")
+    check("nothing changed: always the best one", o.chosen_cards() == "")
+    [v.set("1") for v in o.cards.values()]
+    options.tell_windows = lambda *a, **k: []
+    o.apply()
+    check("all of them are saved", options.load("")["cards"] == ";".join(names_of) == os.environ["FOTARKA_CARDS"], options.load("")["cards"])
+    app.clear()
+    os.makedirs(join(WORK, "seen all"))
+    app.folder.set(join(WORK, "seen all"))
+    app.add([src]), wait(lambda: not app.adding)
+    app.status.set(""), press("Compress"), wait(lambda: app.status.get().startswith("Done"))
+    check("the window says what each card did", all(f"{n}: " in app.status.get() for n in names_of), app.status.get())
+    app.set["cards"] = names_of[-1] + ";A card in a box"
+    o = options.Options(root, app.set, app_module.OPENER, lambda: None)
+    wait(lambda: o.cards, 30)
+    check("a card that isn't connected now stays chosen", [v.get() for v in o.cards.values()] == ["0"] * (len(names_of) - 1) + ["1"] and o.chosen_cards() == names_of[-1] + ";A card in a box", o.chosen_cards())
+    [v.set("0") for v in o.cards.values()]
+    o.apply()
+    check("no card chosen: the option is off", options.load("")["gpu"] == "0")
+else:
+    check("the options say which card it is", names_of[0] in o.card["text"])
+    o.destroy()
 root.destroy()
 done()
