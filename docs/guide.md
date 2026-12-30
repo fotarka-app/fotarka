@@ -294,7 +294,7 @@ RAW and JPEG photos, compared with other programs: see [What it saves](savings.m
 - It was tested with an NVIDIA GeForce RTX 5070 Laptop and with the AMD Radeon 780M that is part of a Ryzen processor. Intel graphics were not tested.
 - **Several cards:** at first only the best one is ticked, which is a separate card before one that is part of the processor. Tick more to use them at the same time.
   - Each photo is done by one card. A slower card only gets a photo when the faster ones have too many waiting. The line at the end says how many each of them did. If a card fails, another one does its photos.
-  - This helps most with two cards that are about equally fast. On the computer that was tested it did **not** help: 62 photos took 7.1 to 7.4 seconds with the GeForce and the Radeon together, and 6.9 with the GeForce alone. The processor has to check every photo, and a card that is part of it takes some of its power and memory. Two separate cards were not tested.
+  - This helps most with two cards that are about equally fast. On the computer that was tested it did **not** help: 62 photos took 7.1 to 7.4 seconds with the GeForce and the Radeon together, and 6.9 to 7.9, mostly 7.0, with the GeForce alone. The processor has to check every photo, and a card that is part of it takes some of its power and memory. Two separate cards were not tested.
   - The files can differ by a few hundredths of a percent in size depending on which card made them. They all restore exactly.
   - On the command line, `fka cards` shows all cards, and `--card NAME` uses one of them. Give it more than once for several.
 - The prediction view shows the method of the processor for these files, because the card's method has nothing to show.
