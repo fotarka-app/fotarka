@@ -10,7 +10,7 @@ use std::time::Instant;
 /// A line for whoever listens. If the window is gone, the work must end properly, not with a crash that leaves half a file.
 macro_rules! say { ($($a:tt)*) => {{ let _ = writeln!(std::io::stdout(), $($a)*); }} }
 
-const HELP: &str = "Fotarka 1.9.1 - packs photos and videos without losing anything
+const HELP: &str = "Fotarka 1.10.0 - packs photos and videos without losing anything
 
   fka pack    [-o folder] photos or folders...   makes photo.arw.fka files
   fka unpack  [-o folder] files or folders...    restores the exact files
@@ -25,6 +25,7 @@ const HELP: &str = "Fotarka 1.9.1 - packs photos and videos without losing anyth
                                                  files they were made of, without packing them again
   fka add     file.fka files or folders...       puts more in such an archive
   fka remove  file.fka paths...                  takes files or folders out of it, by their paths in the archive
+  fka same    file.fka files or the folder...    are these originals in it as they are now, and does all of it restore?
   fka list    file.fka                           shows what is in such an archive (unpack restores the folder)
   fka watch   file output.trace                  records how the pixels are predicted, for the window
   fka preview file output.jpg                    saves the preview picture of a photo
@@ -37,7 +38,7 @@ Options:  --threads N  processor threads to use in all (0 = all of this computer
           --smallest   H.264 and H.265 videos: 0.1 to 0.3% smaller, but about 1.4 times slower; versions before 1.4 can open them
           --smallest-jpeg   JPEG photos: 5 to 7% smaller, but about 10 times slower; versions before 1.6 can't open them
           --only PATH  unpack: only this file or folder of an archive (can be given more than once)
-          --convert    archive, add: .fka files go in as the files they were made of, as with join
+          --convert    archive, add, same: .fka files go in as the files they were made of, as with join
           --into PATH  add: the folder in the archive where they go
           --replace    add: new files take the place of those with the same name
           --leave      add: files that are in the archive already are left out
@@ -154,6 +155,14 @@ fn join_files(t: &Tables, place: &Path, files: &[PathBuf]) -> Result<(usize, usi
     let n = fs::metadata(place).map_err(|e| format!("Can't read {}: {e}", place.display()))?.len();
     let total = all.borrow().0;
     Ok((total as usize, n as usize, place.to_path_buf()))
+}
+/// For the originals of an archive: "same" for those that may go, and "stay" with the reason for the others.
+fn covers(t: &Tables, source: &Path, files: &[PathBuf]) -> Result<(usize, usize, PathBuf), String> {
+    let step = |done: u64| { say!("part\t{}\t{done}", source.display()); !STOP.load(SeqCst) };
+    let mut stay = 0;
+    let good = archive::covers(t, source, files, CONVERT.load(SeqCst), &step, &mut |p, why| match why { None => say!("same\t{}", p.display()), Some(w) => { stay += 1; say!("stay\t{}\t{w}", p.display()) } })?;
+    if stay > 0 { return Err(format!("{KEEP}{stay} of these files are not in the archive as they are now")) }
+    Ok((good as usize, fs::metadata(source).map_or(0, |m| m.len() as usize), source.to_path_buf()))
 }
 fn change_folder(t: &Tables, source: &Path, what: &archive::Change) -> Result<(usize, usize, PathBuf), String> {
     let no = |e: std::io::Error| format!("Can't read this file: {e}");
@@ -782,7 +791,7 @@ fn main() {
         }
         return;
     }
-    if !["join", "add", "remove", "archive", "pack", "unpack", "check", "cache", "repair", "protect", "compare", "estimate", "uncache", "camera"].contains(&mode.as_str()) || args.len() < 2 {
+    if !["same", "join", "add", "remove", "archive", "pack", "unpack", "check", "cache", "repair", "protect", "compare", "estimate", "uncache", "camera"].contains(&mode.as_str()) || args.len() < 2 {
         say!("{HELP}");
         std::process::exit(if mode.is_empty() || mode == "--help" { 0 } else { 2 });
     }
@@ -849,7 +858,7 @@ fn main() {
             let p = std::path::absolute(&args[i]).unwrap_or_else(|_| PathBuf::from(&args[i]));
             // The folder that was given keeps its own name in the output.
             let base = p.parent().unwrap_or(&p).to_path_buf();
-            if ["join", "add", "remove"].contains(&mode.as_str()) {
+            if ["same", "join", "add", "remove"].contains(&mode.as_str()) {
                 if list.is_empty() { list.push((p.clone(), PathBuf::from(p.file_name().unwrap_or_default()))) } else if mode != "remove" { files.push(p) } else { only.push(PathBuf::from(args[i].to_string_lossy().replace('/', "\\").trim_matches('\\'))) }
                 i += 1;
                 continue;
@@ -870,7 +879,7 @@ fn main() {
     }
     let mut seen = std::collections::HashSet::new();
     list.retain(|i| seen.insert(i.clone())); // given twice
-    if ["join", "add", "remove"].contains(&mode.as_str()) {
+    if ["same", "join", "add", "remove"].contains(&mode.as_str()) {
         if list.len() != 1 || if mode != "remove" { files.is_empty() } else { only.is_empty() } { eprintln!("Give one archive, and what to {mode}."); std::process::exit(2) }
         // The same folder twice, or once more with a \ at its end.
         for f in &mut files { *f = f.components().collect() }
@@ -901,7 +910,7 @@ fn main() {
     // to fill the gaps while others are read, written or finished.
     let weight = |p: &Path| {
         let size = fs::metadata(p).map_or(0, |m| m.len());
-        if ["join", "add", "remove", "archive"].contains(&mode.as_str()) { return 1000 }
+        if ["same", "join", "add", "remove", "archive"].contains(&mode.as_str()) { return 1000 }
         if is_raw(p) || (mode != "pack" && size > 8 << 20) { 16 } else if !jpeg_name(p) { size.div_ceil(blocks::BLOCK as u64).clamp(4, 1000) as usize } else { (size as usize / 600_000).clamp(1, 16) }
     };
     let room = |threads: usize| if threads < 3 { 1 } else { threads + 32 };
@@ -935,6 +944,7 @@ fn main() {
                 say!("begin\t{}", p.display());
                 let work = || std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match mode.as_str() {
                     "add" => change_folder(t, p, &archive::Change::Add { files, into, replace: *replace, convert: CONVERT.load(SeqCst) }),
+                    "same" => covers(t, p, files),
                     "join" => join_files(t, p, files),
                     "remove" => change_folder(t, p, &archive::Change::Remove(only)),
                     _ => one(t, mode, p, rel, folder.as_deref()),

@@ -142,6 +142,7 @@ It doesn't start by itself. One backup is not enough for things you can't replac
 **Tools > Free up space** tests that every original is packed and restores exactly, then asks, and moves the originals to the Recycle Bin. The space is free when you empty it.
 
 - Originals that look damaged are named first.
+- **After making an archive** of a folder or of chosen files, click **Free up space...** in that window. The whole archive is restored from the disk and compared with your originals first. Then you are asked, and they go to the Recycle Bin. A folder goes only as a whole: if anything in it is new or was changed, all of it stays. To be asked every time, turn it on in the window, or for all archives in the options. It is off at first.
 - Drives without a Recycle Bin, such as network drives and memory cards, are left alone.
 - Lightroom shows photos as missing when their originals are gone. For photos in a catalog, use the plug-in instead.
 
@@ -184,6 +185,7 @@ fka archive -o E:\Archive "D:\My film.dra"    # a whole folder in one file
 fka list "E:\Archive\My film.dra.fka"        # what is in it
 fka unpack --only "project.drp" "E:\Archive\My film.dra.fka"   # restores one file from it
 fka join E:\Trip.fka D:\Photos\Trip           # one archive from single .fka files (or a list of files), as the originals
+fka same "E:\Archive\My film.dra.fka" "D:\My film.dra"   # are the originals in it as they are now, and does all of it restore?
 fka archive --convert D:\Photos\Trip          # the same for a whole folder, also with other files
 fka add "E:\Archive\My film.dra.fka" D:\Music --into MediaFiles   # puts more in it: --replace or --leave says what to do with names that are there
 fka remove "E:\Archive\My film.dra.fka" "MediaFiles\old.mov"     # deletes a part; the archive from before stays as "My film.dra (before).fka"

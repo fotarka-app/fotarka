@@ -106,9 +106,10 @@ fn look(top: &Path) -> Result<Vec<(PathBuf, Entry)>, String> {
 
 /// The .fka files among these become what they were made of: with its name, size and checksum, but still with the path of the .fka.
 /// One that is an archive itself stays as it is, and one whose place is taken by another file. If the original lies next to it, they become one.
-struct Convert(std::cell::RefCell<HashMap<PathBuf, Option<[u8; 32]>>>);
+#[derive(Default)]
+struct Convert(std::cell::RefCell<HashMap<PathBuf, Option<[u8; 32]>>>, /** Originals that became one with their .fka. */ std::cell::RefCell<Vec<(PathBuf, Vec<u16>, [u8; 32])>>);
 impl Convert {
-    fn new() -> Convert { Convert(Default::default()) }
+    fn new() -> Convert { Convert::default() }
     fn run(&self, all: &mut Look) -> Result<(), String> {
         let lower = |p: &[u16]| String::from_utf16_lossy(p).to_lowercase();
         let mut names: HashMap<String, usize> = all.iter().enumerate().map(|(k, a)| (lower(&a.1.path), k)).collect();
@@ -134,6 +135,7 @@ impl Convert {
                     if sum != Some(i.hash) { continue }
                     (n.path, n.attributes, n.created, n.modified) = (o_.path.clone(), o_.attributes, o_.created, o_.modified);
                     gone.insert(o);
+                    self.1.borrow_mut().push((q.clone(), n.path.clone(), i.hash));
                     names.insert(lower(&n.path), k);
                 }
                 None => { names.insert(lower(&n.path), k); }
@@ -284,6 +286,17 @@ pub fn pack(t: &Tables, top: &Path, convert: bool, f: &mut File, target: &Path, 
 
 /// Packs these files and folders, from anywhere. They keep the folders that they don't have in common. .fka files go in as what they were made of.
 pub fn join(t: &Tables, files: &[PathBuf], f: &mut File, target: &Path, step: &dyn Fn(u64, u64, u64) -> bool) -> Result<(u64, Vec<Entry>), String> {
+    let now = UNIX_EPOCH.elapsed().map_or(0, |d| d.as_nanos() as u64 / 100) + 116_444_736_000_000_000;
+    let c = Convert::new();
+    let see = || gather(files, now, &c);
+    let all = see()?;
+    let need = all.iter().map(|e| if e.1.kind == TAKEN { e.1.len } else { e.1.size }).sum::<u64>();
+    room(target, need + need / 40 + (8 << 20), "")?;
+    build(t, all, None, &see, &|| "Files came or went while the archive was made. Try again.".into(), f, target, step)
+}
+
+/// These files and folders with the places that they have in an archive of `join`.
+fn gather(files: &[PathBuf], now: u64, c: &Convert) -> Result<Look, String> {
     let mut base = files.first().and_then(|p| p.parent()).ok_or("A whole drive can't be put in an archive.")?.to_path_buf();
     for p in files {
         let up = p.parent().ok_or("A whole drive can't be put in an archive.")?;
@@ -296,9 +309,7 @@ pub fn join(t: &Tables, files: &[PathBuf], f: &mut File, target: &Path, step: &d
         c.map(|c| match c { Component::Prefix(p) => p.as_os_str().to_string_lossy().trim_matches(['\\', '?', '.', ':']).replace([':', '\\', '?'], " ").into(), c => c.as_os_str().to_owned() }).filter(|c| c.as_os_str() != "\\").collect()
     };
     let wide = |p: &Path| -> Vec<u16> { p.as_os_str().encode_wide().collect() };
-    let now = UNIX_EPOCH.elapsed().map_or(0, |d| d.as_nanos() as u64 / 100) + 116_444_736_000_000_000;
-    let c = Convert::new();
-    let see = || -> Result<Look, String> {
+    {
         let mut all: Look = vec![(base.clone(), Entry { kind: FOLDER, attributes: 0, created: now, modified: now, size: 0, hash: [0; 32], at: 0, len: 0, skip: 0, sum: [0; 32], path: Vec::new() })];
         let mut there: std::collections::HashSet<String> = [String::new()].into();
         for r in files {
@@ -319,11 +330,7 @@ pub fn join(t: &Tables, files: &[PathBuf], f: &mut File, target: &Path, step: &d
         c.run(&mut all)?;
         all.sort_by(|a, b| a.1.path.split(|c| *c == 92).cmp(b.1.path.split(|c| *c == 92)));
         Ok(all)
-    };
-    let all = see()?;
-    let need = all.iter().map(|e| if e.1.kind == TAKEN { e.1.len } else { e.1.size }).sum::<u64>();
-    room(target, need + need / 40 + (8 << 20), "")?;
-    build(t, all, None, &see, &|| "Files came or went while the archive was made. Try again.".into(), f, target, step)
+    }
 }
 
 fn room(target: &Path, need: u64, why: &str) -> Result<(), String> {
@@ -703,6 +710,34 @@ pub fn same(t: &Tables, path: &Path, folder: &Path, convert: bool) -> Result<boo
     if now.len() != all.len() || now.iter().zip(&all).any(|(a, b)| a.1.path != b.path || a.1.size != b.size || (a.1.kind == FOLDER) != (b.kind == FOLDER)) { return Ok(false) }
     for ((p, n), e) in now.iter().zip(&all).filter(|e| e.1.kind != FOLDER) { if if n.kind == TAKEN { n.hash } else { checksum(p).map_err(|e| format!("Can't read {}: {e}", p.display()))? } != e.hash { return Ok(false) } }
     Ok(true)
+}
+
+/// May these originals go? The whole archive is restored from the disk, then every original is read and compared with it.
+/// `files`: one folder that was archived, or what `join` got. `tell` hears of each file: None if it is in the archive bit for bit, or why it must stay.
+pub fn covers(t: &Tables, path: &Path, files: &[PathBuf], convert: bool, step: &dyn Fn(u64) -> bool, tell: &mut dyn FnMut(&Path, Option<&str>)) -> Result<u64, String> {
+    let d = unpack(t, path, None, &[], &|n| step(n / 2))?;
+    if !d.lost.is_empty() || d.healed { return Err("This archive is damaged. Your originals stay where they are. Repair the archive first.".into()) }
+    let mut z = Healed::open(path).map_err(|e| format!("Can't read {}: {e}", path.display()))?;
+    let n = z.size();
+    let all: HashMap<Vec<u16>, Entry> = list(t, &mut z, n)?.into_iter().map(|e| (e.path.clone(), e)).collect();
+    let c = Convert::new();
+    let folder = files.len() == 1 && files[0].is_dir();
+    let now = if folder { let mut l = look(&files[0])?; if convert { c.run(&mut l)? } l } else { gather(files, 0, &c)? };
+    let (mut read, mut good) = (0, 0);
+    for (p, e) in now.iter().filter(|a| folder || a.1.kind != FOLDER) {
+        if stopped() || !step(d.bytes / 2 + read.min(d.bytes) / 2) { return Err(STOPPED.into()) }
+        let why = match all.get(&e.path) {
+            None => Some("it is not in the archive"),
+            Some(o) if (o.kind == FOLDER) != (e.kind == FOLDER) || o.size != e.size => Some("it was changed after the archive was made"),
+            Some(o) if e.kind != FOLDER && (if e.kind == TAKEN { e.hash } else { checksum(p).map_err(|x| if stopped() { STOPPED.into() } else { format!("Can't read {}: {x}", p.display()) })? }) != o.hash => Some("it was changed after the archive was made"),
+            _ => None,
+        };
+        read += e.size;
+        if e.kind != FOLDER || why.is_some() { tell(p, why) }
+        if e.kind != FOLDER && why.is_none() { good += e.size }
+    }
+    for (p, place, hash) in c.1.borrow().iter() { let ok = all.get(place).is_some_and(|o| o.hash == *hash); tell(p, (!ok).then_some("it is not in the archive")) }
+    Ok(good)
 }
 
 fn time(v: u64) -> SystemTime {

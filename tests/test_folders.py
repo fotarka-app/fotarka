@@ -185,5 +185,75 @@ wait(lambda: not c.busy and any("in the archive already" in q for q in questions
 wait(lambda: not c.busy and "Added" in c.status.get(), 20)
 check("the same once more: replaced, still as the original", "Day 2\\new.jpg" in c.rows and "Day 2\\new.jpg.fka" not in c.rows and got(made)["Day 2\\new.jpg"] == want["a.jpg"], list(c.rows))
 c.close()
+
+# -- the originals go to the Recycle Bin afterwards. Here they are really deleted, to keep the Recycle Bin of this computer clean
+moved = []
+folders.tools.recycle = lambda paths, hwnd=0: (moved.append(list(paths)), [shutil.rmtree(p) if os.path.isdir(p) else os.unlink(p) for p in paths], paths)[2]
+set_ = lambda name: os.path.join(WORK, "free", name)
+
+
+def make(name, on=True, answer=0, join=False, during=None, bin=True):
+    """A folder is archived. `during`: happens while the question is open."""
+    moved.clear(), questions.clear()
+    shutil.rmtree(set_(name), ignore_errors=True), os.makedirs(os.path.join(set_(name), "empty"))
+    noisy(400, 300).save(os.path.join(set_(name), "x.jpg"), quality=90)
+    with open(os.path.join(set_(name), "y.txt"), "wb") as f:
+        f.write(b"words " * 700)
+    folders.tools.has_bin = lambda p: bin
+    folders.style.ask = lambda parent, title, text, choices: (questions.append(text), during and during(), answer)[2]
+    files = [os.path.join(set_(name), n) for n in ("x.jpg", "y.txt")]
+    w = folders.Join(root, EXE, app.set, files) if join else folders.Make(root, EXE, app.set, set_(name))
+    if on:
+        w.free.set("1")
+    w.start()
+    wait(lambda: w.made or "rchive" in w.status.get() and not w.busy)
+    wait(idle(w))
+    return w
+
+
+w = make("Off", on=False)
+check("off, unless it is chosen: nothing is asked, nothing goes", app.set["free_archive"] == "0" and folders.options.DEFAULTS["free_archive"] == "0" and w.free.get() == "0" and not questions and os.path.exists(set_("Off")) and w.made, w.status.get())
+check("but a button is there for it", str(w.keys[2]["state"]) == "normal")
+answer_was, folders.style.ask = folders.style.ask, lambda *a: (questions.append(a[2]), None)[1]
+w.keys[2].invoke()
+wait(idle(w))
+check("asked, and Cancel keeps all", len(questions) == 1 and "2 original(s)" in questions[0] and "only copy" in questions[0] and not moved and "stay where they are" in w.status.get(), (questions, w.status.get()))
+w.close()
+w = make("On")
+check("on: compared, asked, and the folder is moved", moved == [[set_("On")]] and "in the Recycle Bin" in w.status.get() and os.path.exists(w.made) and str(w.keys[2]["state"]) == "disabled", (moved, w.status.get()))
+check("the archive gives it back", set(got(w.made)) == {"x.jpg", "y.txt"})
+w.close()
+w = make("Late", during=lambda: open(os.path.join(set_("Late"), "new.txt"), "w").close())
+check("a new file while it asks: the folder stays", not moved and "changed just now" in w.status.get() and os.path.exists(set_("Late")), w.status.get())
+w.close()
+w = make("Lost", during=lambda: os.unlink(set_("Lost") + ".fka"))
+check("the archive is gone while it asks: the folder stays", not moved and "changed just now" in w.status.get() and os.path.exists(set_("Lost")), w.status.get())
+w.close()
+w = make("Edit", on=False)
+with open(os.path.join(set_("Edit"), "y.txt"), "ab") as f:
+    f.write(b"more")
+w.free_up()
+wait(idle(w))
+check("changed after the archive was made: not even asked, and it is named", not questions and not moved and "y.txt" in w.status.get(), (questions, w.status.get()))
+w.close()
+w = make("Server", bin=False)
+check("no Recycle Bin: all stays, and it is said", not questions and not moved and "no Recycle Bin" in w.status.get(), w.status.get())
+w.close()
+w = make("Stop", on=False)
+w.free_up()
+w.halted()
+wait(idle(w))
+check("stopped: all stays, and the archive too", not moved and "stay where they are" in w.status.get() and os.path.exists(w.made), w.status.get())
+w.close()
+w = make("Few", join=True)
+check("chosen files: only these go, their folder and the archive in it stay", moved == [[os.path.join(set_("Few"), n) for n in ("x.jpg", "y.txt")]] and sorted(os.listdir(set_("Few"))) == ["Few.fka", "empty"] and "2 original(s) are in the Recycle Bin" in w.status.get(), (moved, w.status.get(), os.listdir(set_("Few"))))
+w.close()
+w = make("Part", join=True, during=lambda: open(os.path.join(set_("Part"), "y.txt"), "ab").write(b"!"))
+check("one is changed while it asks: that one stays", moved == [[os.path.join(set_("Part"), "x.jpg")]] and "1 could not be moved, or stay" in w.status.get(), (moved, w.status.get()))
+w.close()
+app.set["free_archive"] = "1"
+w = folders.Make(root, EXE, app.set, set_("Off"))
+check("the option turns it on for new windows", w.free.get() == "1")
+w.close()
 root.destroy()
 done()
