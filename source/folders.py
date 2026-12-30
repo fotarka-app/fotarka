@@ -167,7 +167,7 @@ class Make(Work):
     def originals(self):
         return [self.top]
 
-    def state(self):
+    def as_now(self):
         """All originals and the archive as they are now, to notice every change until they are moved."""
         found = [long(self.made)] + ([long(self.second_there)] if self.second_there else [])
         for p in self.originals():
@@ -267,7 +267,7 @@ class Make(Work):
             self.comparing = "Comparing your originals with the archive"
         else:
             self.second_there = None
-        before = self.state()
+        before = self.as_now()
         fd, name = tempfile.mkstemp(suffix=".txt", prefix="fotarka_")
         with open(fd, "w", encoding="utf-8", newline="\n") as f:
             f.writelines(p + "\n" for p in self.originals())
@@ -305,7 +305,7 @@ class Make(Work):
         if style.ask(self, TITLE, text, ["Move to the Recycle Bin"]) != 0:
             self.status.set(f"Your originals stay where they are.\n{self.made}")
             return
-        now = self.state()
+        now = self.as_now()
         changed = {p for p in now.keys() | before.keys() if now.get(p, 0) != before.get(p, 0)}
         if long(self.made) in changed or self.second_there and long(self.second_there) in changed or self.top and changed:
             self.status.set("Your originals stay where they are: files were changed just now. Try again.")

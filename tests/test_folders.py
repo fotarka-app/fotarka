@@ -298,5 +298,18 @@ w.close()
 w = two("Late copy", "1", other, during=lambda: os.unlink(os.path.join(other, "Late copy.fka")))
 check("the copy is gone while it asks: the originals stay", not moved and "changed just now" in w.status.get(), w.status.get())
 w.close()
+# -- a message of any window needs that window: none of its own names may hide what Tk calls so
+import inspect, small, search, survey, versions, watch, first, jobs, backup
+windows = {c for m in (folders, tools, small, search, survey, versions, watch, first, jobs, backup) for c in vars(m).values() if inspect.isclass(c) and issubclass(c, tk.Toplevel) and c is not tk.Toplevel}
+hidden = [(c.__name__, n) for c in windows for n in ("state", "title", "geometry", "withdraw", "deiconify", "update", "bind", "winfo_toplevel") if getattr(c, n) is not getattr(tk.Toplevel, n) or f"self.{n} = " in inspect.getsource(c)]
+check("no window hides a name that messages need", len(windows) > 10 and not hidden, (len(windows), hidden))
+w = folders.Make(root, EXE, app.set, "")
+root.update()
+asked.clear()
+w.folder.set("")
+w.start()
+check("an archive without a folder: said, and nothing breaks", asked and "Choose a folder first" in asked[0] and style.shown(w) is w, asked)
+w.destroy()
+
 root.destroy()
 done()

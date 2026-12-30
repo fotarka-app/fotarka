@@ -102,6 +102,7 @@ Measured in December 2026 with version 1.12.0, a Ryzen 7 7840HS with 16 threads 
 - "Restore" is the check, which restores everything in memory: how fast a disk writes makes no difference here.
 - Restoring is faster on every computer, because the new method also suits the processor better. "Restore the new files, processor only" shows that: the card has no part in it.
 - The Hasselblad photos are nine photos of one person, three times each. The Sony photos are generated files, not real ones.
+- 62 real photos of a Sony A7 III (uncompressed ARW, 3.1 GB) took 10.5 seconds instead of 45.7, and the check 4.1 instead of 26.1. They were 52.2% of their size instead of 51.6%. This was measured with version 1.12.1, because version 1.12.0 did not use the card for them.
 - For losslessly compressed RAW photos the difference is smaller: 11 generated DNG files of 24 MP took 2.9 seconds instead of 10.4. They were 4% larger than with the processor.
 - One photo of 100 MP takes 1.2 seconds instead of 3.6. With one photo of 24 MP there is no difference.
 - The card needs about 1.4 GB of its own memory, and Fotarka up to 5 GB of the computer's with photos of 100 MP. If less is free, it works on fewer at once.

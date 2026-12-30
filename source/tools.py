@@ -770,8 +770,8 @@ class Lightroom(Window):
                   "Archive the chosen photos: packs the originals, tests every packed file, then moves the originals to the Recycle Bin. Ratings, keywords and edits stay in the catalog. "
                   "Lightroom shows these photos as missing, but you can still see them, and still edit them if they have Smart Previews.\n\n"
                   "Bring the chosen photos back: restores the originals in the same place, and Lightroom finds them again.", pady=8)
-        self.state = ttk.Label(self.body)
-        self.state.pack(anchor="w", pady=6)
+        self.there = ttk.Label(self.body)
+        self.there.pack(anchor="w", pady=6)
         r = self.row()
         self.button = ttk.Button(r, command=self.install)
         self.button.pack(side="left")
@@ -782,7 +782,7 @@ class Lightroom(Window):
 
     def show(self):
         s = plugin_state(self.exe)
-        self.state.configure(text={"none": "The plug-in is not installed.", "here": "The plug-in is installed. Lightroom loads it when it starts.", "other": "The plug-in is installed, but belongs to another copy of Fotarka."}[s])
+        self.there.configure(text={"none": "The plug-in is not installed.", "here": "The plug-in is installed. Lightroom loads it when it starts.", "other": "The plug-in is installed, but belongs to another copy of Fotarka."}[s])
         self.button.configure(text={"none": "Install the plug-in", "here": "Install it again", "other": "Use this copy"}[s])
         self.off.configure(state="disabled" if s == "none" else "normal")
 

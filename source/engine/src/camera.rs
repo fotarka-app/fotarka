@@ -181,10 +181,12 @@ pub fn find(d: &[u8]) -> Vec<Plan> {
             let areas = vec![(areas[0].0, all)];
             if height == 0 || width == 0 { continue }
             let (all, areas) = if all % height < 64 { (all - all % height, vec![(areas[0].0, all - all % height)]) } else { (all, areas) };
-            if all % height == 0 && all / height * 8 >= width * bits && all / height * 8 < width * bits + 1024 {
+            // Two bytes for every pixel, also if the camera says that only 12 or 14 of the 16 bits are used (Sony A7 III).
+            let whole = (9..=16).contains(&bits) && all == width * height * 2;
+            if all % height == 0 && (whole || all / height * 8 >= width * bits && all / height * 8 < width * bits + 1024) {
                 let row = all / height;
-                if bits == 16 && row == width * 2 { add(How::Plain, width, height, [!little as usize, 0, 0, 0, 0, 0, 0, 0], &areas) }
-                if (9..16).contains(&bits) {
+                if whole { add(How::Plain, width, height, [!little as usize, 0, 0, 0, 0, 0, 0, 0], &areas) }
+                if !whole && (9..16).contains(&bits) {
                     let best = (0..4).min_by_key(|&order| {
                         let mut sum = 0u64;
                         for y in [height / 4, height / 2, height * 3 / 4] {
@@ -197,7 +199,6 @@ pub fn find(d: &[u8]) -> Vec<Plan> {
                     }).unwrap();
                     add(How::Packed, width, height, [bits, best, row, 0, 0, 0, 0, 0], &areas);
                 }
-                if bits < 16 && row == width * 2 { add(How::Plain, width, height, [!little as usize, 0, 0, 0, 0, 0, 0, 0], &areas) }
             } else if kind == 34713 {
                 if let Some(v) = nikon_start(d, &dirs, little) {
                     for tree in if bits == 14 { [5, 3] } else { [2, 0] } { add(How::Nikon, width, height, [tree, v[0], v[1], v[2], v[3], 0, 0, 0], &areas) }

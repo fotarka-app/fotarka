@@ -10,8 +10,9 @@ src, out, back = (join(WORK, n) for n in ("in", "out", "back"))
 os.makedirs(src)
 
 
-def raw(path, w, h, bits=14, dng=False, big=False, comb=1, dark=False):
-    """An uncompressed RAW photo with made-up pixels: a soft picture with noise, edges and a preview."""
+def raw(path, w, h, bits=14, dng=False, big=False, comb=1, dark=False, says=16):
+    """An uncompressed RAW photo with made-up pixels: a soft picture with noise, edges and a preview.
+    `says`: the bits that the file claims, always in two bytes. Real cameras write 14 or 12 there (Sony A7 III)."""
     top, bank, rows = (1 << bits) - 1, {}, []
     for y in range(h):  # (rows of the same kind are used again, far enough from each other)
         key = (y & 1, y // 70 % 2, y // 300, rnd.randrange(8))
@@ -30,11 +31,11 @@ def raw(path, w, h, bits=14, dng=False, big=False, comb=1, dark=False):
     entry = lambda t, kind, n, v: struct.pack(e + "HHI", t, kind, n) + (v if isinstance(v, bytes) else struct.pack(e + "HH", v, 0) if kind == 3 else struct.pack(e + "I", v))
     first = 512 + len(jpg)
     if dng:
-        tags = [entry(254, 4, 1, 0), entry(256, 4, 1, w), entry(257, 4, 1, h), entry(258, 3, 1, 16), entry(259, 3, 1, 1), entry(262, 3, 1, 32803), entry(273, 4, 1, first), entry(277, 3, 1, 1), entry(278, 4, 1, h), entry(279, 4, 1, len(data)),
+        tags = [entry(254, 4, 1, 0), entry(256, 4, 1, w), entry(257, 4, 1, h), entry(258, 3, 1, says), entry(259, 3, 1, 1), entry(262, 3, 1, 32803), entry(273, 4, 1, first), entry(277, 3, 1, 1), entry(278, 4, 1, h), entry(279, 4, 1, len(data)),
                 entry(33421, 3, 2, struct.pack(e + "HH", 2, 2)), entry(33422, 1, 4, bytes([0, 1, 1, 2])), entry(50706, 1, 4, bytes([1, 4, 0, 0]))]
         d = (b"MM\0*" if big else b"II*\0") + struct.pack(e + "I", 8) + struct.pack(e + "H", len(tags)) + b"".join(tags) + bytes(4)
     else:
-        tags = [entry(a, 4, 1, v) for a, v in ((256, w), (257, h), (259, 1), (262, 32803), (273, first), (279, len(data)))]
+        tags = [entry(a, 4, 1, v) for a, v in ((256, w), (257, h), (258, says), (259, 1), (262, 32803), (273, first), (279, len(data)))]
         d = b"II*\0" + struct.pack("<I", 8) + struct.pack("<H", 1) + entry(330, 4, 1, 26) + bytes(4) + struct.pack("<H", len(tags)) + b"".join(tags) + bytes(4)
     with open(path, "wb") as f:
         f.write(d.ljust(512, b"\0") + jpg + data + b"the end")
@@ -75,6 +76,9 @@ raw(join(src, "sixteen.dng"), 2500, 1666, bits=16, dng=True)
 raw(join(src, "other order.dng"), 2900, 1400, dng=True, big=True)
 raw(join(src, "gaps.dng"), 2048, 2048, bits=16, dng=True, comb=4)
 raw(join(src, "small.arw"), 900, 600)
+raw(join(src, "says 14.arw"), 2736, 1504, says=14)
+raw(join(src, "says 14.dng"), 2512, 1680, dng=True, big=True, says=14)
+raw(join(src, "says 12.dng"), 2512, 1682, bits=12, dng=True, says=12)
 compressed(join(src, "compressed.dng"), 2600, 1700)
 names = sorted(os.listdir(src))
 before = {n: sha(join(src, n)) for n in names}
@@ -110,6 +114,7 @@ mark = {n: kind(place(n)) for n in names}
 usual = {n: kind(place(n, join(WORK, "plain"))) for n in names}
 at = next(i for i in range(56) if mark["usual.arw"][i] == KIND and usual["usual.arw"][i] != KIND)
 check("they are of the new kind, only the very small one is not", {n for n in names if mark[n][at] == KIND} == set(names) - {"small.arw"}, {n: mark[n][at] for n in names})
+check("the result says which ones the card packed", {os.path.basename(l[1]) for l in lines if l[0] == "ok" and l[6:] == ["card"]} == set(names) - {"small.arw"} and not any(len(l) > 6 for l in plain), lines)
 check("without the option, no file is of the new kind", all(usual[n][at] != KIND for n in names))
 big = [n for n in names if n != "small.arw"]
 ratio = {n: size(n) / size(n, join(WORK, "plain")) for n in big}
@@ -169,6 +174,17 @@ shutil.copy(join(src, "dark.arw"), join(WORK, "one more.arw"))
 code, lines = fka("add", "--gpu", z, join(WORK, "one more.arw"))
 check("photos are added to an archive", code == 0 and fka("check", z)[0] == 0, lines)
 
+# -- mostly something else than pixels: the card's file is just too large then, and the processor's is taken
+full, less, more = join(src, "says 14.dng"), size("says 14.dng", join(WORK, "plain")), size("says 14.dng")
+extra = int(((less + more) / 2 - .97 * os.path.getsize(full)) / (.97 - 1.018))
+tight = join(WORK, "tight.dng")
+with open(tight, "wb") as f:
+    f.write(open(full, "rb").read() + rnd.randbytes(extra))
+fka("pack", "-o", join(WORK, "tight plain"), tight)
+code, lines = fka("pack", "--gpu", "-o", join(WORK, "tight card"), tight)
+a, b = (join(WORK, "tight " + n, "tight.dng.fka") for n in ("plain", "card"))
+check("a photo that only the processor makes small enough is not left out", code == 0 and os.path.isfile(a) and os.path.isfile(b) and sha(a) == sha(b) and [l[6:] for l in lines if l[0] == "ok"] == [[]], lines)
+
 # -- damage
 p = join(WORK, "hurt.arw.fka")
 whole = open(place("usual.arw"), "rb").read()
@@ -206,4 +222,17 @@ check("the window tells the engine", os.environ["FOTARKA_USE_GPU"] == "1" and op
 options.save(v)
 check("and tells it again when it is off", os.environ["FOTARKA_USE_GPU"] == "0")
 check("the window knows the name of the card", options.card(EXE) == card[0][0])
+options.save({**v, "gpu": "1"})
+from window import *
+two = [join(src, n) for n in ("says 14.arw", "small.arw")]
+for on, words in (("1", ("Compressed by the graphics card", "packed 1 of them")), ("0", ("Compressed, checked", ""))):
+    app.set["gpu"] = on
+    options.use_card(app.set)
+    os.makedirs(join(WORK, "seen " + on))
+    app.folder.set(join(WORK, "seen " + on))
+    app.add(two), wait()
+    press("Compress"), wait(lambda: app.status.get().startswith("Done"))
+    check(f"the list says what the card packed (option {on})", state(two[0]).startswith(words[0]) and state(two[1]).startswith("Compressed, checked"), [state(p) for p in two])
+    check(f"and so does the line at the end (option {on})", words[1] in app.status.get() and ("graphics" in app.status.get()) == (on == "1"), app.status.get())
+root.destroy()
 done()

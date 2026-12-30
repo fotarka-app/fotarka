@@ -276,11 +276,14 @@ Measured on a computer with 16 threads:
 
 - It works for RAW photos with the usual colour pattern (Bayer) and at least 4 megapixels: uncompressed Sony ARW, Hasselblad 3FR, Nikon NEF, DNG and others, and also most that are losslessly compressed, such as DNG files from Lightroom.
   All other files are packed by the processor, as before: JPEG, videos and other pictures, Sony ARW with lossy compression, Canon CR3, Fujifilm X-Trans, and the newest RW2 files of Panasonic.
-- A batch of such photos is packed about 4 to 6 times as fast on the computer that was tested, and checked and restored faster too. For a single photo the difference is small. [Measurements](savings.md#with-the-graphics-card)
+- A batch of such photos is packed about 3.5 to 6 times as fast on the computer that was tested, and checked and restored faster too. For a single photo the difference is small. [Measurements](savings.md#with-the-graphics-card)
+- **To see whether it is used:** the list says "Compressed by the graphics card", and the line at the end how many photos it packed. In the Task Manager the card is only partly busy (20 to 50% here), and the processor stays at or near 100%: it reads, checks and saves every photo, and the card waits for that.
+- Version 1.12.0 did not use the card for photos of 14 or 12 bits in two bytes, such as those of the Sony A7 III. Version 1.12.1 does. The files that 1.12.0 made of them are fine.
+- DNG files of Lightroom's noise reduction ("Enhanced-NR") are mostly compressed data already. They get only about 3% smaller, and are not faster with the card.
 - The files get about as small: from slightly smaller to about 1% larger with large photos, and up to 5% larger with small ones.
 - **It is just as safe:** the processor checks every file against your original before it is saved, and the repair data is the same. If the card can't do it, or makes a mistake, the processor does the work.
 - These files are of a new kind. **Versions before 1.12 can't open them**, and say that they need a newer version. Version 1.12 and later open them on every computer, also without a graphics card.
-- Files that were packed before stay as they are. Without the option, new ones are the same as those of version 1.11.
+- Files that were packed before stay as they are. Without the option, new ones are the same as those of version 1.11, except that DNG and similar photos with 12 or 14 bits in two bytes may get smaller.
 - It was tested with an NVIDIA GeForce RTX 5070 Laptop and with the AMD Radeon 780M that is part of a Ryzen processor. Intel graphics were not tested.
 - With two cards the separate one is used. To choose the other one, set `FOTARKA_GPU` to a part of its name, such as `AMD`.
 - The prediction view shows the method of the processor for these files, because the card's method has nothing to show.

@@ -10,7 +10,7 @@ use std::time::Instant;
 /// A line for whoever listens. If the window is gone, the work must end properly, not with a crash that leaves half a file.
 macro_rules! say { ($($a:tt)*) => {{ let _ = writeln!(std::io::stdout(), $($a)*); }} }
 
-const HELP: &str = "Fotarka 1.12.0 - packs photos and videos without losing anything
+const HELP: &str = "Fotarka 1.12.1 - packs photos and videos without losing anything
 
   fka pack    [-o folder] photos or folders...   makes photo.arw.fka files
   fka unpack  [-o folder] files or folders...    restores the exact files
@@ -626,6 +626,14 @@ fn reachable(folder: &Path) -> bool {
     std::path::absolute(folder).is_ok_and(|f| f.ancestors().any(|p| p.exists()))
 }
 
+/// Did the graphics card pack this file?
+fn by_card(p: &Path) -> bool {
+    let mut start = Vec::new();
+    let Ok(f) = fs::File::open(p) else { return false };
+    let size = f.metadata().map_or(0, |m| m.len());
+    f.take(4096).read_to_end(&mut start).is_ok() && format::info(&start, size).is_ok_and(|i| i.kind == format::Kind::Waves)
+}
+
 fn one(t: &Tables, mode: &str, source: &Path, relative: &Path, folder: Option<&Path>) -> Result<(usize, usize, PathBuf), String> {
     watch::set_name(&source.to_string_lossy());
     let target = |name: &Path| match folder {
@@ -757,6 +765,9 @@ fn one(t: &Tables, mode: &str, source: &Path, relative: &Path, folder: Option<&P
     // The method for graphics cards has nothing to show. The recording is made with the other one then.
     if let (true, true, Ok(out)) = (card, claim.is_some(), &out) { let _ = format::pack_with(t, if waves { out } else { &data }, Some(&mut seen)); }
     if let Some(c) = claim { if out.is_ok() && !seen.is_empty() { c.save(&seen) } }
+    // Photos that are mostly something else than pixels: the slightly smaller files of the processor's method may be just small enough.
+    let slow = card && mode == "pack" && out.as_ref().is_ok_and(|o| !gains(o.len() as u64, size)) && !pool::stopped();
+    let out = if slow { format::pack_with(t, &data, Some(&mut Vec::new())) } else { out };
     let out = match out {
         Err(_) if mode == "pack" && format::find(&data).is_err() => { drop(data); return pack_blocks(t, source, &place) }
         o => o?,
@@ -1054,7 +1065,8 @@ fn main() {
                         if mode == "cache" { settings::note("cached.tsv", &format!("{}\t{}", full(&out), full(p))) }
                         sum_in.fetch_add(a, SeqCst);
                         sum_out.fetch_add(b, SeqCst);
-                        say!("ok\t{}\t{a}\t{b}\t{:.2}\t{}", p.display(), began.elapsed().as_secs_f32(), out.display());
+                        let by = if card && mode == "pack" && by_card(&out) { "\tcard" } else { "" }; // the window tells
+                        say!("ok\t{}\t{a}\t{b}\t{:.2}\t{}{by}", p.display(), began.elapsed().as_secs_f32(), out.display());
                     }
                     Err(e) if skip && e.starts_with(EXISTS) => say!("skip\t{}\t{}", p.display(), &e[1..]),
                     Err(e) if e == pool::STOPPED => {} // the window shows it as not done

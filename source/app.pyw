@@ -9,7 +9,7 @@ EXE = os.path.join(HERE, "fka.exe")
 DRAGGER = os.path.join(HERE, "fotarka-drag.exe")
 OPENER = os.path.join(HERE, "fotarka-open.exe")
 HIDE = subprocess.CREATE_NO_WINDOW
-TITLE = "Fotarka 1.12.0"
+TITLE = "Fotarka 1.12.1"
 PHOTOS = (*options.RAWS, *options.KINDS["take_jpeg"], *options.KINDS["take_other"])
 VIDEOS = options.KINDS["take_video"]
 DOWNLOADS = "https://github.com/fotarka-app/fotarka/releases/latest"
@@ -962,7 +962,7 @@ class App:
             self.tree.item(i[0], values=(size(i[2]), "", "", "waiting"), tags=())
             self.results.pop(i[0], None)
         self.mode, self.began, self.total = mode, time.time(), sum(i[2] for i in todo.values())
-        self.done = self.before = self.after = self.bad = self.good = self.skipped = self.kept = 0
+        self.done = self.before = self.after = self.bad = self.good = self.skipped = self.kept = self.by_card = 0
         self.read_now, self.stayed_here, self.passed = {}, set(), [0, 0, 0]  # bytes of files in progress that are packed, and what became of them; files left as they are; the same sums of finished files, and bytes that needed no work
         self.parts, self.job, self.active = {}, set(todo), set()  # large files in progress: bytes done; all files in progress
         self.looks, self.last, self.fresh = {}, None, 0  # fresh: problems of this work
@@ -1240,6 +1240,8 @@ class App:
                         "protect": "Repair data added", "compare": "Packed, restores exactly"}[self.mode]
                 if self.mode == "pack":
                     self.made[e[1]] = e[5]
+                    if len(e) > 6:
+                        self.by_card, word = self.by_card + 1, "Compressed by the graphics card, checked"
                 if self.mode in ("pack", "compare"):
                     self.results[row] = (b, b / a)
                 elif self.mode != "check" and self.mode != "repair":
@@ -1297,6 +1299,8 @@ class App:
             text = f"Done in {clock(time.time() - self.began - self.rest)}: {self.good} OK, {self.bad} failed" + (f", {self.skipped} already done" if self.skipped else "") + (f", {self.kept} left as they are" if self.kept else "") + (f", {left} not done" if left else "")
             if self.mode == "pack" and self.before:
                 text += f".  {size(self.before)} -> {size(self.after)} ({100 * self.after / self.before:.1f}%), {size(self.before - self.after)} smaller"
+                if self.set["gpu"] == "1":
+                    text += f".  The graphics card packed {self.by_card or 'none'} of them"
             warned = self.fresh - self.bad
             self.status.set(text + (f".  {warned} need{'s' if warned == 1 else ''} a look" if warned > 0 else ""))
             if self.sorting:
