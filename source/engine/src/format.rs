@@ -66,13 +66,15 @@ fn turn(d: &[u8]) -> u32 {
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Kind { Arw = 0, Jpeg = 1, Blocks = 2, Camera = 3, Bits = 4, Video = 5, Picture = 6, /** JPEG with the strongest method (v1.6) */ Finest = 7, /** Camera photos that v1.6 learned */ Later = 8, /** Pictures with Deflate made by zlib-ng (v1.6) */ Fresh = 9, /** Blocks with the model for any kind of bytes (v1.6) */ Mixed = 10, /** A whole folder (v1.6): archive.rs */ Archive = 11 }
+pub enum Kind { Arw = 0, Jpeg = 1, Blocks = 2, Camera = 3, Bits = 4, Video = 5, Picture = 6, /** JPEG with the strongest method (v1.6) */ Finest = 7, /** Camera photos that v1.6 learned */ Later = 8, /** Pictures with Deflate made by zlib-ng (v1.6) */ Fresh = 9, /** Blocks with the model for any kind of bytes (v1.6) */ Mixed = 10, /** A whole folder (v1.6): archive.rs */ Archive = 11, /** Camera photos packed by the graphics card (v1.12): waves.rs */ Waves = 12 }
 
 impl Kind {
     /// Files of any size, that are never in memory as a whole.
     pub fn large(self) -> bool { matches!(self, Kind::Blocks | Kind::Bits | Kind::Video | Kind::Mixed | Kind::Archive) }
     /// Photos with a preview that is found without unpacking the pixels.
-    pub fn has_preview(self) -> bool { matches!(self, Kind::Arw | Kind::Camera | Kind::Later) }
+    pub fn has_preview(self) -> bool { matches!(self, Kind::Arw) || self.is_camera() }
+    /// All kinds that photo.rs makes.
+    pub fn is_camera(self) -> bool { matches!(self, Kind::Camera | Kind::Later | Kind::Waves) }
 }
 
 fn header(kind: Kind, size: u64, a: [usize; 8], streams: &[Vec<u8>], hash: &[u8; 32]) -> Vec<u8> {
@@ -162,16 +164,19 @@ pub fn pack_with(t: &Tables, d: &[u8], mut show: Option<&mut Vec<u8>>) -> Result
     let raw = find(d);
     // Sony keeps its preview before the pixels. Others, such as Hasselblad, have it elsewhere: photo.rs finds it.
     let sony = raw.as_ref().is_ok_and(|r| largest(d).is_some_and(|p| p.end <= r.offset) || photo::previews(d, &[(r.offset, r.width * r.height * 2)]).is_empty());
-    if !sony {
+    let card = crate::gpu::USE.load(std::sync::atomic::Ordering::Relaxed) && !on;
+    if !sony || card {
         let done = std::thread::scope(|s| {
             let hash = s.spawn(|| sha256(d));
-            let z = catch_unwind(AssertUnwindSafe(|| photo::pack(t, d, show.as_deref_mut()))).ok().flatten();
-            z.map(|(a, s, new)| (a, s, new, hash.join().unwrap()))
+            let z = catch_unwind(AssertUnwindSafe(|| photo::pack(t, d, show.as_deref_mut(), sony))).ok().flatten();
+            z.map(|(a, s, kind)| (a, s, kind, hash.join().unwrap()))
         });
-        if let Some((a, streams, new, hash)) = done {
-            let mut out = header(if new { Kind::Later } else { Kind::Camera }, d.len() as u64, a, &streams, &hash);
+        let mut clock = std::time::Instant::now();
+        if let Some((a, streams, kind, hash)) = done {
+            let mut out = header(kind, d.len() as u64, a, &streams, &hash);
             streams.iter().for_each(|s| out.extend_from_slice(s));
             head(&out, out.len() as u64).map_err(|_| CHECK)?;
+            crate::gpu::time("photo: hash and put together", &mut clock);
             return Ok(out);
         }
     }
@@ -267,12 +272,12 @@ fn head(z: &[u8], total: u64) -> Result<Head, String> {
     if let Some(f) = first { streams.insert(0, f) }
     let mut hash = [0u8; 32];
     hash.copy_from_slice(&z[at..at + 32]);
-    let kind = if old { Kind::Arw } else { match v[0] { 0 => Kind::Arw, 1 => Kind::Jpeg, 2 => Kind::Blocks, 3 => Kind::Camera, 4 => Kind::Bits, 5 => Kind::Video, 6 => Kind::Picture, 7 => Kind::Finest, 8 => Kind::Later, 9 => Kind::Fresh, 10 => Kind::Mixed, 11 => Kind::Archive, _ => return Err("This file needs a newer version of Fotarka.".into()) } };
+    let kind = if old { Kind::Arw } else { match v[0] { 0 => Kind::Arw, 1 => Kind::Jpeg, 2 => Kind::Blocks, 3 => Kind::Camera, 4 => Kind::Bits, 5 => Kind::Video, 6 => Kind::Picture, 7 => Kind::Finest, 8 => Kind::Later, 9 => Kind::Fresh, 10 => Kind::Mixed, 11 => Kind::Archive, 12 => Kind::Waves, _ => return Err("This file needs a newer version of Fotarka.".into()) } };
     let end = from as u64 + if z[7] == b'4' && !kind.large() { crate::repair::extra(from as u64) } else { 0 };
     if !kind.large() && (end != total || size > MAX_FILE) { return Err("This file is incomplete or damaged.".into()) }
     let mut h = Head { kind, size, raw: Raw { offset: 0, width: 0, height: 0 }, values: 0, small: (0, 0), side: 0..0, preview: 0..0, aside: (0, 0), rows: 0, strips: Vec::new(), hash, old, start: at + 64 };
     match kind {
-        Kind::Camera | Kind::Later => {
+        Kind::Camera | Kind::Later | Kind::Waves => {
             if count < 5 || v[2] == 0 && v[1] > 0 { return Err(bad.into()) }
             (h.small, h.preview, h.strips) = ((v[1], v[2]), streams[1].clone(), streams);
             h.aside = (v[4], v[5]);
@@ -315,10 +320,10 @@ pub struct Info {
 pub fn info(z: &[u8], total: u64) -> Result<Info, String> {
     let h = head(z, total)?;
     let all = !h.kind.has_preview();
-    let other = matches!(h.kind, Kind::Camera | Kind::Later) && h.small.1 == 0 && h.aside.1 > 0;
+    let other = h.kind.is_camera() && h.small.1 == 0 && h.aside.1 > 0;
     let small = if all { total.min(MAX_FILE) as usize } else if other { h.strips[h.strips.len().min(photo::FIRST) - 1].end } else { h.side.end.max(h.preview.end) };
-    Ok(Info { kind: h.kind, size: h.size, hash: h.hash, quick: if all { h.size as usize } else if matches!(h.kind, Kind::Camera | Kind::Later) { h.small.1.max(h.aside.1) + 64 } else { (h.size as usize).saturating_sub(h.raw.width * h.raw.height * 2) + 64 }, small, start: h.start,
-              preview: h.kind == Kind::Arw || matches!(h.kind, Kind::Camera | Kind::Later) && (h.small.1 > 0 || other), repair: z[7] == b'4' })
+    Ok(Info { kind: h.kind, size: h.size, hash: h.hash, quick: if all { h.size as usize } else if h.kind.is_camera() { h.small.1.max(h.aside.1) + 64 } else { (h.size as usize).saturating_sub(h.raw.width * h.raw.height * 2) + 64 }, small, start: h.start,
+              preview: h.kind == Kind::Arw || h.kind.is_camera() && (h.small.1 > 0 || other), repair: z[7] == b'4' })
 }
 
 /// Everything but the pixels: the table of used values, then the camera data with the previews.
@@ -339,13 +344,20 @@ pub fn unpack(t: &Tables, z: &[u8]) -> Result<Vec<u8>, String> {
 }
 
 pub fn unpack_with(t: &Tables, z: &[u8], show: Option<&mut Vec<u8>>) -> Result<Vec<u8>, String> {
+    let r = unpack_by(t, z, show, false);
+    // Was it the graphics card? The processor has the last word.
+    if r.is_err() && crate::gpu::USE.load(std::sync::atomic::Ordering::Relaxed) && head(z, z.len() as u64).is_ok_and(|h| h.kind == Kind::Waves) { return unpack_by(t, z, None, true) }
+    r
+}
+
+fn unpack_by(t: &Tables, z: &[u8], show: Option<&mut Vec<u8>>, sure: bool) -> Result<Vec<u8>, String> {
     let h = head(z, z.len() as u64)?;
     let damaged = || "This file is damaged: the photo can't be restored exactly.".to_string();
     let out = catch_unwind(AssertUnwindSafe(|| match h.kind {
         Kind::Arw => photo(t, z, &h, show),
         Kind::Jpeg | Kind::Finest => jpeg::unpack_shown(t, &z[h.strips[0].clone()], h.size as usize, watch::claim(), h.kind == Kind::Finest),
         Kind::Picture | Kind::Fresh => picture::unpack(t, &z[h.strips[0].clone()], &z[h.strips[1].clone()], h.size as usize).ok_or(String::new()),
-        Kind::Camera | Kind::Later => photo::unpack(t, z, &h.strips, h.size as usize, show),
+        Kind::Camera | Kind::Later | Kind::Waves => photo::unpack(t, z, &h.strips, h.size as usize, show, h.kind == Kind::Waves, sure),
         Kind::Archive => Err(String::new()),
         Kind::Blocks | Kind::Bits | Kind::Video | Kind::Mixed => {
             if h.size > MAX_FILE { return Err(String::new()) }
@@ -428,7 +440,7 @@ pub fn preview(t: &Tables, d: &[u8], total: u64) -> Result<Vec<u8>, String> {
     let data = if d.starts_with(&MAGIC[..7]) {
         let h = head(d, total)?;
         if !h.kind.has_preview() { return unpack(t, d) }
-        if matches!(h.kind, Kind::Camera | Kind::Later) {
+        if h.kind.is_camera() {
             if h.small.1 == 0 {
                 if h.aside.1 == 0 { return Err("This photo has no preview.".into()) }
                 let j = catch_unwind(AssertUnwindSafe(|| photo::aside(t, d, &h.strips, h.aside))).ok().flatten().filter(|j| j.starts_with(&[0xFF, 0xD8])).ok_or("This file is damaged.")?;

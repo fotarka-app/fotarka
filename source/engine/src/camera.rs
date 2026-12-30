@@ -392,8 +392,11 @@ pub fn read(d: &[u8], p: &Plan) -> Option<(Vec<u16>, Vec<u8>)> {
     match p.how {
         How::Plain => {
             let b = &d[p.areas[0].0..][..p.areas[0].1];
-            for (p, b) in px.iter_mut().zip(b.chunks_exact(2)) { *p = u16::from_le_bytes([b[0], b[1]]) }
-            if p.a[0] == 1 { px.iter_mut().for_each(|p| *p = p.swap_bytes()) }
+            let big = p.a[0] == 1;
+            parallel(px.chunks_mut(1 << 21).zip(b.chunks(1 << 22)).map(|(p, b)| move || {
+                for (p, b) in p.iter_mut().zip(b.chunks_exact(2)) { *p = u16::from_le_bytes([b[0], b[1]]) }
+                if big { p.iter_mut().for_each(|p| *p = p.swap_bytes()) }
+            }).collect());
         }
         How::Sony => return None, // see read_sony
         How::Panasonic | How::Steps | How::Olympus => left = more::read(d, p, &mut px)?,
@@ -403,15 +406,18 @@ pub fn read(d: &[u8], p: &Plan) -> Option<(Vec<u16>, Vec<u8>)> {
         How::Packed => {
             let [bits, order, row, ..] = p.a;
             let b = &d[p.areas[0].0..][..p.areas[0].1];
-            let mut again = vec![0u8; row];
-            let mut rest = Vec::new();
             let used = p.width * bits / 8 / 4 * 4;
-            for (px, b) in px.chunks_mut(p.width).zip(b.chunks(row)) {
-                unpack_row(b, bits, order, px);
-                again.fill(0);
-                pack_row(px, bits, order, &mut again);
-                rest.extend(b[used..].iter().zip(&again[used..]).map(|(a, b)| a ^ b)); // only where there are no pixels
-            }
+            let rows = p.height.div_ceil(32).max(16);
+            let rest = parallel(px.chunks_mut(rows * p.width).zip(b.chunks(rows * row)).map(|(px, b)| move || {
+                let (mut again, mut rest) = (vec![0u8; row], Vec::new());
+                for (px, b) in px.chunks_mut(p.width).zip(b.chunks(row)) {
+                    unpack_row(b, bits, order, px);
+                    again.fill(0);
+                    pack_row(px, bits, order, &mut again);
+                    rest.extend(b[used..].iter().zip(&again[used..]).map(|(a, b)| a ^ b)); // only where there are no pixels
+                }
+                rest
+            }).collect()).concat();
             if rest.iter().any(|&x| x != 0) { left = rest }
         }
         How::Ljpeg => {
@@ -473,7 +479,11 @@ fn write_out(p: &Plan, px: &[u16], left: &[u8]) -> Result<Vec<u8>, usize> {
     let size = p.areas.iter().map(|a| a.1).sum();
     let mut out = Vec::with_capacity(size);
     match p.how {
-        How::Plain => for &v in px { out.extend_from_slice(&if p.a[0] == 1 { v.to_be_bytes() } else { v.to_le_bytes() }) },
+        How::Plain => {
+            out = vec![0u8; px.len() * 2];
+            let big = p.a[0] == 1;
+            parallel(out.chunks_mut(1 << 22).zip(px.chunks(1 << 21)).map(|(o, p)| move || for (o, &v) in o.chunks_exact_mut(2).zip(p) { o.copy_from_slice(&if big { v.swap_bytes() } else { v }.to_le_bytes()) }).collect());
+        }
         How::Sony => return None,
         How::Panasonic | How::Steps | How::Olympus => out = more::write(p, px, left)?,
         How::Canon => out = crx::write(p, px, left)?,
@@ -482,7 +492,8 @@ fn write_out(p: &Plan, px: &[u16], left: &[u8]) -> Result<Vec<u8>, usize> {
         How::Packed => {
             let [bits, order, row, ..] = p.a;
             out.resize(size, 0);
-            for (px, b) in px.chunks(p.width).zip(out.chunks_mut(row)) { pack_row(px, bits, order, b) }
+            let rows = p.height.div_ceil(32).max(16);
+            parallel(px.chunks(rows * p.width).zip(out.chunks_mut(rows * row)).map(|(px, b)| move || for (px, b) in px.chunks(p.width).zip(b.chunks_mut(row)) { pack_row(px, bits, order, b) }).collect());
             let used = p.width * bits / 8 / 4 * 4;
             if !left.is_empty() {
                 for (o, l) in out.chunks_mut(row).zip(left.chunks(row - used)) { o[used..].iter_mut().zip(l).for_each(|(o, l)| *o ^= l) }

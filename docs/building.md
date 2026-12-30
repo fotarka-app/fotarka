@@ -43,11 +43,19 @@ The program is then in `dist\Fotarka` (start `Fotarka.exe`), and the setup in `s
 | `setup` | The script for Inno Setup |
 | `tests` | The tests |
 
+The program for the graphics card is `source/engine/src/gpu/waves.comp`. The finished one (`waves_*.spv`) is part of the source, so you only need this after a change:
+
+```powershell
+python source\engine\src\gpu\build.py C:\path\to\glslang.exe
+```
+
 ## Tests
 
 ```powershell
 Get-ChildItem tests\test_*.py | ForEach-Object { python $_.FullName }
 ```
+
+`cargo test --release` in `source\engine` tests the parts of the engine.
 
 They make their own pictures, and videos if `ffmpeg` is there. They use temporary folders and their own settings, never yours.
 Set `FOTARKA_BACKUP_TO` to an empty folder on a server to run the backup tests there.

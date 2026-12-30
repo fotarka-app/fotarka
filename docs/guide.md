@@ -23,6 +23,8 @@ Drop photos, videos or whole folders on the window and click **Compress**. Every
 - Click a heading to sort. Right-click a file for everything you can do with it.
 - "Processor threads" can be changed while it works.
 
+**Graphics card.** With many RAW photos, [the graphics card](#graphics-card) can do most of the work.
+
 **Damaged originals.** Files that are empty, cut off or broken in a visible way are named when they are packed, so you can copy them again while the camera card still has them.
 This looks at how the file is built, not at every pixel: no message is no proof that a photo is fine.
 
@@ -206,7 +208,7 @@ fka remove "E:\Archive\My film.dra.fka" "MediaFiles\old.mov"     # deletes a par
 fka estimate D:\Photos               # packs a few files to see how much would be saved
 ```
 
-`--threads N` sets the processor threads (0 = all), `--low` gives way to other programs, `--skip` leaves out files that are done, `--no-repair` packs without repair data,
+`--gpu` lets [the graphics card](#graphics-card) pack and restore RAW photos, and `fka card` says which one that is. `--threads N` sets the processor threads (0 = all), `--low` gives way to other programs, `--skip` leaves out files that are done, `--no-repair` packs without repair data,
 `--smallest` packs H.264 and H.265 videos with the slower method, `--smallest-jpeg` does the same for JPEG photos,
 and `--types arw,jpg` takes only these kinds from folders. Run `fka` without arguments for all of it.
 
@@ -267,6 +269,21 @@ Measured on a computer with 16 threads:
 - If Fotarka has no method for a kind of video, and general methods don't help either, the list says that it is **not supported yet**.
 - Files that end in `.ts` are taken only if they are videos, because source code often has this name. `.mod` videos are not taken from folders; name the file on the command line.
 - HAP Alpha, HAP Q and interlaced ProRes are packed with a general method.
+
+### Graphics card
+
+**Options > Processor and disk > Use the graphics card for RAW photos** is off until you switch it on. The line below it shows which card was found.
+
+- It works for RAW photos whose pixels are stored without compression, with the usual colour pattern (Bayer) and at least 4 megapixels: uncompressed Sony ARW, Hasselblad 3FR, Nikon NEF, DNG and others.
+  All other files are packed by the processor, as before.
+- A batch of such photos is packed about 4 to 6 times as fast on the computer that was tested, and checked and restored faster too. For a single photo the difference is small. [Measurements](savings.md#with-the-graphics-card)
+- The files get about as small: from slightly smaller to about 1% larger with large photos, and up to 5% larger with small ones.
+- **It is just as safe:** the processor checks every file against your original before it is saved, and the repair data is the same. If the card can't do it, or makes a mistake, the processor does the work.
+- These files are of a new kind. **Versions before 1.12 can't open them**, and say that they need a newer version. Version 1.12 and later open them on every computer, also without a graphics card.
+- Files that were packed before stay as they are. Without the option, new ones are the same as those of version 1.11.
+- It was tested with an NVIDIA GeForce RTX 5070 Laptop and with the AMD Radeon 780M that is part of a Ryzen processor. Intel graphics were not tested.
+- With two cards the separate one is used. To choose the other one, set `FOTARKA_GPU` to a part of its name, such as `AMD`.
+- The prediction view shows the method of the processor for these files, because the card's method has nothing to show.
 
 ## Where things are kept
 

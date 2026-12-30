@@ -10,7 +10,7 @@ use std::time::Instant;
 /// A line for whoever listens. If the window is gone, the work must end properly, not with a crash that leaves half a file.
 macro_rules! say { ($($a:tt)*) => {{ let _ = writeln!(std::io::stdout(), $($a)*); }} }
 
-const HELP: &str = "Fotarka 1.11.0 - packs photos and videos without losing anything
+const HELP: &str = "Fotarka 1.12.0 - packs photos and videos without losing anything
 
   fka pack    [-o folder] photos or folders...   makes photo.arw.fka files
   fka unpack  [-o folder] files or folders...    restores the exact files
@@ -37,6 +37,8 @@ Options:  --threads N  processor threads to use in all (0 = all of this computer
           --no-repair  pack without repair data (it takes about 1.6% of the packed size)
           --smallest   H.264 and H.265 videos: 0.1 to 0.3% smaller, but about 1.4 times slower; versions before 1.4 can open them
           --smallest-jpeg   JPEG photos: 5 to 7% smaller, but about 10 times slower; versions before 1.6 can't open them
+          --gpu        RAW photos: packs and restores them with the graphics card, many times faster and about as small. The
+                       processor checks every file. Versions before 1.12 can't open them; without a card it is done as usual
           --only PATH  unpack: only this file or folder of an archive (can be given more than once)
           --convert    archive, add, same: .fka files go in as the files they were made of, as with join
           --anywhere   same: the files may be anywhere in the archive, under any name
@@ -358,8 +360,12 @@ fn save_bytes(source: &Path, target: &Path, data: &[u8]) -> Result<(), String> {
 
 /// A new .fka, with repair data at its end. Returns its size.
 fn save_packed(source: &Path, target: &Path, mut z: Vec<u8>) -> Result<usize, String> {
+    let mut clock = Instant::now();
     if PROTECT.load(SeqCst) { repair::protect(&mut z); }
-    save_bytes(source, target, &z).map(|_| z.len())
+    fotarka::gpu::time("repair data", &mut clock);
+    let r = save_bytes(source, target, &z).map(|_| z.len());
+    fotarka::gpu::time("saved", &mut clock);
+    r
 }
 
 /// Videos and other files, from disk to disk. The window hears how far it is.
@@ -744,8 +750,12 @@ fn one(t: &Tables, mode: &str, source: &Path, relative: &Path, folder: Option<&P
     let raw = mode == "pack" || format::info(&data, size).is_ok_and(|i| !matches!(i.kind, format::Kind::Jpeg | format::Kind::Finest | format::Kind::Picture | format::Kind::Fresh));
     let claim = if raw { watch::claim() } else { None };
     let mut seen = Vec::new();
-    let record = claim.is_some().then_some(&mut seen);
+    let waves = mode != "pack" && format::info(&data, size).is_ok_and(|i| i.kind == format::Kind::Waves);
+    let card = waves || mode == "pack" && fotarka::gpu::USE.load(SeqCst);
+    let record = (claim.is_some() && !card).then_some(&mut seen);
     let out = if mode == "pack" { format::pack_with(t, &data, record) } else { format::unpack_with(t, &data, record) };
+    // The method for graphics cards has nothing to show. The recording is made with the other one then.
+    if let (true, true, Ok(out)) = (card, claim.is_some(), &out) { let _ = format::pack_with(t, if waves { out } else { &data }, Some(&mut seen)); }
     if let Some(c) = claim { if out.is_ok() && !seen.is_empty() { c.save(&seen) } }
     let out = match out {
         Err(_) if mode == "pack" && format::find(&data).is_err() => { drop(data); return pack_blocks(t, source, &place) }
@@ -797,7 +807,9 @@ fn watch_one(t: &Tables, source: &Path, to: &Path) -> Result<(), String> {
     let raw = kind.map_or(!d.starts_with(&[0xFF, 0xD8]) && format::is_known(&d), |i| !matches!(i.kind, format::Kind::Jpeg | format::Kind::Finest | format::Kind::Picture | format::Kind::Fresh));
     if raw {
         let mut seen = Vec::new();
-        let _ = if packed { format::unpack_with(t, &d, Some(&mut seen))? } else { format::pack_with(t, &d, Some(&mut seen))? };
+        let waves = packed && format::info(&start, size)?.kind == format::Kind::Waves;
+        let d = if waves { format::unpack(t, &d)? } else { d }; // (shown with the method that is not for graphics cards)
+        let _ = if packed && !waves { format::unpack_with(t, &d, Some(&mut seen))? } else { format::pack_with(t, &d, Some(&mut seen))? };
         watch::aim(Some(to.into()), true);
         if let (false, Some(c)) = (seen.is_empty(), watch::claim()) { c.save(&seen) }
         return Ok(());
@@ -810,6 +822,7 @@ fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let mode = args.first().and_then(|a| a.to_str()).unwrap_or("").to_string();
     let t = Tables::new();
+    if std::env::var_os("FOTARKA_USE_GPU").is_some_and(|v| v == "1") { fotarka::gpu::USE.store(true, SeqCst) } // from the window
     if mode == "preview" && args.len() == 3 {
         let r = fs::read(&args[1]).map_err(|e| e.to_string()).and_then(|d| format::preview(&t, &d, d.len() as u64))
             .and_then(|j| fs::write(&args[2], j).map_err(|e| e.to_string()));
@@ -841,6 +854,11 @@ fn main() {
             },
             Err(e) => { eprintln!("{e}"); std::process::exit(1) }
         }
+        return;
+    }
+    if mode == "card" && args.len() == 1 {
+        // For the window: the graphics card that --gpu would use.
+        match fotarka::gpu::name() { Some(n) => say!("{n}"), None => std::process::exit(1) }
         return;
     }
     if mode == "pictures" && args.len() == 2 {
@@ -893,6 +911,8 @@ fn main() {
             fotarka::video::SMALLEST.store(true, SeqCst);
         } else if args[i] == "--smallest-jpeg" {
             fotarka::jpeg::SMALLEST.store(true, SeqCst);
+        } else if args[i] == "--gpu" {
+            fotarka::gpu::USE.store(true, SeqCst);
         } else if args[i] == "--anywhere" {
             anywhere = true;
         } else if args[i] == "--convert" {
@@ -968,16 +988,21 @@ fn main() {
     }
     // Every ARW photo gives 16 threads work, and small photos less. There is always more waiting than there are threads,
     // to fill the gaps while others are read, written or finished.
+    let card = fotarka::gpu::USE.load(SeqCst);
     let weight = |p: &Path| {
         let size = fs::metadata(p).map_or(0, |m| m.len());
         if ["same", "join", "add", "remove", "archive"].contains(&mode.as_str()) { return 1000 }
+        if card && is_raw(p) { return (size >> 23).clamp(6, 16) as usize } // the card needs many photos at once
         if is_raw(p) || (mode != "pack" && size > 8 << 20) { 16 } else if !jpeg_name(p) { size.div_ceil(blocks::BLOCK as u64).clamp(4, 1000) as usize } else { (size as usize / 600_000).clamp(1, 16) }
     };
-    let room = |threads: usize| if threads < 3 { 1 } else { threads + 32 };
+    // With a graphics card there is more waiting. A photo of 100 MP (16) needs about 1 GB then: at most half of what is free is used.
+    let most = if card { (std::env::var("FOTARKA_FREE").ok().and_then(|v| v.parse().ok()).unwrap_or_else(blocks::free) >> 27) as usize } else { usize::MAX };
+    let room = |threads: usize| if threads < 3 { 1 } else { (threads + if card { 64 } else { 32 }).min(most) };
     let busy = std::sync::Mutex::new(0usize);
     let workers = (pool::processors() + 2).min(64).min(list.len().max(1));
     let (next, bad, sum_in, sum_out) = (AtomicUsize::new(0), AtomicUsize::new(failed), AtomicUsize::new(0), AtomicUsize::new(0));
     let start = Instant::now();
+    let warm = if list.is_empty() { None } else { fotarka::gpu::warm() };
     say!("start\t{}", list.len());
     std::thread::scope(|s| {
         for _ in 0..workers {
@@ -1050,5 +1075,6 @@ fn main() {
     });
     let (a, b) = (sum_in.into_inner(), sum_out.into_inner());
     say!("end\t{a}\t{b}\t{:.1}\t{:.2}%", start.elapsed().as_secs_f32(), if a > 0 { 100.0 * b as f64 / a as f64 } else { 0.0 });
+    if let Some(w) = warm { let _ = w.join(); } // never leave while the driver of the card is still starting
     std::process::exit((bad.into_inner() > 0) as i32);
 }

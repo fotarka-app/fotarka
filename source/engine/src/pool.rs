@@ -1,7 +1,7 @@
 //! One limit for all processor work of this program, whatever number of photos is in progress. It can change at any time.
 use std::cell::RefCell;
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::{AcqRel, Acquire, Relaxed, Release}};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::Scope;
@@ -93,6 +93,65 @@ pub fn parallel<T: Send, F: FnOnce() -> T + Send>(tasks: Vec<F>) -> Vec<T> {
         let all: Vec<_> = tasks.into_iter().map(|f| s.spawn(move || work(f))).collect();
         all.into_iter().map(|h| h.join().unwrap()).collect()
     })
+}
+
+/// Work in rounds: the parts of a round are done side by side, and all of them are finished before the next round
+/// begins. The same threads stay for all rounds. They join as soon as there is a free place; even one of them is enough.
+pub fn rounds(count: &[usize], f: impl Fn(usize, usize) + Sync) {
+    let (state, done, broken) = (AtomicU64::new(0), AtomicU64::new(0), AtomicBool::new(false));
+    struct Guard<'a>(&'a AtomicBool);
+    impl Drop for Guard<'_> { fn drop(&mut self) { if std::thread::panicking() { self.0.store(true, Release) } } }
+    let help = || {
+        let _guard = Guard(&broken);
+        let mut idle = 0;
+        loop {
+            let s = state.load(Acquire);
+            let (round, part) = ((s >> 32) as usize, s as u32 as usize);
+            if round == count.len() || broken.load(Acquire) { return }
+            if part < count[round] {
+                if state.compare_exchange_weak(s, s + 1, AcqRel, Relaxed).is_err() { continue }
+                f(round, part);
+                idle = 0;
+                if done.fetch_add(1, AcqRel) + 1 < count[round] as u64 { continue }
+                done.store(0, Release);
+                let mut next = round + 1;
+                while next < count.len() && count[next] == 0 { next += 1 }
+                state.store((next as u64) << 32, Release);
+            } else {
+                idle += 1;
+                if idle < 2000 { std::hint::spin_loop() } else { std::thread::yield_now() }
+            }
+        }
+    };
+    if count.iter().all(|&n| n == 0) { return }
+    state.store((count.iter().position(|&n| n > 0).unwrap() as u64) << 32, Release);
+    parallel((0..if inside() { 1 } else { limit().max(1) }).map(|_| &help).collect());
+}
+
+#[test]
+fn rounds_are_in_order() {
+    let (count, seen) = ([3, 0, 500, 1, 64, 0], Mutex::new(Vec::new()));
+    rounds(&count, |r, p| seen.lock().unwrap().push((r, p)));
+    let seen = seen.into_inner().unwrap();
+    assert!(seen.windows(2).all(|w| w[0].0 <= w[1].0));
+    let mut all = seen.clone();
+    all.sort();
+    assert!(all == count.iter().enumerate().flat_map(|(r, &n)| (0..n).map(move |p| (r, p))).collect::<Vec<_>>());
+    assert!(std::panic::catch_unwind(|| rounds(&[50], |_, p| assert!(p != 7))).is_err());
+}
+
+const PART: usize = 2 << 20;
+
+/// Large copies and comparisons, shared by a few threads.
+pub fn copy(from: &[u8], to: &mut [u8]) {
+    if from.len() <= PART { return to.copy_from_slice(from) }
+    assert_eq!(from.len(), to.len());
+    parallel(to.chunks_mut(from.len().div_ceil(8)).zip(from.chunks(from.len().div_ceil(8))).map(|(a, b)| move || a.copy_from_slice(b)).collect());
+}
+
+pub fn same<T: PartialEq + Sync>(a: &[T], b: &[T]) -> bool {
+    let n = a.len().div_ceil(8).max(PART / 2);
+    a.len() == b.len() && parallel(a.chunks(n).zip(b.chunks(n)).map(|(a, b)| move || a == b).collect()).into_iter().all(|s| s)
 }
 
 thread_local! { static METER: RefCell<Option<Arc<AtomicU64>>> = const { RefCell::new(None) }; }

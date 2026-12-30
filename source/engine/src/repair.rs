@@ -147,12 +147,63 @@ fn foot(p: &Plan, sums: &[u8]) -> Vec<u8> {
     f
 }
 
+/// The same as `encode` for a file in memory, on several threads: each has some of the groups.
+fn encode_whole(z: &[u8]) -> Vec<u8> {
+    let p = Plan::new(z.len() as u64);
+    let block = p.block as usize;
+    let mut out = vec![0u8; (p.total() - p.size) as usize];
+    let mut sums = vec![0u32; (p.blocks + p.parity) as usize];
+    for s in &p.sections {
+        let (groups, count) = (s.groups as usize, s.count as usize);
+        let own = &z[(s.first * p.block) as usize..];
+        let part = groups.div_ceil(8).max(8);
+        let done = crate::pool::parallel((0..groups).step_by(part).map(|from| move || {
+            let to = groups.min(from + part);
+            let len = (to - from) * block;
+            let (mut a, mut b, mut c) = (vec![0u8; len], vec![0u8; len], Vec::with_capacity((to - from) * 130));
+            let mut last = vec![0u8; block];
+            for row in (0..count).step_by(groups) { for g in from..to.min(count - row) {
+                let at = (row + g) * block;
+                let d = if at + block <= own.len() { &own[at..at + block] } else { last.fill(0); last[..own.len() - at].copy_from_slice(&own[at..]); &last[..] };
+                let k = (g - from) * block;
+                c.push(((row + g), crc(d)));
+                add(&mut a[k..k + block], d);
+                step(&mut b[k..k + block], d);
+            } }
+            (from, a, b, c)
+        }).collect());
+        let ends = (p.blocks + s.parity) as usize;
+        for (from, a, b, c) in done {
+            for (i, c) in c { sums[s.first as usize + i] = c }
+            for (k, x) in [&a, &b].into_iter().enumerate() {
+                let first = ends + k * groups + from;
+                x.chunks(block).enumerate().for_each(|(i, d)| sums[first + i] = crc(d));
+                let at = (p.place(first as u64) - p.size) as usize;
+                out[at..at + x.len()].copy_from_slice(x);
+            }
+        }
+    }
+    let mut sums: Vec<u8> = sums.iter().flat_map(|c| c.to_le_bytes()).collect();
+    let foot = foot(&p, &sums);
+    sums.extend_from_slice(&foot);
+    for at in p.sums_at() { let at = (at - p.size) as usize; out[at..at + sums.len()].copy_from_slice(&sums) }
+    out
+}
+
+#[test]
+fn both_ways_are_the_same() {
+    for n in [1usize, 255, 256, 70_000, 1 << 20, (1 << 20) + 1, 3_000_001] {
+        let z: Vec<u8> = (0..n).map(|i| (i * 7 ^ i >> 5) as u8).collect();
+        let mut more = vec![0u8; extra(n as u64) as usize];
+        encode(n as u64, &mut |at, b| { b.copy_from_slice(&z[at as usize..at as usize + b.len()]); true }, &mut |at, d| { let at = at as usize - n; more[at..at + d.len()].copy_from_slice(d); true });
+        assert!(more == encode_whole(&z), "{n}");
+    }
+}
+
 /// Adds repair data to a packed file in memory. False if it can't have any: it has some, or is from an old version.
 pub fn protect(z: &mut Vec<u8>) -> bool {
     if !format::set_protected(z) { return false }
-    let size = z.len();
-    let mut more = vec![0u8; extra(size as u64) as usize];
-    encode(size as u64, &mut |at, b| { b.copy_from_slice(&z[at as usize..at as usize + b.len()]); true }, &mut |at, d| { let at = at as usize - size; more[at..at + d.len()].copy_from_slice(d); true });
+    let more = encode_whole(z);
     z.extend_from_slice(&more);
     true
 }

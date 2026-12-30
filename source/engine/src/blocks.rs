@@ -88,12 +88,16 @@ fn larger(t: &Tables, kind: Kind, z: &[u8], size: usize) -> Option<Vec<u8>> {
 
 fn block(kind: Kind) -> usize { match kind { Kind::Bits => BITS_BLOCK, Kind::Mixed => MIXED_BLOCK, _ => BLOCK } }
 
-/// Blocks in progress: enough for all threads, but never more than half of the free memory.
-pub(crate) fn window(block: usize) -> usize {
+/// The free memory of this computer.
+pub fn free() -> u64 {
     let mut m = [0u64; 8];
     m[0] = 64;
-    let free = if unsafe { GlobalMemoryStatusEx(&mut m) } != 0 { m[2] } else { 4 << 30 };
-    (limit() + 2).min((free / 2 / (16 * block as u64)) as usize).max(2)
+    if unsafe { GlobalMemoryStatusEx(&mut m) } != 0 { m[2] } else { 4 << 30 }
+}
+
+/// Blocks in progress: enough for all threads, but never more than half of the free memory.
+pub(crate) fn window(block: usize) -> usize {
+    (limit() + 2).min((free() / 2 / (16 * block as u64)) as usize).max(2)
 }
 
 pub(crate) fn full(from: &mut impl Read, size: usize) -> std::io::Result<Vec<u8>> {

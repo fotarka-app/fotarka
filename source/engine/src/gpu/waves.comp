@@ -1,0 +1,355 @@
+// The model of waves.rs for graphics cards. Everything that matters for restoring uses whole numbers only, and must
+// give the same results as waves.rs. One file for all steps: TASK says which (see build.py).
+#version 450
+#extension GL_EXT_shader_16bit_storage : require
+#extension GL_EXT_control_flow_attributes : require
+
+#define TAPS 32
+#define NEAR 10
+#define SETS 16
+#define WEIGHTS 34
+#define PARTS 15
+#define CELLS 1536
+#define SIZES 64
+#define SYMBOLS 128
+#define GEO 72
+
+layout(std430, binding = 0) buffer B0 { uint16_t px[]; };
+layout(std430, binding = 1) buffer B1 { uint16_t err[]; };
+layout(std430, binding = 2) readonly buffer B2 { int geo[]; };       // every pass: step, oy, ox, class, own[4], taps
+layout(std430, binding = 3) buffer B3 { uint group[]; };
+layout(std430, binding = 4) readonly buffer B4 { int weight[]; };
+layout(std430, binding = 5) readonly buffer B5 { int scale[]; };     // PARTS for every pass, then CELLS for every pass
+layout(std430, binding = 6) readonly buffer B6 { uint chance[]; };   // where it starts, and the chance itself above that
+layout(std430, binding = 7) readonly buffer B7 { uint guide[]; };
+layout(std430, binding = 8) buffer B8 { uvec2 lane[]; };             // state, and the next word
+layout(std430, binding = 9) buffer B9 { uint16_t word[]; };
+layout(std430, binding = 10) buffer B10 { uint note[]; };
+layout(std430, binding = 11) buffer B11 { uint count[]; };
+layout(std430, binding = 12) buffer B12 { float sums[]; };
+layout(std430, binding = 13) readonly buffer B13 { uvec4 job[]; };
+layout(std430, binding = 14) readonly buffer B14 { uint list[]; };
+layout(std430, binding = 15) buffer B15 { uint16_t packed_[]; };
+
+layout(push_constant) uniform P { int width, height, top, mean, lanes, coarse, least, pass, pa, pb, pc, pd; };
+
+int step_, oy, ox;
+
+void load(int k) { step_ = geo[k * GEO]; oy = geo[k * GEO + 1]; ox = geo[k * GEO + 2]; }
+
+int d[TAPS];
+int e[NEAR];
+int mu, near_, far_, base;
+
+int log32(uint v) {
+    v = max(v, 1u);
+    int m = findMSB(v);
+    return m << 5 | int(m >= 5 ? v >> (m - 5) & 31u : v << (5 - m) & 31u);
+}
+uint root(uint v) {
+    uint r = uint(sqrt(float(v)));
+    if (r * r > v) r--;
+    if ((r + 1) * (r + 1) <= v) r++;
+    return r;
+}
+int low(int size) { return max(size - 16, 0) >> 2; }
+
+// The pixels around, as differences to their mean.
+void around(int k, int y, int x) {
+    int g = k * GEO, i = y * width + x;
+    int first = -1;
+    if (geo[g + 71] == 0) { for (int t = 0; t < TAPS; t++) d[t] = mean; }
+    else {
+        [[unroll]] for (int t = 0; t < TAPS; t++) {
+            int dy = geo[g + 8 + t] >> 16, dx = geo[g + 8 + t] << 16 >> 16;
+            bool ok = uint(y + dy) < uint(height) && uint(x + dx) < uint(width);
+            d[t] = ok ? int(px[ok ? i + dy * width + dx : 0]) : -1;
+        }
+        [[unroll]] for (int t = TAPS - 1; t >= 0; t--) if (d[t] >= 0) first = d[t];
+        if (first < 0) first = mean;
+        [[unroll]] for (int t = 0; t < TAPS; t++) if (d[t] < 0) d[t] = first;
+    }
+    int own = geo[g + 4];
+    base = (d[own & 255] + d[own >> 8 & 255] + d[own >> 16 & 255] + d[own >> 24 & 255] + 2) >> 2;
+    [[unroll]] for (int t = 0; t < TAPS; t++) d[t] -= base;
+}
+int blocks() { return (width + 31) / 32; }
+
+void predict(int k, int y, int x) {
+    around(k, y, x);
+    int w = (k * SETS + int(group[y / 32 * blocks() + x / 32])) * WEIGHTS;
+    int sum = (weight[w + TAPS] * base >> 6) + (weight[w + TAPS + 1] << 8);
+    [[unroll]] for (int t = 0; t < TAPS; t++) sum += d[t] * weight[w + t];
+    near_ = 0; far_ = 0;
+    [[unroll]] for (int t = 0; t < 4; t++) near_ += abs(d[t]);
+    [[unroll]] for (int t = 4; t < 12; t++) far_ += abs(d[t]);
+    near_ >>= 2; far_ >>= 3;
+    mu = clamp((base << 4) + (sum + 128 >> 8), 0, top << 4);
+}
+uint error(int v) { return min(uint(abs((v << 4) - mu)) >> coarse, 65535u); }
+
+void errors(int k, int y, int x) {
+    int g = k * GEO, i = y * width + x;
+    int first = -1;
+    if (geo[g + 71] == 0) { for (int t = 0; t < NEAR; t++) e[t] = 16; return; }
+    [[unroll]] for (int t = 0; t < NEAR; t++) {
+        int dy = geo[g + 8 + t] >> 16, dx = geo[g + 8 + t] << 16 >> 16;
+        bool ok = uint(y + dy) < uint(height) && uint(x + dx) < uint(width);
+        e[t] = ok ? int(err[ok ? i + dy * width + dx : 0]) : -1;
+    }
+    [[unroll]] for (int t = NEAR - 1; t >= 0; t--) if (e[t] >= 0) first = e[t];
+    if (first < 0) first = 16;
+    [[unroll]] for (int t = 0; t < NEAR; t++) if (e[t] < 0) e[t] = first;
+}
+
+uint likely; int cell;
+void expect(int k) {
+    int s = k * PARTS, sum = 0; uint all = 0;
+    [[unroll]] for (int t = 0; t < NEAR; t++) { sum += e[t] * scale[s + t]; all += uint(e[t]); }
+    sum += near_ * scale[s + NEAR] + far_ * scale[s + NEAR + 1] + int(root(uint(mu))) * scale[s + NEAR + 2] + (mu >> 6) * scale[s + NEAR + 3] + scale[s + NEAR + 4];
+    likely = max(uint(max(sum, 0)), uint(least));
+    int p = log32(likely), q = log32(all * 410 + uint(least));
+    cell = clamp(p >> 4, 0, 63) * 24 + clamp((q - p >> 3) + 12, 0, 23);
+}
+int size_(int k) {
+    expect(k);
+    int l = log32(likely) + scale[64 * PARTS + k * CELLS + cell];
+    return clamp((l + 4 >> 3) - ((16 - coarse) * 4 - 10), 0, SIZES - 1);
+}
+int context(int k, int size) { return (geo[k * GEO + 3] * SIZES + size) * 4 + (mu >> (2 + low(size)) & 3); }
+int zero(int size) { return (mu >> (4 + low(size))) - SYMBOLS / 2; }
+int rows() { return (height - oy + step_ - 1) / step_; }
+int columns() { return (width - ox + step_ - 1) / step_; }
+
+#if TASK == 0 // the error of every pixel
+layout(local_size_x = 8, local_size_y = 8) in;
+void main() {
+    load(pass);
+    int y = oy + int(gl_GlobalInvocationID.y) * step_, x = ox + int(gl_GlobalInvocationID.x) * step_;
+    if (y >= height || x >= width) return;
+    predict(pass, y, x);
+    err[y * width + x] = uint16_t(error(int(px[y * width + x])));
+}
+
+#elif TASK == 1 // context and symbol of every pixel
+layout(local_size_x = 8, local_size_y = 8) in;
+void main() {
+    load(pass);
+    int y = oy + int(gl_GlobalInvocationID.y) * step_, x = ox + int(gl_GlobalInvocationID.x) * step_;
+    if (y >= height || x >= width) return;
+    predict(pass, y, x);
+    errors(pass, y, x);
+    int size = size_(pass), i = y * width + x;
+    int s = (int(px[i]) >> low(size)) - zero(size);
+    uint n = uint(context(pass, size) * SYMBOLS + (s > 0 && s < SYMBOLS ? s : 0));
+    atomicAdd(count[n], 1);
+    note[i] = n;
+}
+
+#elif TASK == 2 // the streams, from the last pixel to the first
+layout(local_size_x = 64) in;
+void main() {
+    uint l = gl_GlobalInvocationID.x;
+    if (l >= uint(lanes)) return;
+    uint end = (l + 1) * uint(pa), at = end, x = 65536u;
+    bool full = false;
+    for (int k = 63; k >= 0; k--) {
+        load(k);
+        uint c = uint(columns()), n = uint(rows()) * c;
+        uint part = (n + uint(lanes) - 1) / uint(lanes) * 64, first = l / 64 * part, last = min(n, first + part);
+        first += l % 64;
+        if (first >= last) continue;
+        uint t = (last - 1 - first) / 64 + 1;
+        while (t > 0) {
+            t--;
+            uint j = first + t * 64;
+            uint i = (uint(oy) + j / c * uint(step_)) * uint(width) + uint(ox) + j % c * uint(step_);
+            uint n_ = note[i];
+            int bits = n_ % SYMBOLS == 0 ? 16 : low(int(n_ / (SYMBOLS * 4) % SIZES));
+            if (at < end - uint(pa) + 2) { full = true; break; }
+            if (bits > 0) {
+                if (x >> (32 - bits) > 0) { word[--at] = uint16_t(x & 65535u); x >>= 16; }
+                x = x << bits | uint(px[i]) & ((1u << bits) - 1);
+            }
+            uint f = chance[n_], from = f & 65535u; f >>= 16;
+            if (x >= f << 18) { word[--at] = uint16_t(x & 65535u); x >>= 16; }
+            x = (x / f << 14) + from + x % f;
+        }
+        if (full) break;
+    }
+    lane[l] = uvec2(x, full ? 0xFFFFFFFFu : end - at);
+}
+
+#elif TASK == 3 // the words of all lanes next to each other. lane.y: how many before the end of this lane
+layout(local_size_x = 64) in;
+void main() {
+    uint l = gl_GlobalInvocationID.x;
+    if (l >= uint(lanes)) return;
+    uint to = lane[l].y, from = l == 0 ? 0 : lane[l - 1].y, end = (l + 1) * uint(pa);
+    for (uint k = from; k < to; k++) packed_[k] = word[end - (to - k)];
+}
+
+#elif TASK == 4 // restores the pixels of a pass
+layout(local_size_x = 64) in;
+void take(inout uint x, inout uint at) { if (x < 65536u) { x = x << 16 | (at < uint(pa) ? uint(word[at]) : 0u); at++; } }
+void main() {
+    uint l = gl_GlobalInvocationID.x;
+    if (l >= uint(lanes)) return;
+    load(pass);
+    uint c = uint(columns()), n = uint(rows()) * c;
+    uint part = (n + uint(lanes) - 1) / uint(lanes) * 64, first = l / 64 * part, last = min(n, first + part);
+    if (first + l % 64 >= last) return;
+    uint x = lane[l].x, at = lane[l].y;
+    for (uint j = first + l % 64; j < last; j += 64) {
+        int yy = oy + int(j / c) * step_, xx = ox + int(j % c) * step_;
+        predict(pass, yy, xx);
+        errors(pass, yy, xx);
+        int size = size_(pass), ctx = context(pass, size);
+        uint t = x & 16383u;
+        uint g = uint(ctx) * 128 + (t >> 7);
+        uint s = guide[g >> 2] >> (g & 3) * 8 & 255u;
+        while (s + 1 < SYMBOLS && (chance[uint(ctx) * SYMBOLS + s + 1] & 65535u) <= t) s++;
+        uint f = chance[uint(ctx) * SYMBOLS + s];
+        x = (f >> 16) * (x >> 14) + t - (f & 65535u);
+        take(x, at);
+        int bits = s == 0 ? 16 : low(size);
+        uint rest = x & ((1u << bits) - 1);
+        if (bits > 0) { x >>= bits; take(x, at); }
+        int v = int((s == 0 ? rest : uint(int(s) + zero(size)) << bits | rest) & 65535u);
+        px[yy * width + xx] = uint16_t(v);
+        err[yy * width + xx] = uint16_t(error(v));
+    }
+    lane[l] = uvec2(x, at);
+}
+
+#elif TASK == 5 // how rough every block is
+layout(local_size_x = 64) in;
+void main() {
+    uint k = gl_GlobalInvocationID.x;
+    if (k >= uint(pa)) return;
+    int by = int(k) / blocks() * 32, bx = int(k) % blocks() * 32;
+    uint dd = 0, s = 0, n = 1;
+    for (int y = by; y < min(by + 32, height - 2); y++) for (int x = bx; x < min(bx + 32, width - 2); x++) {
+        int v = int(px[y * width + x]);
+        dd += uint(abs(v - int(px[y * width + x + 2])) + abs(v - int(px[(y + 2) * width + x])));
+        s += uint(v); n++;
+    }
+    sums[k] = float(dd) / float(n) / sqrt(float(s) / float(n) + 1.0);
+}
+
+#elif TASK == 6 || TASK == 8 // sums for the least squares: of the weights (6), and of the size of errors (8)
+#if TASK == 6
+#define N 35
+#define PAIRS 630
+#else
+#define N 16
+#define PAIRS 136
+#endif
+layout(local_size_x = 128) in;
+shared float f[128][N];
+void main() {
+    uvec4 o = job[pa + int(gl_WorkGroupID.x)]; // pass (and set), first sample, samples, step between blocks or rows
+    uint id = gl_LocalInvocationIndex;
+    int k = int(o.x & 255u);
+    load(k);
+    const uint mine = (PAIRS + 127) / 128;
+    float sum[mine];
+    for (uint t = 0; t < mine; t++) sum[t] = 0.0;
+    for (uint from = 0; from < o.z; from += 128) {
+        uint q = from + id;
+        int y = height, x = width;
+#if TASK == 6
+        if (q < o.z) {
+            uint side = uint(max(32 / step_, 1)), per = side * side;
+            uint block = list[o.y + q / per * o.w];
+            int by = int(block) / blocks(), bx = int(block) % blocks();
+            if (step_ <= 32 || (by & 1) == oy >> 5 && (bx & 1) == ox >> 5) {
+                y = by * 32 + (oy & 31) + int(q % per / side) * step_;
+                x = bx * 32 + (ox & 31) + int(q % per % side) * step_;
+            }
+        }
+#else
+        if (q < o.z) { q += o.y; y = oy + int(q / uint(columns()) * o.w) * step_; x = ox + int(q % uint(columns())) * step_; }
+#endif
+        bool ok = y < height && x < width;
+#if TASK == 6
+        around(k, ok ? y : 0, ok ? x : 0);
+        float rough = 0.0;
+        [[unroll]] for (int t = 0; t < 8; t++) rough += float(abs(d[t]));
+        rough /= 8.0;
+        float much = ok ? inversesqrt(rough * rough + float(base) * 0.3 + float(pb)) : 0.0;
+        [[unroll]] for (int t = 0; t < TAPS; t++) f[id][t] = float(d[t]) * much;
+        f[id][TAPS] = float(base) / 16.0 * much;
+        f[id][TAPS + 1] = 2.0 * much;
+        f[id][TAPS + 2] = ok ? float(int(px[y * width + x]) - base) * much : 0.0;
+#else
+        predict(k, ok ? y : 0, ok ? x : 0);
+        errors(k, ok ? y : 0, ok ? x : 0);
+        float v[N];
+        [[unroll]] for (int t = 0; t < NEAR; t++) v[t] = float(e[t]);
+        v[NEAR] = float(near_); v[NEAR + 1] = float(far_); v[NEAR + 2] = float(root(uint(mu))); v[NEAR + 3] = float(mu >> 6); v[NEAR + 4] = 1.0;
+        float size = 0.0;
+        [[unroll]] for (int t = 0; t < PARTS; t++) size += v[t] * float(scale[k * PARTS + t]) / 4096.0;
+        size = max(size, 0.5);
+        v[PARTS] = ok ? min(float(uint(err[y * width + x])), size * 8.0) : 0.0;
+        [[unroll]] for (int t = 0; t < N; t++) f[id][t] = ok ? v[t] / size : 0.0;
+#endif
+        barrier();
+        for (uint t = 0; t < mine; t++) {
+            uint p = id + t * 128;
+            if (p >= PAIRS) break;
+            uint i = uint(floor((sqrt(8.0 * float(p) + 1.0) - 1.0) / 2.0));
+            if (i * (i + 1) / 2 > p) i--;
+            if ((i + 1) * (i + 2) / 2 <= p) i++;
+            uint j = p - i * (i + 1) / 2;
+            float s = 0.0;
+            for (uint n = 0; n < 128; n++) s += f[n][i] * f[n][j];
+            sum[t] += s;
+        }
+        barrier();
+    }
+    for (uint t = 0; t < mine; t++) { uint p = id + t * 128; if (p < PAIRS) sums[(uint(pa) + gl_WorkGroupID.x) * PAIRS + p] = sum[t]; }
+}
+
+#elif TASK == 7 // the best set of weights for every block
+layout(local_size_x = 64) in;
+shared float cost[64][SETS];
+void main() {
+    int block = pa + int(gl_WorkGroupID.x), by = block / blocks(), bx = block % blocks();
+    if (block >= pb) return;
+    uint id = gl_LocalInvocationIndex;
+    for (int g = 0; g < SETS; g++) cost[id][g] = 0.0;
+    for (int k = 54; k < 64; k += 3) {
+        load(k);
+        int y = by * 32 + oy + int(id >> 3) * 4, x = bx * 32 + ox + int(id & 7) * 4;
+        if (y >= height || x >= width) continue;
+        around(k, y, x);
+        float goal = float(int(px[y * width + x]) - base);
+        for (int g = 0; g < SETS; g++) {
+            int w = (k * SETS + g) * WEIGHTS;
+            float s = float(weight[w + TAPS]) * float(base) / 262144.0 + float(weight[w + TAPS + 1]) / 16.0;
+            [[unroll]] for (int t = 0; t < TAPS; t++) s += float(d[t]) * float(weight[w + t]) / 4096.0;
+            cost[id][g] += log2(abs(goal - s) + 1.0);
+        }
+    }
+    barrier();
+    if (id < SETS) { float s = 0.0; for (int n = 0; n < 64; n++) s += cost[n][id]; cost[0][id] = s; }
+    barrier();
+    if (id == 0) { uint best = 0; for (uint g = 1; g < SETS; g++) if (cost[0][g] < cost[0][best]) best = g; group[block] = best; }
+}
+
+#elif TASK == 9 // how much larger the errors are than expected
+layout(local_size_x = 64) in;
+void main() {
+    load(pass);
+    int y = oy + int(gl_GlobalInvocationID.y) * pa * step_, x = ox + int(gl_GlobalInvocationID.x) * step_;
+    if (y >= height || x >= width) return;
+    predict(pass, y, x);
+    errors(pass, y, x);
+    expect(pass);
+    uint v = uint(err[y * width + x]);
+    uint r = v >= 65535u ? 2048u : min((v << 16) / max(likely >> 4, 1u), 2048u);
+    atomicAdd(count[(pass * CELLS + cell) * 2], r);
+    atomicAdd(count[(pass * CELLS + cell) * 2 + 1], 1);
+}
+#endif

@@ -1,5 +1,5 @@
 """The options: saved as name=value lines, which fotarka-open.exe reads too."""
-import os, shutil, subprocess, tkinter as tk, winreg
+import os, queue, shutil, subprocess, threading, tkinter as tk, winreg
 from tkinter import filedialog, messagebox, ttk
 import style
 
@@ -48,7 +48,7 @@ RUN = r"Software\Microsoft\Windows\CurrentVersion\Run"
 PROGRAMS = "lightroom.exe; lightroomcc.exe; photoshop.exe; bridge.exe; resolve.exe; adobe premiere pro.exe; afterfx.exe; captureone.exe; darktable.exe; dxo photolab.exe; affinity photo 2.exe"
 DEFAULTS = dict(viewer="", program="", quick="0", folder="1", ahead="1", behind="0", view_threads="0", threads="", low="1", space_gb="3",
                 thumbnails="", pack_low="1", skip="1", remember="1", out="", list_size="0", watch="0",
-                drag_out="", cache="beside", explorer_drag="1", startup="0", drag_programs=PROGRAMS, take_jpeg="1", take_other="1", take_video="1", repair="1", smallest="0", smallest_jpeg="0", offer_free="0", free_archive="0", second="", archive_pictures="1", small_close="0", tip="", menu="1", theme="auto", window="", last="")
+                drag_out="", cache="beside", explorer_drag="1", startup="0", drag_programs=PROGRAMS, take_jpeg="1", take_other="1", take_video="1", repair="1", smallest="0", smallest_jpeg="0", gpu="0", offer_free="0", free_archive="0", second="", archive_pictures="1", small_close="0", tip="", menu="1", theme="auto", window="", last="")
 RAWS = (".arw", ".arq", ".sr2", ".srf", ".dng", ".nef", ".nrw", ".cr2", ".cr3", ".crw", ".raf", ".orf", ".rw2",
         ".rwl", ".raw", ".pef", ".srw", ".3fr", ".fff", ".iiq", ".mos", ".mef", ".mrw", ".erf", ".kdc", ".dcr",
         ".k25", ".gpr", ".x3f")
@@ -160,7 +160,22 @@ def load(opener):
     elif values["viewer"] in ("", "off"):
         values["viewer"] = "imageglass"
     values["thumbnails"] = "1" if ours(SERVER, os.path.join(os.path.dirname(opener), "fotarka_thumbs.dll")) else "0"
+    use_card(values)
     return values
+
+
+def use_card(values):
+    """Everything that fka.exe is started for should use the graphics card, or not."""
+    os.environ["FOTARKA_USE_GPU"] = values["gpu"]
+
+
+def card(exe):
+    """The name of the graphics card that fka.exe can use, or nothing."""
+    try:
+        r = subprocess.run([exe, "card"], stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", errors="replace", timeout=30, creationflags=subprocess.CREATE_NO_WINDOW)
+        return r.stdout.strip() if r.returncode == 0 else ""
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
 
 
 def dragger(opener):
@@ -198,6 +213,7 @@ def save(values):
     with open(FILE + ".tmp", "w", encoding="utf-8", newline="\n") as f:
         f.writelines(f"{k}={str(v).strip()}\n" for k, v in out.items())
     os.replace(FILE + ".tmp", FILE)
+    use_card(values)
 
 
 def is_text(path):
@@ -268,6 +284,13 @@ class Options(tk.Toplevel):
             Threads(page, text, self.values[name], self.var(name).set, width=32).pack(anchor="w", padx=20, pady=2)
         self.check(page, "low", "Give way to other programs when opening photos")
         self.check(page, "pack_low", "Give way to other programs when compressing")
+        self.check(page, "gpu", "Use the graphics card for RAW photos", "Many photos are compressed, checked and restored several times faster. They get about as small, at most a few percent larger. "
+                   "The processor still checks every file before it is saved. Versions before 1.12 can't open these files; this one also opens them without a graphics card.")
+        self.card = ttk.Label(page, text="Looking for a graphics card...", style="Grey.TLabel", wraplength=430, justify="left")
+        self.card.pack(anchor="w", padx=20)
+        self.found = queue.Queue()
+        threading.Thread(target=lambda: self.found.put(card(os.path.join(os.path.dirname(opener), "fka.exe"))), daemon=True).start()
+        self.look = self.after(100, self.show_card)
         row = ttk.Frame(page)
         row.pack(fill="x", pady=(10, 0))
         ttk.Label(row, text="Temporary space for opened photos (GB):").pack(side="left")
@@ -339,6 +362,18 @@ class Options(tk.Toplevel):
         ttk.Checkbutton(page, text=text, variable=self.var(name), onvalue="1", offvalue="0").pack(anchor="w", pady=(8, 0))
         if note:
             ttk.Label(page, text=note, style="Grey.TLabel", wraplength=430, justify="left").pack(anchor="w", padx=20)
+
+    def destroy(self):
+        self.after_cancel(self.look)
+        super().destroy()
+
+    def show_card(self):
+        try:
+            name = self.found.get_nowait()
+        except queue.Empty:
+            self.look = self.after(100, self.show_card)
+            return
+        self.card["text"] = f"Yours: {name}" if name else "No graphics card that can do this was found here. The processor does the work, as without this option."
 
     def choice(self, page, name, title, options):
         ttk.Label(page, text=title).pack(anchor="w", pady=(6, 2))

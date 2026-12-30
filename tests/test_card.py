@@ -1,0 +1,179 @@
+"""RAW photos packed by the graphics card (--gpu). Without a card, only what doesn't need one is tested."""
+from common import *
+import random
+
+OLDER = os.environ.get("OLDER")
+KIND = 12
+rnd = random.Random(5)
+join = os.path.join
+src, out, back = (join(WORK, n) for n in ("in", "out", "back"))
+os.makedirs(src)
+
+
+def raw(path, w, h, bits=14, dng=False, big=False, comb=1, dark=False):
+    """An uncompressed RAW photo with made-up pixels: a soft picture with noise, edges and a preview."""
+    top, bank, rows = (1 << bits) - 1, {}, []
+    for y in range(h):  # (rows of the same kind are used again, far enough from each other)
+        key = (y & 1, y // 70 % 2, y // 300, rnd.randrange(8))
+        if key not in bank:
+            row = []
+            for x in range(w):
+                light = (40 + (x // 90 % 2) * 2700 * key[1] + x + key[2] * 600 + (x & 1 ^ y & 1) * 160) * (.02 if dark else 1)
+                row.append(min(top, max(0, int((512 + light + rnd.gauss(0, 1) * (light + 60) ** .5) * top / 16383) // comb * comb)))
+            bank[key] = struct.pack(f"{'>' if big else '<'}{w}H", *row)
+        rows.append(bank[key])
+    data = b"".join(rows)
+    e = ">" if big else "<"
+    small = join(WORK, "small.jpg")
+    noisy(320, 240).save(small, quality=88)
+    jpg = open(small, "rb").read()
+    entry = lambda t, kind, n, v: struct.pack(e + "HHI", t, kind, n) + (v if isinstance(v, bytes) else struct.pack(e + "HH", v, 0) if kind == 3 else struct.pack(e + "I", v))
+    first = 512 + len(jpg)
+    if dng:
+        tags = [entry(254, 4, 1, 0), entry(256, 4, 1, w), entry(257, 4, 1, h), entry(258, 3, 1, 16), entry(259, 3, 1, 1), entry(262, 3, 1, 32803), entry(273, 4, 1, first), entry(277, 3, 1, 1), entry(278, 4, 1, h), entry(279, 4, 1, len(data)),
+                entry(33421, 3, 2, struct.pack(e + "HH", 2, 2)), entry(33422, 1, 4, bytes([0, 1, 1, 2])), entry(50706, 1, 4, bytes([1, 4, 0, 0]))]
+        d = (b"MM\0*" if big else b"II*\0") + struct.pack(e + "I", 8) + struct.pack(e + "H", len(tags)) + b"".join(tags) + bytes(4)
+    else:
+        tags = [entry(a, 4, 1, v) for a, v in ((256, w), (257, h), (259, 1), (262, 32803), (273, first), (279, len(data)))]
+        d = b"II*\0" + struct.pack("<I", 8) + struct.pack("<H", 1) + entry(330, 4, 1, 26) + bytes(4) + struct.pack("<H", len(tags)) + b"".join(tags) + bytes(4)
+    with open(path, "wb") as f:
+        f.write(d.ljust(512, b"\0") + jpg + data + b"the end")
+
+
+raw(join(src, "usual.arw"), 2720, 1502)
+raw(join(src, "dark.arw"), 2400, 1700, dark=True)
+raw(join(src, "sixteen.dng"), 2500, 1666, bits=16, dng=True)
+raw(join(src, "other order.dng"), 2900, 1400, dng=True, big=True)
+raw(join(src, "gaps.dng"), 2048, 2048, bits=16, dng=True, comb=4)
+raw(join(src, "small.arw"), 900, 600)
+names = sorted(os.listdir(src))
+before = {n: sha(join(src, n)) for n in names}
+place = lambda n, folder=None: join(folder or out, "in", n + ".fka")
+kind = lambda p: open(p, "rb").read(56)
+size = lambda n, folder=None: os.path.getsize(place(n, folder))
+
+
+def restored(folder, name, *flags):
+    b = join(WORK, "back " + name)
+    code, lines = fka("unpack", *flags, "-o", b, join(folder, "in"))
+    return code == 0 and {n: sha(join(b, "in", n)) for n in os.listdir(join(b, "in"))} == before
+
+
+# -- without a card everything is as always
+code, plain = fka("pack", "-o", join(WORK, "plain"), src)
+check("without the option, all photos are packed as always", code == 0 and len(os.listdir(join(WORK, "plain", "in"))) == len(names), plain)
+os.environ["FOTARKA_GPU"] = "there is no such card"
+code, lines = fka("pack", "--gpu", "-o", join(WORK, "none"), src)
+check("without a card, --gpu packs them as always, byte for byte", code == 0 and all(sha(place(n, join(WORK, "none"))) == sha(place(n, join(WORK, "plain"))) for n in names), lines)
+check("without a card, fka card says so", fka("card")[0] == 1)
+del os.environ["FOTARKA_GPU"]
+code, card = fka("card")
+if code:
+    print("There is no graphics card that can do this here: the rest is left out.")
+    done()
+print("Graphics card:", card[0][0])
+
+# -- packed by the card, restored by the processor and by the card
+code, lines = fka("pack", "--gpu", "-o", out, src)
+check("the card packs all photos", code == 0 and sum(l[0] == "ok" for l in lines) == len(names), lines)
+mark = {n: kind(place(n)) for n in names}
+usual = {n: kind(place(n, join(WORK, "plain"))) for n in names}
+at = next(i for i in range(56) if mark["usual.arw"][i] == KIND and usual["usual.arw"][i] != KIND)
+check("they are of the new kind, only the very small one is not", {n for n in names if mark[n][at] == KIND} == set(names) - {"small.arw"}, {n: mark[n][at] for n in names})
+check("without the option, no file is of the new kind", all(usual[n][at] != KIND for n in names))
+big = [n for n in names if n != "small.arw"]
+ratio = {n: size(n) / size(n, join(WORK, "plain")) for n in big}
+print("      size compared with the other method:", {n: f"{r:.1%}" for n, r in ratio.items()})
+check("they are about as small as with the other method", max(ratio.values()) < 1.05)
+check("the originals are unchanged", before == {n: sha(join(src, n)) for n in names})
+check("the processor restores them exactly", restored(out, "processor"))
+check("the card restores them exactly", restored(out, "card", "--gpu"))
+check("the check is passed, with the processor and with the card", fka("check", out)[0] == 0 and fka("check", "--gpu", out)[0] == 0)
+os.environ["FOTARKA_NO_AVX2"] = "1"
+check("an older processor restores them exactly", restored(out, "older"))
+check("an older processor checks what the card packs", fka("pack", "--gpu", "-o", join(WORK, "older"), src)[0] == 0 and all(sha(place(n, join(WORK, "older"))) == sha(place(n)) for n in names))
+del os.environ["FOTARKA_NO_AVX2"]
+os.environ["FOTARKA_USE_GPU"] = "1"
+fka("pack", "-o", join(WORK, "window"), src)
+check("the window's way to ask for the card does the same", all(sha(place(n, join(WORK, "window"))) == sha(place(n)) for n in names))
+os.environ["FOTARKA_USE_GPU"] = "0"
+fka("pack", "-o", join(WORK, "window off"), src)
+check("and off is off", all(sha(place(n, join(WORK, "window off"))) == sha(place(n, join(WORK, "plain"))) for n in names))
+del os.environ["FOTARKA_USE_GPU"]
+check("one thread is enough", restored(out, "one thread", "--threads", "1"))
+fka("pack", "--gpu", "--threads", "1", "-o", join(WORK, "one"), src)
+check("the number of threads makes no difference", all(sha(place(n, join(WORK, "one"))) == sha(place(n)) for n in names))
+os.environ["FOTARKA_FREE"] = str(1 << 28)
+fka("pack", "--gpu", "-o", join(WORK, "little"), src)
+check("little free memory makes no difference either", all(sha(place(n, join(WORK, "little"))) == sha(place(n)) for n in names))
+del os.environ["FOTARKA_FREE"]
+check("photos that are done are left out", all(l[0] in ("start", "skip", "begin", "end") for l in fka("pack", "--skip", "--gpu", "-o", out, src)[1]) and all(l[0] in ("start", "skip", "begin", "end") for l in fka("pack", "--skip", "-o", out, src)[1]))
+check("compared with the originals", fka("compare", "-o", out, src)[0] == 0)
+
+# -- everything around it
+for n in ("usual.arw", "other order.dng"):
+    j = join(WORK, "preview.jpg")
+    r = fka("preview", place(n), j)
+    check(f"the preview of {n} is there", r[0] == 0 and Image.open(j).size == (320, 240), r)
+t = join(WORK, "trace")
+fka("watch", place("usual.arw"), t)
+check("the prediction view has something to show", os.path.isfile(t) and os.path.getsize(t) > 1000)
+if OLDER:
+    r = subprocess.run([OLDER, "check", place("usual.arw")], stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8")
+    check("an older version says that it needs a newer one", r.returncode == 1 and "newer version" in r.stdout, r.stdout)
+
+# -- archives: photos in them are packed by the card as well
+a = join(WORK, "archives")
+code, lines = fka("archive", "--gpu", "-o", a, src)
+z = join(a, "in.fka")
+check("an archive of the folder", code == 0 and os.path.isfile(z), lines)
+sizes = {l[3]: int(l[2]) for l in fka("list", z)[1] if l[0] == "file"}
+check("the photos in it are packed by the card", abs(sizes[next(k for k in sizes if k.endswith("usual.arw"))] - size("usual.arw")) < size("usual.arw") * .03, (sizes, size("usual.arw")))
+for flags in ([], ["--gpu"]):
+    b = join(WORK, "archive back" + "".join(flags))
+    check(f"the archive restores exactly {flags}", fka("check", *flags, z)[0] == 0 and fka("unpack", *flags, "-o", b, z)[0] == 0 and {n: sha(join(b, "in", n)) for n in names} == before)
+code, lines = fka("join", join(WORK, "joined.fka"), join(out, "in"))
+code2, _ = fka("same", "--anywhere", join(WORK, "joined.fka"), *(join(src, n) for n in names))
+check("packed photos go into an archive", code == 0 and code2 == 0, lines)
+shutil.copy(join(src, "dark.arw"), join(WORK, "one more.arw"))
+code, lines = fka("add", "--gpu", z, join(WORK, "one more.arw"))
+check("photos are added to an archive", code == 0 and fka("check", z)[0] == 0, lines)
+
+# -- damage
+p = join(WORK, "hurt.arw.fka")
+whole = open(place("usual.arw"), "rb").read()
+bad = bytearray(whole)
+bad[len(bad) // 2:len(bad) // 2 + 300] = bytes(300)
+open(p, "wb").write(bad)
+code, lines = fka("unpack", "-o", join(WORK, "healed"), p)
+check("damage is put right with the repair data", code == 0 and sha(join(WORK, "healed", "hurt.arw")) == before["usual.arw"], lines)
+fka("pack", "--gpu", "--no-repair", "-o", join(WORK, "bare"), join(src, "usual.arw"))
+bare = open(join(WORK, "bare", "usual.arw.fka"), "rb").read()
+wrong = []
+for flags in ([], ["--gpu"]):
+    many = join(WORK, "hurt" + "".join(flags))
+    os.makedirs(many)
+    for k in range(40):
+        bad = bytearray(bare)
+        i = rnd.randrange(400 if k % 2 else 60, 200_000 if k % 2 else len(bad))
+        if k % 5 == 4:
+            del bad[i:]
+        else:
+            bad[i] ^= 1 << rnd.randrange(8)
+        open(join(many, f"{k}.arw.fka"), "wb").write(bad)
+    code, lines = fka("check", *flags, many)
+    good = [l for l in lines if l[0] == "ok"]
+    wrong.append((len(good), sum(l[0] in ("fail", "mend") for l in lines), [l for l in lines if "Unexpected" in " ".join(l)]))
+check("damage without repair data is always found, and nothing breaks", all(g == 0 and b == 40 and not u for g, b, u in wrong), wrong)
+
+# -- the option in the window
+sys.path.insert(0, SOURCE)
+import options
+v = dict(options.DEFAULTS)
+check("the option is off by default", v["gpu"] == "0")
+options.save({**v, "gpu": "1"})
+check("the window tells the engine", os.environ["FOTARKA_USE_GPU"] == "1" and options.load("")["gpu"] == "1")
+options.save(v)
+check("and tells it again when it is off", os.environ["FOTARKA_USE_GPU"] == "0")
+check("the window knows the name of the card", options.card(EXE) == card[0][0])
+done()

@@ -7,6 +7,8 @@ pub mod repair;
 pub mod settings;
 pub mod pool;
 pub mod watch;
+pub mod waves;
+pub mod gpu;
 pub mod fast;
 pub mod lanes;
 pub mod jpeg;

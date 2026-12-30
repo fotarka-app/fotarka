@@ -84,6 +84,27 @@ Measured in December 2026 with version 1.6.0. Every number is the average size l
 - Not compared here: the RAW photos of other brands, because no samples could be had for this measurement.
 
 
+## With the graphics card
+
+Measured in December 2026 with version 1.12.0, a Ryzen 7 7840HS with 16 threads and an NVIDIA GeForce RTX 5070 Laptop. All times are for the whole batch with repair data, and every file was compared with its original.
+
+| | 27 photos of 100 MP, Hasselblad 3FR (5.7 GB) | 30 photos of 24 MP, Sony ARW (1.4 GB) |
+|---|---|---|
+| Pack, processor only | 83 s | 19.3 s |
+| Pack, GeForce RTX 5070 Laptop | **14.4 s** (5.8 times as fast) | **4.4 s** (4.4 times as fast) |
+| Pack, Radeon 780M, part of the processor | 47 s | 12.1 s |
+| Restore the usual files, processor only | 48 s | 10.7 s |
+| Restore the new files, processor only | 14.3 s | 4.2 s |
+| Restore the new files, GeForce RTX 5070 Laptop | **6.3 s** (7.6 times as fast) | **1.9 s** (5.6 times as fast) |
+| Size left, processor | 51.1% | 48.8% |
+| Size left, graphics card | 51.6% | 48.6% |
+
+- "Restore" is the check, which restores everything in memory: how fast a disk writes makes no difference here.
+- Restoring is faster on every computer, because the new method also suits the processor better. "Restore the new files, processor only" shows that: the card has no part in it.
+- The Hasselblad photos are nine photos of one person, three times each. The Sony photos are generated files, not real ones.
+- One photo of 100 MP takes 1.2 seconds instead of 3.6. With one photo of 24 MP there is no difference.
+- The card needs about 1.4 GB of its own memory, and Fotarka up to 5 GB of the computer's with photos of 100 MP. If less is free, it works on fewer at once.
+
 ## New in version 1.6.0
 
 | Files | Before | Version 1.6.0 |
