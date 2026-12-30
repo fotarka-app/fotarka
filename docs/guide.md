@@ -1,6 +1,6 @@
 # Fotarka guide
 
-[Compress and restore](#compress-and-restore) · [Whole folders in one file](#whole-folders-in-one-file) · [Look at packed photos](#look-at-packed-photos) · [Use them in other programs](#use-them-in-other-programs) · [Lightroom Classic](#lightroom-classic) ·
+[Compress and restore](#compress-and-restore) · [Whole folders in one file](#whole-folders-in-one-file) · [Search all archives](#search-all-archives) · [Look at packed photos](#look-at-packed-photos) · [Use them in other programs](#use-them-in-other-programs) · [Lightroom Classic](#lightroom-classic) ·
 [Keep the archive healthy](#keep-the-archive-healthy) · [Backup to a server or drive](#backup-to-a-server-or-drive) · [Free up space](#free-up-space) · [Scheduled work](#scheduled-work) · [See what you save](#see-what-you-save) ·
 [Command line](#command-line) · [Options](#options) · [Several versions](#several-versions) · [Speed](#speed) · [Where things are kept](#where-things-are-kept) · [Coming from ARW Packer](#coming-from-arw-packer)
 
@@ -51,6 +51,7 @@ Some folders are only of use as a whole. A project archive of DaVinci Resolve, f
 - **It is checked twice:** every compressed file is restored and compared while the archive is made, and the finished archive is read again from the disk. The original folder is never changed or deleted.
 - The folder must stand still. If a file changes while the archive is made, Fotarka stops and tells you. Close Resolve first.
 - Double-click the archive, or use **Tools > Open an archive of a folder**, to see what is in it. You can restore everything, or only some files or folders.
+- **See the photos:** small pictures stand in the list, and the chosen photo is shown large beside it. Drag the line between them to make it larger. Nothing is restored on the disk for this. Videos have no picture. Untick **Pictures** to turn it off.
 - **Compare the sizes:** click a heading to sort by name, size, size in the archive, or how much is left; click again for the other direction. The bars show the size of each file and what is left of it. The map below shows all files at once: the larger the block, the larger the original, and the bright part is what is left. Click a block to find the file in the list.
 - **Drag files out:** drag files or folders from the list to Explorer or another program. When you let go, they are restored in a temporary folder and then handed over, so the other program waits a moment for large files. **Stop** ends it.
 - **Open a file:** double-click it. A temporary copy opens in its usual program. What you change in that copy stays there: to keep it, add the file to the archive again.
@@ -58,6 +59,7 @@ Some folders are only of use as a whole. A project archive of DaVinci Resolve, f
 - **From a few chosen files:** choose photos or videos in Explorer, right-click and choose **Fotarka > Put in one archive**. For files of any other kind too, use **Tools > Put chosen files in one archive**. They are packed into one new archive, and stay where they are.
 - **From single `.fka` files:** choose them in Explorer, right-click and choose **Fotarka > Put in one archive**, or use **Tools > Put chosen files in one archive**. In the archive, `photo.jpg.fka` is `photo.jpg`, and that is what you get back. Nothing is packed again, so it is quick, and the archive is about as large as the single files together. Each file is restored and compared first: if one is damaged beyond repair, it is named and no archive is made. The single files stay where they are. When you archive a folder or add files that are `.fka` files, Fotarka asks whether they go in as the originals too.
 - **Add files later:** open the archive and drop files or folders on its window, or click **Add files...** or **Add a folder...**. If a folder in the list is chosen, you can put them in there. If a name is there already, you choose: replace it, or leave it.
+- **Add from Explorer:** right-click files or a folder, choose **Fotarka > Add to an archive**, and pick the archive. You are asked once more before it changes. In the window it is **Tools > Put chosen files in an archive that you have**.
 - **Delete parts:** choose files or folders in the list and press <kbd>Delete</kbd>. Their space is free again.
 - **A change can't hurt the archive:** the changed archive is written next to the old one and checked. Only then it takes its place, and the archive from before goes to the Recycle Bin. Without a Recycle Bin, such as on a server, you are asked whether to keep it. This needs room for a second copy, and you can stop at any time.
 - Check, repair and the backup work as for other `.fka` files. If an archive is damaged beyond repair, all files that are still good are restored in a folder with "(incomplete)" in its name.
@@ -66,6 +68,15 @@ Some folders are only of use as a whole. A project archive of DaVinci Resolve, f
 Links to other places are refused, because what they lead to would be missing. Extra data streams of Windows, such as the mark on downloaded files, and permissions are not kept.
 This was tested with folders that are built like a Resolve archive, not yet in Resolve itself: before you delete a project, restore its archive once and open it there.
 Versions before 1.6 can't open these archives.
+
+## Search all archives
+
+**Tools > Search all archives** finds a file in every archive that Fotarka knows, also when its drive is not connected.
+
+- Type parts of a name, a folder or an archive, in any order, or a date such as `2026-12`. The date is when the file was last changed, which for photos is mostly the day they were taken.
+- Click a result to see where its archive is, and double-click it to open the archive at that file. Results from archives that can't be reached are grey.
+- Fotarka knows every archive that you make or open in its windows. For others, use **Known archives > Find archives in a folder**. That window can also forget one.
+- The lists of names, dates and checksums are kept with the settings on this computer. Nothing is sent anywhere.
 
 ## Look at packed photos
 
@@ -142,7 +153,9 @@ It doesn't start by itself. One backup is not enough for things you can't replac
 **Tools > Free up space** tests that every original is packed and restores exactly, then asks, and moves the originals to the Recycle Bin. The space is free when you empty it.
 
 - Originals that look damaged are named first.
+- **A second copy first:** choose a folder at "Copy to" when you make an archive, best on another drive or a server. The archive is copied there, read back and compared. When you free up space, the originals only go if that copy is there and the same. If it can't be made, all originals stay.
 - **After making an archive** of a folder or of chosen files, click **Free up space...** in that window. The whole archive is restored from the disk and compared with your originals first. Then you are asked, and they go to the Recycle Bin. A folder goes only as a whole: if anything in it is new or was changed, all of it stays. To be asked every time, turn it on in the window, or for all archives in the options. It is off at first.
+- **Tools > Find files that are already archived** looks through a folder for files that are in one of your archives, under any name. Files are compared by their contents, and a single `.fka` counts as its original. Before anything goes to the Recycle Bin, the archive restores those files as a test, and you are asked. Files in archives that can't be reached stay.
 - Drives without a Recycle Bin, such as network drives and memory cards, are left alone.
 - Lightroom shows photos as missing when their originals are gone. For photos in a catalog, use the plug-in instead.
 
@@ -185,6 +198,7 @@ fka archive -o E:\Archive "D:\My film.dra"    # a whole folder in one file
 fka list "E:\Archive\My film.dra.fka"        # what is in it
 fka unpack --only "project.drp" "E:\Archive\My film.dra.fka"   # restores one file from it
 fka join E:\Trip.fka D:\Photos\Trip           # one archive from single .fka files (or a list of files), as the originals
+fka same --anywhere "E:\Archive\My film.dra.fka" D:\Inbox\a.jpg   # the same, wherever it is in the archive
 fka same "E:\Archive\My film.dra.fka" "D:\My film.dra"   # are the originals in it as they are now, and does all of it restore?
 fka archive --convert D:\Photos\Trip          # the same for a whole folder, also with other files
 fka add "E:\Archive\My film.dra.fka" D:\Music --into MediaFiles   # puts more in it: --replace or --leave says what to do with names that are there

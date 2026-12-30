@@ -173,7 +173,7 @@ class First(tk.Toplevel):
 class Tip(tk.Toplevel):
     """Shows once where Fotarka is in Explorer: a drawing of the right-click menu of a folder."""
     MENU = ("Open", "Fotarka", "Give access to", "Properties")
-    CHOICES = ("Compress the photos and videos in it", "Archive in one file", "Check the .fka files in it")  # as in menu.rs
+    CHOICES = ("Compress the photos and videos in it", "Archive in one file", "Add to an archive", "Check the .fka files in it")  # as in menu.rs
 
     def __init__(self, root, here):
         super().__init__(root)
@@ -219,7 +219,7 @@ class Tip(tk.Toplevel):
         self.menu(x, y, wide, high, self.MENU, 1, True)
         self.menu(x + wide - u(2), y + high, more, high, self.CHOICES, None, False)
         c.create_rectangle(x + u(2), y + high + u(1), x + wide - u(4), y + 2 * high + u(5), outline="#e5383b", width=max(2, u(2)))
-        c.configure(width=x + wide + more + u(4), height=y + len(self.MENU) * high + u(12))
+        c.configure(width=x + wide + more + u(4), height=y + max(len(self.MENU), 1 + len(self.CHOICES)) * high + u(12))
 
     def menu(self, x, y, wide, high, texts, chosen, first):
         c, C, u = self.picture, style.C, self.row

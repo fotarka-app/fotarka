@@ -1,15 +1,15 @@
 """Fotarka: a window for fka.exe."""
-import glob, io, json, os, queue, re, subprocess, sys, tempfile, threading, time, tkinter as tk, traceback
+import glob, json, os, queue, re, subprocess, sys, tempfile, threading, time, tkinter as tk, traceback
 from tkinter import filedialog, messagebox, ttk
-from PIL import Image, ImageOps, ImageTk
-import access, backup, dnd, first, folders, jobs, options, plugin, sizes, small, style, survey, tools, versions, watch
+from PIL import Image, ImageTk
+import access, backup, dnd, first, folders, jobs, options, pictures, plugin, search, sizes, small, style, survey, tools, versions, watch
 
 HERE = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
 EXE = os.path.join(HERE, "fka.exe")
 DRAGGER = os.path.join(HERE, "fotarka-drag.exe")
 OPENER = os.path.join(HERE, "fotarka-open.exe")
 HIDE = subprocess.CREATE_NO_WINDOW
-TITLE = "Fotarka 1.10.0"
+TITLE = "Fotarka 1.11.0"
 PHOTOS = (*options.RAWS, *options.KINDS["take_jpeg"], *options.KINDS["take_other"])
 VIDEOS = options.KINDS["take_video"]
 DOWNLOADS = "https://github.com/fotarka-app/fotarka/releases/latest"
@@ -51,14 +51,7 @@ def preview(path):
             raise ValueError(r.stderr.strip() or "This photo can't be shown.")
         with open(tmp, "rb") as f:
             data = f.read()
-        try:
-            image = ImageOps.exif_transpose(Image.open(io.BytesIO(data)))
-            image.load()
-            if image.mode.startswith("I"):  # 16 bits of grey
-                image = image.convert("I").point(lambda v: v / 256).convert("L")
-            return image if image.mode in ("L", "RGB", "RGBA") else image.convert("RGBA" if "transparency" in image.info or image.mode in ("LA", "PA") else "RGB")
-        except Exception:  # a damaged picture can raise nearly anything
-            raise ValueError("This picture can't be shown here. Compressing and restoring still work.") from None
+        return pictures.decode(data)
     finally:
         os.unlink(tmp)
 
@@ -152,7 +145,8 @@ class App:
         self.pause_button.pack(side="right", padx=(0, 6))
         more = ttk.Menubutton(bar, text="Tools")
         menu = tk.Menu(more, tearoff=False)
-        for item in (("Archive a whole folder...", self.archive), ("Put chosen files in one archive...", self.join), ("Open an archive of a folder...", self.open_archive), None,
+        for item in (("Archive a whole folder...", self.archive), ("Put chosen files in one archive...", self.join), ("Put chosen files in an archive that you have...", self.join_known), ("Open an archive of a folder...", self.open_archive), None,
+                             ("Search all archives...", lambda: search.Search(root, EXE, self.set)), ("Known archives...", lambda: search.Known(root, EXE, self.set)), ("Find files that are already archived...", lambda: search.Twice(root, EXE, self.set)), None,
                              ("Free up space: remove packed originals...", lambda: self.begin("compare")), ("Backup to a server or drive...", lambda: backup.Backups(root, EXE)), ("Cache manager...", lambda: tools.Cache(root, EXE)), None,
                              ("What isn't packed yet...", self.overview),
                              ("Estimate the savings...", self.estimate), ("Statistics...", lambda: tools.Statistics(root)), ("Test with your own photos...", self.trial), None,
@@ -271,6 +265,12 @@ class App:
         paths = paths or self.chosen("pack") + self.chosen("unpack") or list(self.items)
         paths = paths or [os.path.normpath(p) for p in filedialog.askopenfilenames(parent=self.root, title="Put these files in one archive", initialdir=self.last_folder())]
         return folders.Join(self.root, EXE, self.set, paths, self.where()) if paths else None
+
+    def join_known(self, paths=None):
+        """The same, in an archive that is there already."""
+        paths = paths or self.chosen("pack") + self.chosen("unpack") or list(self.items)
+        paths = paths or [os.path.normpath(p) for p in filedialog.askopenfilenames(parent=self.root, title="Add these files to an archive", initialdir=self.last_folder())]
+        return search.Known(self.root, EXE, self.set, paths) if paths else None
 
     def open_archive(self):
         path = filedialog.askopenfilename(parent=self.root, title="Open an archive of a folder", filetypes=[("Archives of folders", "*.fka")], initialdir=self.last_folder())
@@ -511,6 +511,7 @@ class App:
                 m.add_command(label=text + (f" ({n})" if n > 1 else ""), command=lambda mode=mode: self.begin(mode), state="normal" if free else "disabled")
         if n := len(self.chosen("pack") + self.chosen("unpack")):
             m.add_command(label="Put in one archive..." + (f" ({n})" if n > 1 else ""), command=self.join, state="normal" if free else "disabled")
+            m.add_command(label="Add to an archive..." + (f" ({n})" if n > 1 else ""), command=self.join_known, state="normal" if free else "disabled")
         m.add_separator()
         m.add_command(label="Show in Explorer", command=lambda: subprocess.Popen(f'explorer.exe /select,"{path}"'))
         m.add_command(label="Copy the path", command=lambda: (self.root.clipboard_clear(), self.root.clipboard_append("\n".join(p for p, i in self.items.items() if i[0] in self.tree.selection()))))
@@ -1580,6 +1581,12 @@ def begin(args):
         if args[1] == "join":
             if paths := [p for p in paths if os.path.isfile(p)]:
                 app.join(paths)
+            small.alone(app)
+            root.mainloop()
+            return
+        if args[1] == "add":
+            if paths:
+                app.join_known(paths)
             small.alone(app)
             root.mainloop()
             return

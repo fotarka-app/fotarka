@@ -171,4 +171,34 @@ write(bad, d)
 code, yes, no, last = same(bad, plain_)
 check("one wrong bit in the archive: nothing may go, though it can be repaired", code == 1 and last[0] == "fail" and "damaged" in last[2] and not yes, (yes, no, last))
 check("nothing was changed by looking", (tree(top), sha(one), sha(file)) == state)
+
+# -- the same by contents, wherever they are; and what the window asks for
+def anywhere(*a):
+    code, said = fka("same", "--anywhere", *a)
+    return code, {l[1] for l in said if l[0] == "same"}, {l[1]: l[2] for l in said if l[0] == "stay"}, (words(said, "ok") + words(said, "keep") + words(said, "fail"))[-1]
+
+
+p = os.path.join(box, "Plain.fka")
+far = os.path.join(WORK, "far", "other name.jpg")
+os.makedirs(os.path.dirname(far))
+shutil.copy2(os.path.join(plain_, "x.jpg"), far)
+code, yes, no, last = anywhere(p, far, os.path.join(plain_, "y.txt"))
+check("under another name in another folder: in the archive", last[0] == "ok" and yes == {far, os.path.join(plain_, "y.txt")} and not no, (yes, no, last))
+fka("pack", far)
+code, yes, no, last = anywhere(p, far + ".fka", os.path.join(WORK, "new", "none.txt"), one)
+check("a single .fka counts as its original; others stay", yes == {far + ".fka"} and len(no) == 2 and last[0] == "keep", (yes, no, last))
+code, yes, no, last = anywhere(bad, far)
+check("a damaged archive proves nothing", last[0] in ("ok", "fail") and (last[0] == "fail") == (not yes), (yes, no, last))
+raw = open(p, "rb").read()
+at = next(int(k) for k in (len(raw) // 5,))
+index = [l.split("\t", 5) for l in subprocess.run([EXE, "index", p], capture_output=True, encoding="utf-8").stdout.splitlines()]
+check("index: checksums and dates of the originals", all(sha(os.path.join(plain_, e[5])) == e[4] and int(os.stat(os.path.join(plain_, e[5])).st_mtime) == int(e[3]) for e in index if e[0] == "file" and e[5] != "y.txt") and len(index) == 5, index)
+r_ = subprocess.run([EXE, "pictures", p], input=b"x.jpg\ny.txt\nnone.jpg\n", capture_output=True).stdout
+got_ = {}
+while r_:
+    head, _, r_ = r_.partition(b"\n")
+    n, name = head.split(b"\t")
+    got_[name] = r_[:max(0, int(n))]
+    r_ = r_[max(0, int(n)):]
+check("pictures: those that were asked for", got_[b"x.jpg"] == open(os.path.join(plain_, "x.jpg"), "rb").read() and got_[b"none.jpg"] == b"" and set(got_) == {b"x.jpg", b"y.txt", b"none.jpg"}, {k: len(v) for k, v in got_.items()})
 done()

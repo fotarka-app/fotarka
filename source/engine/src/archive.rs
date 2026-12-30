@@ -740,6 +740,45 @@ pub fn covers(t: &Tables, path: &Path, files: &[PathBuf], convert: bool, step: &
     Ok(good)
 }
 
+/// Are these files in the archive, anywhere and under any name? Those that are there are restored from the disk now, to prove it.
+/// A single .fka counts as what it was made of. `tell` hears of each: None if the archive gives it back bit for bit, or why it must stay.
+pub fn holds(t: &Tables, path: &Path, files: &[PathBuf], step: &dyn Fn(u64, u64) -> bool, tell: &mut dyn FnMut(&Path, Option<&str>)) -> Result<u64, String> {
+    let mut z = Healed::open(path).map_err(|e| format!("Can't read {}: {e}", path.display()))?;
+    let n = z.size();
+    let all = list(t, &mut z, n)?;
+    let known: HashMap<([u8; 32], u64), &Entry> = all.iter().filter(|e| e.kind != FOLDER).map(|e| ((e.hash, e.size), e)).collect();
+    let whole = files.iter().filter_map(|f| fs::metadata(f).ok()).map(|m| m.len()).sum::<u64>();
+    let (mut read, mut good, mut found, mut only) = (0, 0, Vec::new(), std::collections::BTreeMap::new());
+    for f in files {
+        if stopped() || !step(read, whole * 2) { return Err(STOPPED.into()) }
+        let len = fs::symlink_metadata(f).ok().filter(|m| m.is_file()).map(|m| m.len());
+        let single = || { let mut b = Vec::new(); File::open(f).ok()?.take(400).read_to_end(&mut b).ok()?; format::info(&b, len?).ok().filter(|i| i.kind != Kind::Archive).map(|i| (i.hash, i.size)) };
+        let key = if is_packed(f) { single() } else { None }.or_else(|| Some((checksum(f).ok()?, len?)));
+        if stopped() { return Err(STOPPED.into()) }
+        read += len.unwrap_or(0);
+        let e = key.and_then(|k| known.get(&k));
+        if let Some(e) = e { only.insert(e.path.clone(), e.path()); }
+        found.push((f, e));
+    }
+    if !only.is_empty() {
+        let only: Vec<PathBuf> = only.into_values().collect();
+        let size = all.iter().map(|e| e.size).sum::<u64>().max(1);
+        let d = unpack(t, path, None, &only, &|n| step(whole + (n.min(size) as u128 * whole as u128 / size as u128) as u64, whole * 2))?;
+        if !d.lost.is_empty() || d.healed { return Err("This archive is damaged. Your files stay where they are. Repair the archive first.".into()) }
+    }
+    for (f, e) in found { tell(f, if e.is_none() { Some("it is not in the archive as it is now") } else { None }); good += e.map_or(0, |e| e.size) }
+    Ok(good)
+}
+
+/// The picture that shows what this file in an archive looks like: what the camera put in it, or the file itself.
+pub fn picture(t: &Tables, z: &mut Healed, e: &Entry) -> Result<Vec<u8>, String> {
+    if e.kind == FOLDER || e.size > 1 << 30 || e.len > 1 << 30 { return Err("This file is too large to be shown here.".into()) }
+    let mut d = vec![0; e.len as usize];
+    z.seek(SeekFrom::Start(e.at)).and_then(|_| z.read_exact(&mut d)).map_err(|_| DAMAGED)?;
+    // A single .fka that is in the archive as it is shows its photo too.
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| format::preview(t, &d, e.len))).unwrap_or(Err(DAMAGED.into()))
+}
+
 fn time(v: u64) -> SystemTime {
     const BASE: u64 = 116_444_736_000_000_000;
     let part = |n: u64| Duration::new(n / 10_000_000, (n % 10_000_000) as u32 * 100);
@@ -818,8 +857,11 @@ pub fn unpack(t: &Tables, path: &Path, to: Option<&Path>, only: &[PathBuf], step
     let all = match list(t, &mut z, n) { Ok(l) => l, Err(e) => { if !z.heal() { return Err(e) } healed = true; let n = z.size(); list(t, &mut z, n)? } };
     let lower = |p: &Path| p.to_string_lossy().to_lowercase();
     let wanted: Vec<String> = only.iter().map(|p| lower(p)).collect();
-    let chosen: Vec<&Entry> = all.iter().filter(|e| wanted.is_empty() || { let p = lower(&e.path()); wanted.iter().any(|w| p == *w || p.strip_prefix(w.as_str()).is_some_and(|r| r.starts_with('\\'))) }).collect();
-    if let Some(w) = wanted.iter().zip(only).find(|w| !all.iter().any(|e| lower(&e.path()) == *w.0)) { return Err(format!("{} is not in this archive.", w.1.display())) }
+    // The path itself, or a folder that it is in.
+    let names: std::collections::HashSet<&str> = wanted.iter().map(|w| w.as_str()).collect();
+    let chosen: Vec<&Entry> = all.iter().filter(|e| wanted.is_empty() || { let p = lower(&e.path()); names.contains(p.as_str()) || p.match_indices('\\').any(|(k, _)| names.contains(&p[..k])) }).collect();
+    let there: std::collections::HashSet<String> = if only.is_empty() { Default::default() } else { all.iter().map(|e| lower(&e.path())).collect() };
+    if let Some(w) = wanted.iter().zip(only).find(|w| !there.contains(w.0)) { return Err(format!("{} is not in this archive.", w.1.display())) }
     let total: u64 = chosen.iter().map(|e| e.size).sum();
     let write = |e: std::io::Error| format!("Can't write: {e}");
     if let Some(to) = to {

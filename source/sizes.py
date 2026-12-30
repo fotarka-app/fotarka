@@ -45,7 +45,9 @@ def drawn(icon, side, back):
 
 class Icons:
     """One picture for every kind of file. Only the ending counts: the file itself is not looked at."""
-    def __init__(self, window, side=16):
+    def __init__(self, window, side=16, room=None):
+        """`room`: the width and height that they take, if other pictures stand among them."""
+        self.room = room
         self.window, self.side, self.known, self.back = window, side, {}, None
 
     def of(self, name, folder=False):
@@ -66,8 +68,8 @@ class Icons:
             image = drawn(i.icon, self.side, back)
             if not image:
                 return ""
-            wide = Image.new("RGB", (self.side + 4, self.side), back)  # some room before the name
-            wide.paste(image)
+            wide = Image.new("RGB", self.room or (self.side + 4, self.side), back)  # some room before the name
+            wide.paste(image, ((self.room[0] - 6 - self.side) // 2, (self.room[1] - self.side) // 2) if self.room else (0, 0))
             return ImageTk.PhotoImage(wide, master=self.window)
         finally:
             user.DestroyIcon(i.icon)

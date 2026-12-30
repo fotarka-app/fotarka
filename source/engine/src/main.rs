@@ -10,7 +10,7 @@ use std::time::Instant;
 /// A line for whoever listens. If the window is gone, the work must end properly, not with a crash that leaves half a file.
 macro_rules! say { ($($a:tt)*) => {{ let _ = writeln!(std::io::stdout(), $($a)*); }} }
 
-const HELP: &str = "Fotarka 1.10.0 - packs photos and videos without losing anything
+const HELP: &str = "Fotarka 1.11.0 - packs photos and videos without losing anything
 
   fka pack    [-o folder] photos or folders...   makes photo.arw.fka files
   fka unpack  [-o folder] files or folders...    restores the exact files
@@ -39,6 +39,7 @@ Options:  --threads N  processor threads to use in all (0 = all of this computer
           --smallest-jpeg   JPEG photos: 5 to 7% smaller, but about 10 times slower; versions before 1.6 can't open them
           --only PATH  unpack: only this file or folder of an archive (can be given more than once)
           --convert    archive, add, same: .fka files go in as the files they were made of, as with join
+          --anywhere   same: the files may be anywhere in the archive, under any name
           --into PATH  add: the folder in the archive where they go
           --replace    add: new files take the place of those with the same name
           --leave      add: files that are in the archive already are left out
@@ -164,6 +165,47 @@ fn covers(t: &Tables, source: &Path, files: &[PathBuf]) -> Result<(usize, usize,
     if stay > 0 { return Err(format!("{KEEP}{stay} of these files are not in the archive as they are now")) }
     Ok((good as usize, fs::metadata(source).map_or(0, |m| m.len() as usize), source.to_path_buf()))
 }
+/// The same for files that may be anywhere in the archive.
+fn holds(t: &Tables, source: &Path, files: &[PathBuf]) -> Result<(usize, usize, PathBuf), String> {
+    let step = |done: u64, of: u64| { say!("part\t{}\t{done}\t{of}", source.display()); !STOP.load(SeqCst) };
+    let mut stay = 0;
+    let good = archive::holds(t, source, files, &step, &mut |p, why| match why { None => say!("same\t{}", p.display()), Some(w) => { stay += 1; say!("stay\t{}\t{w}", p.display()) } })?;
+    if stay > 0 { return Err(format!("{KEEP}{stay} of these files are not in the archive as they are now")) }
+    Ok((good as usize, fs::metadata(source).map_or(0, |m| m.len() as usize), source.to_path_buf()))
+}
+
+fn contents(t: &Tables, p: &Path) -> Result<(repair::Healed, Vec<archive::Entry>), String> {
+    let mut z = repair::Healed::open(p).map_err(|e| format!("Can't read this file: {e}"))?;
+    let n = z.size();
+    let all = archive::list(t, &mut z, n).or_else(|e| if z.heal() { let n = z.size(); archive::list(t, &mut z, n) } else { Err(e) })?;
+    Ok((z, all))
+}
+
+/// For the window: reads paths, one per line, and gives the picture of each: its size, a tab, the path, and then the picture. -1: there is none.
+/// Several are made at once, so they don't come in order.
+fn pictures(t: &Tables, p: &Path) -> Result<(), String> {
+    let (z, all) = contents(t, p)?;
+    let z = std::sync::Mutex::new(z);
+    let known: std::collections::HashMap<String, archive::Entry> = all.into_iter().map(|e| (e.path().display().to_string(), e)).collect();
+    std::panic::set_hook(Box::new(|_| {}));
+    let output = std::sync::Mutex::new(std::io::stdout());
+    let healed = std::sync::Once::new();
+    std::thread::scope(|s| for _ in 0..3 {
+        s.spawn(|| loop {
+            let mut name = String::new();
+            if std::io::stdin().read_line(&mut name).unwrap_or(0) == 0 { break }
+            let name = name.trim_end_matches(['\n', '\r']).to_string();
+            let make = || { let mut z = z.lock().unwrap().again().map_err(|e| e.to_string())?; archive::picture(t, &mut z, known.get(&name).ok_or("It is not in the archive.")?) };
+            let mut r = make();
+            if r.as_ref().is_err_and(|e| e.contains("damaged")) { healed.call_once(|| { z.lock().unwrap().heal(); }); r = make() }
+            let mut o = output.lock().unwrap();
+            let done = match &r { Ok(d) => writeln!(o, "{}\t{name}", d.len()).and_then(|_| o.write_all(d)), Err(_) => writeln!(o, "-1\t{name}") }.and_then(|_| o.flush());
+            if done.is_err() { break }
+        });
+    });
+    Ok(())
+}
+
 fn change_folder(t: &Tables, source: &Path, what: &archive::Change) -> Result<(usize, usize, PathBuf), String> {
     let no = |e: std::io::Error| format!("Can't read this file: {e}");
     let state = || fs::metadata(source).and_then(|m| Ok((m.len(), m.modified()?)));
@@ -784,11 +826,27 @@ fn main() {
     if mode == "list" && args.len() == 2 {
         // What is in an archive: folder or file, its size, what it takes, and its path.
         let p = Path::new(&args[1]);
-        let r = repair::Healed::open(p).map_err(|e| format!("Can't read this file: {e}")).and_then(|mut z| { let n = z.size(); archive::list(&t, &mut z, n).or_else(|e| if z.heal() { let n = z.size(); archive::list(&t, &mut z, n) } else { Err(e) }) });
-        match r {
-            Ok(all) => for e in &all { say!("{}\t{}\t{}\t{}", if e.is_folder() { "folder" } else { "file" }, e.size, e.len, e.path().display()) },
+        match contents(&t, p) {
+            Ok((_, all)) => for e in &all { say!("{}\t{}\t{}\t{}", if e.is_folder() { "folder" } else { "file" }, e.size, e.len, e.path().display()) },
             Err(e) => { eprintln!("{e}"); std::process::exit(1) }
         }
+        return;
+    }
+    if mode == "index" && args.len() == 2 {
+        // For the window. As list, with the date (seconds since 1970) and the checksum of the original before the path.
+        match contents(&t, Path::new(&args[1])) {
+            Ok((_, all)) => for e in &all {
+                let hash: String = e.hash.iter().map(|b| format!("{b:02x}")).collect();
+                say!("{}\t{}\t{}\t{}\t{hash}\t{}", if e.is_folder() { "folder" } else { "file" }, e.size, e.len, (e.modified / 10_000_000) as i64 - 11_644_473_600, e.path().display())
+            },
+            Err(e) => { eprintln!("{e}"); std::process::exit(1) }
+        }
+        return;
+    }
+    if mode == "pictures" && args.len() == 2 {
+        low_priority();
+        pool::set_limit((pool::processors() / 2).max(1));
+        if let Err(e) = pictures(&t, Path::new(&args[1])) { eprintln!("{e}"); std::process::exit(1) }
         return;
     }
     if !["same", "join", "add", "remove", "archive", "pack", "unpack", "check", "cache", "repair", "protect", "compare", "estimate", "uncache", "camera"].contains(&mode.as_str()) || args.len() < 2 {
@@ -804,7 +862,7 @@ fn main() {
     pool::set_limit(0);
     let mut i = 1;
     let mut only = Vec::new();
-    let (mut into, mut files, mut replace) = (PathBuf::new(), Vec::new(), None);
+    let (mut into, mut files, mut replace, mut anywhere) = (PathBuf::new(), Vec::new(), None, false);
     while i < args.len() {
         if args[i] == if mode == "cache" { "--cache" } else { "-o" } && i + 1 < args.len() {
             folder = Some(PathBuf::from(&args[i + 1]));
@@ -835,6 +893,8 @@ fn main() {
             fotarka::video::SMALLEST.store(true, SeqCst);
         } else if args[i] == "--smallest-jpeg" {
             fotarka::jpeg::SMALLEST.store(true, SeqCst);
+        } else if args[i] == "--anywhere" {
+            anywhere = true;
         } else if args[i] == "--convert" {
             CONVERT.store(true, SeqCst);
         } else if args[i] == "--bin" {
@@ -944,6 +1004,7 @@ fn main() {
                 say!("begin\t{}", p.display());
                 let work = || std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match mode.as_str() {
                     "add" => change_folder(t, p, &archive::Change::Add { files, into, replace: *replace, convert: CONVERT.load(SeqCst) }),
+                    "same" if anywhere => holds(t, p, files),
                     "same" => covers(t, p, files),
                     "join" => join_files(t, p, files),
                     "remove" => change_folder(t, p, &archive::Change::Remove(only)),

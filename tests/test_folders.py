@@ -255,5 +255,48 @@ app.set["free_archive"] = "1"
 w = folders.Make(root, EXE, app.set, set_("Off"))
 check("the option turns it on for new windows", w.free.get() == "1")
 w.close()
+
+# -- a second copy
+app.set["free_archive"], app.set["remember"] = "0", "1"
+other = os.path.join(WORK, "other drive")
+folders.tools.has_bin = lambda p: True
+
+
+def two(name, free, folder, answer=0, during=None):
+    moved.clear(), questions.clear()
+    os.makedirs(set_(name))
+    noisy(400, 300).save(os.path.join(set_(name), "x.jpg"), quality=90)
+    folders.style.ask = lambda parent, title, text, choices: (questions.append(text), during and during(), answer)[2]
+    w = folders.Make(root, EXE, app.set, set_(name))
+    w.free.set(free), w.second.set(folder)
+    w.start()
+    wait(lambda: w.made or not w.busy)
+    wait(idle(w))
+    return w
+
+
+w = two("Copy", "0", other)
+there = os.path.join(other, "Copy.fka")
+check("a second copy, the same", os.path.exists(there) and sha(there) == sha(w.made) and "Second copy, read back" in w.status.get() and "same drive" in w.status.get() and not moved, w.status.get())
+check("the folder is remembered", app.set["second"] == other and folders.Make(root, EXE, app.set, "").second.get() == other)
+w.close()
+w = two("Both", "1", other)
+check("with freeing: the question says that there are two", "second copy" in questions[0] and moved == [[set_("Both")]] and os.path.exists(os.path.join(other, "Both.fka")) and "Its second copy" in w.status.get(), (questions, w.status.get()))
+w.close()
+gone_ = next(d for d in "QRSTXYZ" if d + ":\\" not in os.listdrives()) + ":\\Backup"
+w = two("Alone", "1", gone_)
+check("no second copy: not asked, the originals stay, and it is said", not questions and not moved and "NO second copy" in w.status.get() and "can't be reached" in w.status.get() and os.path.exists(set_("Alone")) and os.path.exists(w.made), w.status.get())
+w.close()
+w = two("Beside", "1", os.path.join(WORK, "free"))
+check("the folder of the archive itself is no second place", not moved and "itself" in w.status.get(), w.status.get())
+w.close()
+with open(os.path.join(other, "Taken.fka"), "wb") as f:
+    f.write(b"something else")
+w = two("Taken", "0", other)
+check("another file has that name: it stays, the copy gets a number", open(os.path.join(other, "Taken.fka"), "rb").read() == b"something else" and sha(os.path.join(other, "Taken (2).fka")) == sha(w.made), w.status.get())
+w.close()
+w = two("Late copy", "1", other, during=lambda: os.unlink(os.path.join(other, "Late copy.fka")))
+check("the copy is gone while it asks: the originals stay", not moved and "changed just now" in w.status.get(), w.status.get())
+w.close()
 root.destroy()
 done()

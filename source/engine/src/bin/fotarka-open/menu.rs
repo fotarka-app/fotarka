@@ -28,10 +28,10 @@ pub fn register() -> Result<(), String> {
     remove(OLD_NAME);
     let icon = app.display().to_string();
     let command = |mode: &str| format!("\"{}\" --menu {mode} \"%1\"", me.display());
-    let own = [("Compress", command("pack")), ("Put in one archive", command("join"))];
+    let own = [("Compress", command("pack")), ("Put in one archive", command("join")), ("Add to an archive", command("add"))];
     for k in keys(NAME).filter(|k| k.contains("SystemFileAssociations")) { submenu(&k, &icon, &own)? }
     let folder = format!("Software\\Classes\\Directory\\shell\\{NAME}");
-    submenu(&folder, &icon, &[("Compress the photos and videos in it", command("pack")), ("Archive in one file", command("archive")), ("Check the .fka files in it", command("check"))])
+    submenu(&folder, &icon, &[("Compress the photos and videos in it", command("pack")), ("Archive in one file", command("archive")), ("Add to an archive", command("add")), ("Check the .fka files in it", command("check"))])
 }
 
 fn entry(key: &str, text: &str, icon: &str, command: &str) -> Result<(), String> {
@@ -60,7 +60,7 @@ fn remove(name: &str) {
 /// --menu MODE file...
 pub fn collect(args: &[OsString]) {
     let mode = args.get(1).map_or("pack".into(), |m| m.to_string_lossy().into_owned());
-    if !["pack", "archive", "join", "check", "repair"].contains(&mode.as_str()) { return }
+    if !["pack", "archive", "join", "add", "check", "repair"].contains(&mode.as_str()) { return }
     let folder = std::env::temp_dir();
     let list = folder.join(format!("fotarka_menu_{mode}.txt"));
     unsafe {
