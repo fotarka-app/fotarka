@@ -40,12 +40,42 @@ def raw(path, w, h, bits=14, dng=False, big=False, comb=1, dark=False):
         f.write(d.ljust(512, b"\0") + jpg + data + b"the end")
 
 
+def compressed(path, w, h, bits=14):
+    """A DNG with losslessly compressed pixels (lossless JPEG with two components, as cameras and Lightroom write it)."""
+    rows, bank = [], {}
+    for y in range(h):
+        key = (y & 1, y // 70 % 2, y // 300, rnd.randrange(8))
+        if key not in bank:
+            bank[key] = [int(512 + l + rnd.gauss(0, 1) * (l + 60) ** .5) for x in range(w) for l in [40 + (x // 90 % 2) * 2700 * key[1] + x + key[2] * 600 + (x & 1 ^ y & 1) * 160]]
+        rows.append(bank[key])
+    code = {}
+    for v in range(-32767, 32768):
+        n = abs(v).bit_length()
+        code[v] = f"{n:05b}" + (f"{v if v > 0 else v + (1 << n) - 1:0{n}b}" if n else "")
+    out, before = [], [1 << bits - 1] * 2
+    for r in rows:
+        line = [r[0] - before[0], r[1] - before[1]] + [a - b for a, b in zip(r[2:], r)]
+        out.append("".join(map(code.__getitem__, line)))
+        before = r[:2]
+    b = "".join(out)
+    b += "1" * (-len(b) % 8)
+    scan = b"".join(int(b[i:i + 80000], 2).to_bytes(len(b[i:i + 80000]) // 8, "big") for i in range(0, len(b), 80000)).replace(b"\xff", b"\xff\0")
+    lengths = bytes([0, 0, 0, 0, 17] + [0] * 11)
+    jpg = (b"\xff\xd8\xff\xc4" + struct.pack(">HB", 3 + 16 + 17, 0) + lengths + bytes(range(17)) + b"\xff\xc3" + struct.pack(">HBHHB", 14, bits, h, w // 2, 2) + bytes([0, 0x11, 0, 1, 0x11, 0])
+           + b"\xff\xda" + struct.pack(">HB", 10, 2) + bytes([0, 0, 1, 0, 1, 0, 0]) + scan + b"\xff\xd9")
+    entry = lambda t, kind, n, v: struct.pack("<HHI", t, kind, n) + (v if isinstance(v, bytes) else struct.pack("<HH", v, 0) if kind == 3 else struct.pack("<I", v))
+    tags = [entry(254, 4, 1, 0), entry(256, 4, 1, w), entry(257, 4, 1, h), entry(258, 3, 1, bits), entry(259, 3, 1, 7), entry(262, 3, 1, 32803), entry(273, 4, 1, 512), entry(277, 3, 1, 1), entry(278, 4, 1, h), entry(279, 4, 1, len(jpg)),
+            entry(33421, 3, 2, struct.pack("<HH", 2, 2)), entry(33422, 1, 4, bytes([0, 1, 1, 2])), entry(50706, 1, 4, bytes([1, 4, 0, 0]))]
+    with open(path, "wb") as f:
+        f.write((b"II*\0" + struct.pack("<IH", 8, len(tags)) + b"".join(tags) + bytes(4)).ljust(512, b"\0") + jpg)
+
 raw(join(src, "usual.arw"), 2720, 1502)
 raw(join(src, "dark.arw"), 2400, 1700, dark=True)
 raw(join(src, "sixteen.dng"), 2500, 1666, bits=16, dng=True)
 raw(join(src, "other order.dng"), 2900, 1400, dng=True, big=True)
 raw(join(src, "gaps.dng"), 2048, 2048, bits=16, dng=True, comb=4)
 raw(join(src, "small.arw"), 900, 600)
+compressed(join(src, "compressed.dng"), 2600, 1700)
 names = sorted(os.listdir(src))
 before = {n: sha(join(src, n)) for n in names}
 place = lambda n, folder=None: join(folder or out, "in", n + ".fka")

@@ -274,8 +274,8 @@ Measured on a computer with 16 threads:
 
 **Options > Processor and disk > Use the graphics card for RAW photos** is off until you switch it on. The line below it shows which card was found.
 
-- It works for RAW photos whose pixels are stored without compression, with the usual colour pattern (Bayer) and at least 4 megapixels: uncompressed Sony ARW, Hasselblad 3FR, Nikon NEF, DNG and others.
-  All other files are packed by the processor, as before.
+- It works for RAW photos with the usual colour pattern (Bayer) and at least 4 megapixels: uncompressed Sony ARW, Hasselblad 3FR, Nikon NEF, DNG and others, and also most that are losslessly compressed, such as DNG files from Lightroom.
+  All other files are packed by the processor, as before: JPEG, videos and other pictures, Sony ARW with lossy compression, Canon CR3, Fujifilm X-Trans, and the newest RW2 files of Panasonic.
 - A batch of such photos is packed about 4 to 6 times as fast on the computer that was tested, and checked and restored faster too. For a single photo the difference is small. [Measurements](savings.md#with-the-graphics-card)
 - The files get about as small: from slightly smaller to about 1% larger with large photos, and up to 5% larger with small ones.
 - **It is just as safe:** the processor checks every file against your original before it is saved, and the repair data is the same. If the card can't do it, or makes a mistake, the processor does the work.

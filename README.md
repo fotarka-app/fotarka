@@ -147,7 +147,7 @@ Only Fotarka can open `.fka` files. Keep a copy of the setup with your archive: 
 <details>
 <summary><b>Can it use my graphics card?</b></summary>
 
-Yes, for RAW photos of most cameras without their own compression. Switch it on in **Options > Processor and disk**. It needs a card with a normal driver (Vulkan 1.1), also one that is part of the processor.
+Yes, for RAW photos of most cameras, if they are uncompressed or losslessly compressed. Switch it on in **Options > Processor and disk**. It needs a card with a normal driver (Vulkan 1.1), also one that is part of the processor.
 Photos that are packed this way need Fotarka 1.12 or newer, but no graphics card, to open them. JPEG photos, videos and other files are still packed by the processor. [Measurements](docs/savings.md#with-the-graphics-card)
 </details>
 
