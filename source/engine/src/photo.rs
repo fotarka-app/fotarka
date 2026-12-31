@@ -107,33 +107,41 @@ fn strip_rows(p: &Plan) -> usize {
     if p.period == 6 { p.height.div_ceil(6 * STRIPS) * 6 } else { (p.height.div_ceil(STRIPS) + 1) & !1 }
 }
 
+/// The colours of the pixels, for the window. `d`: the file; `gone`: bytes that are missing in it.
+fn sensor(p: &Plan, d: &[u8], gone: usize) -> watch::Sensor { if p.period == 6 { watch::Sensor::xtrans(camera::xtrans(d, 0).or_else(|| camera::xtrans(d, gone))) } else { watch::Sensor::BAYER } }
+
 fn strip<C: Coder>(p: &Plan, c: &mut C, px: &mut [u16], max: i32, w: Option<&mut watch::Strip>) {
-    if p.period == 6 { fast::code_xtrans(c, px, p.width, max) } else { fast::code(c, px, p.width, max, w) }
+    if p.period == 6 { fast::code_xtrans(c, px, p.width, max, w) } else { fast::code(c, px, p.width, max, w) }
 }
 
-struct Ready { plan: Plan, values: Vec<u16>, left: Vec<u8>, strips: Vec<Vec<u8>>, seen: Vec<watch::Strip>, waves: bool }
+struct Ready { plan: Plan, values: Vec<u16>, left: Vec<u8>, strips: Vec<Vec<u8>>, seen: Vec<watch::Strip>, waves: bool, shown: Vec<u8> }
 
 /// Reads the pixels as this plan says, and packs them. None if the exact bytes would not come back.
-fn pixels(t: &Tables, d: &[u8], p: &Plan, on: bool, only: bool) -> Option<Ready> {
+fn pixels(t: &Tables, d: &[u8], p: &Plan, on: bool, only: bool, card: bool) -> Option<Ready> {
     if only && matches!(p.how, How::Wavelet | How::Sony | How::Steps) { return None }
+    let was: usize = p.areas.iter().map(|a| a.1).sum();
     if p.how == How::Wavelet {
-        let (strips, left) = crx::pack(t, d, p)?;
-        return Some(Ready { plan: p.clone(), values: Vec::new(), left, strips, seen: Vec::new(), waves: false });
+        let sheets = on.then(watch::Sheets::default);
+        let (strips, left) = crx::pack(t, d, p, sheets.as_ref())?;
+        let shown = sheets.and_then(|s| s.finish(crx::how(camera::turn(d).max(1) as u32, was))).unwrap_or_default();
+        return Some(Ready { plan: p.clone(), values: Vec::new(), left, strips, seen: Vec::new(), waves: false, shown });
     }
     let begun = std::time::Instant::now();
     let real = |b: &[u8]| { let mut at = 0; p.areas.iter().all(|a| { at += a.1; b.get(at - a.1..at).is_some_and(|b| same(b, &d[a.0..a.0 + a.1])) }) && at == b.len() };
     let (rows, width) = (strip_rows(p), p.width);
     if p.how == How::Sony {
         let (mut px, mut heads) = work(|| camera::read_sony(d, p).filter(|(px, h)| real(&camera::write_sony(px, h))))?;
-        let strips = parallel(px.chunks_mut(rows * width).zip(heads.chunks_mut(rows * width / 16)).map(|(x, h)| move || {
+        let (strips, seen): (Vec<_>, Vec<_>) = parallel(px.chunks_mut(rows * width).zip(heads.chunks_mut(rows * width / 16)).map(|(x, h)| move || {
             let mut e = Encoder::new();
-            fast::code_sony(&mut e, x, h, width);
+            let mut w = on.then(|| watch::Strip::new(begun, width, x.len() / width, watch::Sensor::BAYER));
+            fast::code_sony(&mut e, x, h, width, w.as_mut());
             let z = e.finish();
             let (mut px, mut heads) = (vec![0; x.len()], vec![[0; 2]; h.len()]);
-            fast::code_sony(&mut Decoder::new(&z), &mut px, &mut heads, width);
-            (px == x && heads == h).then_some(z)
-        }).collect()).into_iter().collect::<Option<_>>()?;
-        return Some(Ready { plan: p.clone(), values: Vec::new(), left: Vec::new(), strips, seen: Vec::new(), waves: false });
+            fast::code_sony(&mut Decoder::new(&z), &mut px, &mut heads, width, None);
+            ((px == x && heads == h).then_some(z), w)
+        }).collect()).into_iter().unzip();
+        let strips = strips.into_iter().collect::<Option<_>>()?;
+        return Some(Ready { plan: p.clone(), values: Vec::new(), left: Vec::new(), strips, seen: seen.into_iter().flatten().collect(), waves: false, shown: Vec::new() });
     }
     // Lossless JPEG shares its work between threads itself.
     let own = matches!(p.how, How::Plain | How::Packed | How::Ljpeg | How::Panasonic | How::Steps | How::Canon | How::Fuji);
@@ -150,19 +158,29 @@ fn pixels(t: &Tables, d: &[u8], p: &Plan, on: bool, only: bool) -> Option<Ready>
         let max = parallel(px.chunks(rows * width).map(|x| move || { let mut x = x.to_vec(); x.chunks_mut(width).for_each(|r| steps.row(r)); x.into_iter().max().unwrap_or(0) }).collect()).into_iter().max()? as usize;
         let mut plan = p.clone();
         plan.a[3] = max;
-        let strips = parallel(px.chunks_mut(rows * width).map(|x| move || sure(x, |e, x| fast::code_steps(e, x, width, max as i32, steps), |c, x| fast::code_steps(c, x, width, max as i32, steps))).collect()).into_iter().collect::<Option<_>>()?;
-        return Some(Ready { plan, values: Vec::new(), left, strips, seen: Vec::new(), waves: false });
+        let (strips, seen): (Vec<_>, Vec<_>) = parallel(px.chunks_mut(rows * width).map(|x| move || {
+            let mut w = on.then(|| watch::Strip::new(begun, width, x.len() / width, watch::Sensor::BAYER));
+            (sure(x, |e, x| fast::code_steps(e, x, width, max as i32, steps, w.as_mut()), |c, x| fast::code_steps(c, x, width, max as i32, steps, None)), w)
+        }).collect()).into_iter().unzip();
+        let strips = strips.into_iter().collect::<Option<_>>()?;
+        return Some(Ready { plan, values: Vec::new(), left, strips, seen: seen.into_iter().flatten().collect(), waves: false, shown: Vec::new() });
     }
     // Some values never occur: number only those that do.
     let count = parallel(px.chunks(px.len().div_ceil(16).max(1 << 20)).map(|x| move || { let mut c = vec![0u32; 65536]; x.iter().for_each(|&v| c[v as usize] += 1); c }).collect());
     let count: Vec<u32> = (0..65536).map(|v| count.iter().map(|c| c[v]).sum()).collect();
     let values: Vec<u16> = (0..=65535).filter(|&v| count[v as usize] > 0).collect();
     // The graphics card is much faster. It has a method of its own, for the usual kind of sensor.
-    let quick = |plan: &Plan, px: &mut [u16], max: u16| if plan.period == 2 && !on { waves::pack(t, px, width, plan.height, max as u32) } else { None };
+    let mut shown = Vec::new();
+    let mut quick = |plan: &Plan, px: &mut [u16], max: u16, values: &[u16]| {
+        if plan.period != 2 || !card { return None }
+        let (strips, view) = waves::pack(t, px, width, plan.height, max as u32)?;
+        if on { shown = view.show(px, camera::turn(d).max(1) as u32, values, was) }
+        Some(strips)
+    };
     // It does better with the values as they are, if there are no gaps between those that are frequent.
     let gaps: f64 = values.windows(2).map(|v| count[v[1] as usize] as f64 * ((v[1] - v[0]) as f64).log2()).sum();
     if gaps < px.len() as f64 * 0.01 {
-        if let Some(strips) = quick(p, &mut px, *values.last()?) { return Some(Ready { plan: p.clone(), values: Vec::new(), left, strips, seen: Vec::new(), waves: true }) }
+        if let Some(strips) = quick(p, &mut px, *values.last()?, &[]) { return Some(Ready { plan: p.clone(), values: Vec::new(), left, strips, seen: Vec::new(), waves: true, shown }) }
     }
     let mut rank = vec![0u16; 65536];
     values.iter().enumerate().for_each(|(k, &v)| rank[v as usize] = k as u16);
@@ -177,20 +195,20 @@ fn pixels(t: &Tables, d: &[u8], p: &Plan, on: bool, only: bool) -> Option<Ready>
     }
     let p = &plan;
     crate::gpu::time("photo: values", &mut clock);
-    if let Some(strips) = quick(p, &mut px, max as u16) { return Some(Ready { plan, values, left, strips, seen: Vec::new(), waves: true }) }
+    if let Some(strips) = quick(p, &mut px, max as u16, &values) { return Some(Ready { plan, values, left, strips, seen: Vec::new(), waves: true, shown }) }
     if only { return None }
     let rows = strip_rows(p);
     let (strips, seen): (Vec<_>, Vec<_>) = parallel(px.chunks_mut(rows * width).map(|x| move || {
-        let mut w = (on && p.period == 2).then(|| watch::Strip::new(begun, width, x.len() / width));
+        let mut w = on.then(|| watch::Strip::new(begun, width, x.len() / width, sensor(p, d, 0)));
         (sure(x, |e, x| strip(p, e, x, max, w.as_mut()), |c, x| strip(p, c, x, max, None)), w)
     }).collect()).into_iter().unzip();
     let strips = strips.into_iter().collect::<Option<_>>()?;
-    Some(Ready { plan, values, left, strips, seen: seen.into_iter().flatten().collect(), waves: false })
+    Some(Ready { plan, values, left, strips, seen: seen.into_iter().flatten().collect(), waves: false, shown: Vec::new() })
 }
 
 /// The numbers for the header, and all streams, and the kind of file: some can't be opened by old versions.
-/// `only`: only if the graphics card does it.
-pub fn pack(t: &Tables, d: &[u8], show: Option<&mut Vec<u8>>, only: bool) -> Option<([usize; 8], Vec<Vec<u8>>, Kind)> {
+/// `only`: only if the graphics card does it. `card`: it may.
+pub fn pack(t: &Tables, d: &[u8], show: Option<&mut Vec<u8>>, only: bool, card: bool) -> Option<([usize; 8], Vec<Vec<u8>>, Kind)> {
     let plans = camera::find(d);
     let mut aside = (0, 0);
     let mut clock = std::time::Instant::now();
@@ -206,12 +224,15 @@ pub fn pack(t: &Tables, d: &[u8], show: Option<&mut Vec<u8>>, only: bool) -> Opt
     };
     let (ready, early) = std::thread::scope(|s| {
         let early = (!only).then(|| s.spawn(|| small(first)));
-        (plans.iter().find_map(|p| pixels(t, d, p, show.is_some(), only)), early.and_then(|e| e.join().ok()))
+        (plans.iter().find_map(|p| pixels(t, d, p, show.is_some(), only, card)), early.and_then(|e| e.join().ok()))
     });
     let ready = ready?;
     crate::gpu::time("photo: PIXELS", &mut clock);
     let turn = camera::turn(d);
-    if let (Some(s), false) = (show, ready.seen.is_empty()) { *s = watch::finish(ready.seen, strip_rows(&ready.plan), turn.max(1) as u32, &ready.values) }
+    if let Some(s) = show {
+        let was = ready.plan.areas.iter().map(|a| a.1).sum();
+        *s = if ready.seen.is_empty() { ready.shown } else { watch::finish(ready.seen, strip_rows(&ready.plan), turn.max(1) as u32, &ready.values, was) };
+    }
     let (found, mut small) = early.filter(|_| ready.plan.areas == *first).unwrap_or_else(|| small(&ready.plan.areas));
     let mut n = Notes { plan: ready.plan, values: ready.values.len(), jpegs: small.iter().map(|s| s.0).collect(), side: 0, left: ready.left.len(), dense: Vec::new() };
     crate::gpu::time("photo: previews", &mut clock);
@@ -292,33 +313,56 @@ pub fn unpack(t: &Tables, z: &[u8], streams: &[Range<usize>], size: usize, show:
     if width == 0 || rows == 0 || !wave && !waves && strips.len() != p.height.div_ceil(rows) || waves && (p.period != 2 || wave || sony || p.how == How::Steps) || n.jpegs.len() > PREVIEWS { return Err(String::new()) }
     let mut px = vec![0u16; if wave || waves { 0 } else { width * p.height }];
     let mut heads = vec![[0u16; 2]; if sony { px.len() / 16 } else { 0 }];
-    let (side, jpegs, seen) = std::thread::scope(|s| {
+    let was: usize = p.areas.iter().map(|a| a.1).sum();
+    let mut view = None;
+    let (side, jpegs, mut seen) = std::thread::scope(|s| {
         let side = s.spawn(|| side(t, z, streams, &n));
         let jpegs: Vec<_> = n.jpegs.iter().enumerate().map(|(k, j)| { let z = get(1 + k); s.spawn(move || jpeg::unpack(t, z?, j.1)) }).collect();
+        let part = |x: &[u16], s: watch::Sensor| on.then(|| watch::Strip::new(begun, width, x.len() / width, s));
+        let part = &part;
+        // X-Trans: which colours the pixels have is in the headers.
+        let (mut side, mut early) = (Some(side), None);
+        let mut colours = watch::Sensor::BAYER;
+        if on && p.period == 6 {
+            let h = side.take().unwrap().join().unwrap_or(Err(String::new()))?;
+            colours = sensor(p, h.get(if n.values > 0 { 8192 } else { 0 }..).unwrap_or(&[]), n.jpegs.iter().map(|j| j.1).sum());
+            early = Some(h);
+        }
         let seen: Vec<_> = if sony {
-            parallel(px.chunks_mut(rows * width).zip(heads.chunks_mut(rows * width / 16)).zip(strips).map(|((x, h), r)| move || fast::code_sony(&mut Decoder::new(&z[r.clone()]), x, h, width)).collect());
-            Vec::new()
+            parallel(px.chunks_mut(rows * width).zip(heads.chunks_mut(rows * width / 16)).zip(strips).map(|((x, h), r)| move || {
+                let mut w = part(x, watch::Sensor::BAYER);
+                fast::code_sony(&mut Decoder::new(&z[r.clone()]), x, h, width, w.as_mut());
+                w
+            }).collect()).into_iter().flatten().collect()
         } else if waves {
             let list: Vec<_> = strips.iter().map(|r| z.get(r.clone())).collect::<Option<_>>().ok_or("")?;
-            px = waves::unpack(t, &list, width, p.height, sure).ok_or("")?;
+            let (new, v) = waves::unpack(t, &list, width, p.height, sure).ok_or("")?;
+            px = new;
+            if on { view = Some(v) }
             Vec::new()
         } else if wave { Vec::new() } else if p.how == How::Steps {
             let (steps, max) = (more::steps(p), p.a[3] as i32);
-            parallel(px.chunks_mut(rows * width).zip(strips).map(|(x, r)| move || fast::code_steps(&mut Decoder::new(&z[r.clone()]), x, width, max, steps)).collect());
-            Vec::new()
+            parallel(px.chunks_mut(rows * width).zip(strips).map(|(x, r)| move || {
+                let mut w = part(x, watch::Sensor::BAYER);
+                fast::code_steps(&mut Decoder::new(&z[r.clone()]), x, width, max, steps, w.as_mut());
+                w
+            }).collect()).into_iter().flatten().collect()
         } else {
             parallel(px.chunks_mut(rows * width).zip(strips).map(|(x, r)| move || {
-                let mut w = (on && p.period == 2).then(|| watch::Strip::new(begun, width, x.len() / width));
+                let mut w = part(x, colours);
                 strip(p, &mut Decoder::new(&z[r.clone()]), x, n.values as i32 - 1, w.as_mut());
                 w
             }).collect()).into_iter().flatten().collect()
         };
         let jpegs = jpegs.into_iter().map(|h| h.join().unwrap_or(Err(String::new()))).collect::<Result<Vec<_>, _>>()?;
-        Ok::<_, String>((side.join().unwrap_or(Err(String::new()))?, jpegs, seen))
+        Ok::<_, String>((match (side, early) { (Some(h), _) => h.join().unwrap_or(Err(String::new()))?, (_, e) => e.unwrap_or_default() }, jpegs, seen))
     })?;
     if side.len() != n.side { return Err(String::new()) }
     let (mut at, end) = (0, n.side.checked_sub(n.left).ok_or("")?);
-    let areas = if sony { work(|| camera::write_sony(&px, &heads)) } else if wave { let list: Vec<_> = strips.iter().map(|r| z.get(r.clone())).collect::<Option<_>>().ok_or("")?; crx::unpack(t, &list, p, &side[end..]).ok_or("")? } else if p.how == How::Steps { camera::write(p, &px, &side[end..]).ok_or("")? } else {
+    let turn = camera::turn(side.get(if n.values > 0 { 8192 } else { 0 }..).unwrap_or(&[])).max(1) as u32;
+    let mut show = show;
+    if let (Some(s), false, true) = (show.as_deref_mut(), seen.is_empty(), n.values == 0) { *s = watch::finish(std::mem::take(&mut seen), rows, turn, &[], was) }
+    let areas = if sony { work(|| camera::write_sony(&px, &heads)) } else if wave { let list: Vec<_> = strips.iter().map(|r| z.get(r.clone())).collect::<Option<_>>().ok_or("")?; { let sheets = on.then(watch::Sheets::default); let d = crx::unpack(t, &list, p, &side[end..], sheets.as_ref()).ok_or("")?; if let (Some(s), Some(v)) = (show.as_deref_mut(), sheets.and_then(|s| s.finish(crx::how(turn, was)))) { *s = v } d } } else if p.how == How::Steps { camera::write(p, &px, &side[end..]).ok_or("")? } else {
         let mut values = Vec::new();
         if n.values > 0 || !waves {
             at = 8192;
@@ -326,11 +370,13 @@ pub fn unpack(t: &Tables, z: &[u8], streams: &[Range<usize>], size: usize, show:
             values = (0..65536usize).filter(|i| table[i >> 3] >> (i & 7) & 1 == 1).map(|i| i as u16).collect();
             if values.is_empty() || values.len() != n.values { return Err(String::new()) }
             let list = &values;
+            if let (Some(s), Some(v)) = (show.as_deref_mut(), view.take()) { *s = v.show(&px, turn, &values, was) }
             parallel(px.chunks_mut(rows * width).map(|x| move || x.iter_mut().for_each(|v| *v = list[(*v as usize).min(list.len() - 1)])).collect());
         }
+        if let (Some(s), Some(v)) = (show.as_deref_mut(), view) { *s = v.show(&px, turn, &[], was) }
         if let (Some(s), false) = (show, seen.is_empty()) {
             // (The recording was made with the numbers, and needs the values only for its labels.)
-            *s = watch::finish(seen, rows, camera::turn(&side[8192..]).max(1) as u32, &values);
+            *s = watch::finish(seen, rows, turn, &values, was);
         }
         if matches!(p.how, How::Plain | How::Packed | How::Ljpeg | How::Panasonic | How::Canon | How::Fuji) { camera::write(p, &px, &side[end..]) } else { work(|| camera::write(p, &px, &side[end..])) }.ok_or("")?
     };

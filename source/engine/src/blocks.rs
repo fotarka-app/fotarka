@@ -1,7 +1,7 @@
 //! Videos and all other files: large blocks, each made smaller by LZMS, the strongest method that is part of Windows.
 //! Video that is already packed (R3D) has its own method, in smaller blocks: bits.rs.
 //! Works from disk to disk, so that the size of a file doesn't matter.
-use crate::{any, bits, video, coder::Tables, format::Kind, pool::{ahead, begin, first, limit, stopped, STOPPED}, sha256::Sha256};
+use crate::{any, bits, video, watch, coder::Tables, format::Kind, pool::{ahead, begin, first, limit, stopped, STOPPED}, sha256::Sha256};
 use std::collections::VecDeque;
 use std::ffi::c_void;
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -86,6 +86,48 @@ fn larger(t: &Tables, kind: Kind, z: &[u8], size: usize) -> Option<Vec<u8>> {
     }
 }
 
+/// The same, for the window if it waits for a recording.
+fn smaller_shown(t: &Tables, kind: Kind, d: &[u8]) -> Option<Vec<u8>> {
+    let Some(c) = watch::claim() else { return smaller(t, kind, d) };
+    let begun = std::time::Instant::now();
+    let (z, seen) = watch::bytes(d.len(), || smaller(t, kind, d));
+    if !stopped() { give(c, kind, d, z.as_deref(), seen, begun.elapsed().as_secs_f32()) }
+    z
+}
+fn larger_shown(t: &Tables, kind: Kind, z: &[u8], size: usize) -> Option<Vec<u8>> {
+    let Some(c) = watch::claim() else { return larger(t, kind, z, size) };
+    let begun = std::time::Instant::now();
+    let (d, seen) = watch::bytes(size, || larger(t, kind, z, size));
+    if let (Some(d), false) = (&d, stopped()) { give(c, kind, d, Some(z), seen, begun.elapsed().as_secs_f32()) }
+    d
+}
+fn give(c: watch::Claim, kind: Kind, d: &[u8], z: Option<&[u8]>, seen: watch::Bytes, seconds: f32) {
+    let n = z.map_or(d.len(), |z| z.len());
+    match kind {
+        Kind::Bits => c.bytes(seen, d, "bits", n, ""),
+        Kind::Mixed if z.is_none_or(|z| z[0] == 0) => c.bytes(seen, d, "any", n, ""),
+        _ => c.bytes(watch::repeats(d, n, seconds), d, "repeats", n, ""),
+    }
+}
+/// A part of a video that Windows' method packed, or none.
+pub fn show_repeats(d: &[u8], packed: usize, seconds: f32) { if let Some(c) = watch::claim() { c.bytes(watch::repeats(d, packed, seconds), d, "repeats", packed, "") } }
+
+/// Only for the window: a part from the middle of the file, with this method. With none, it shows how little there is to find, and says why.
+pub fn sample(t: &Tables, from: &mut (impl Read + Seek), size: u64, kind: Option<Kind>, why: &str) -> std::io::Result<()> {
+    let n = size.min(match kind { Some(Kind::Mixed) => 1 << 20, Some(Kind::Bits) => 2 << 20, Some(_) => 8 << 20, None => 1 << 19 });
+    let at = (size - n) / 2;
+    from.seek(SeekFrom::Start(at))?;
+    let d = full(from, n as usize)?;
+    if d.is_empty() { return Ok(()) }
+    let Some(k) = kind else {
+        let (z, seen) = watch::bytes(d.len(), || { let mut e = crate::coder::Encoder::new(); any::code(&mut e, t, &mut d.clone(), any::form(&d)); e.finish() });
+        if let Some(c) = watch::claim() { c.bytes(seen, &d, if why.is_empty() { "any" } else { "none" }, z.len(), why) }
+        return Ok(());
+    };
+    smaller_shown(t, k, &d);
+    Ok(())
+}
+
 fn block(kind: Kind) -> usize { match kind { Kind::Bits => BITS_BLOCK, Kind::Mixed => MIXED_BLOCK, _ => BLOCK } }
 
 /// The free memory of this computer. (FOTARKA_FREE: for the tests.)
@@ -125,7 +167,7 @@ fn best(t: &Tables, from: &mut (impl Read + Seek), size: u64, repeats: bool) -> 
     if size > MIXED_BLOCK as u64 && old == Kind::Blocks {
         // Repeats further apart than a block of the model: does LZMS gain more from them?
         let mut whole = Vec::new();
-        let mut rest = size.min(8 * BLOCK as u64);
+        let mut rest = size.min(if watch::once() { 4 << 20 } else { 8 * BLOCK as u64 }); // (for the window, a first look is enough)
         let seen = rest;
         while rest > 0 { let n = rest.min(BLOCK as u64); whole.push(full(from, n as usize)?); rest -= n }
         from.seek(SeekFrom::Start(0))?;
@@ -174,7 +216,7 @@ pub fn better(t: &Tables, d: &[u8], size: usize) -> Option<Vec<u8>> {
     if d.len() > 8 << 20 || !squeeze(d).is_some_and(|z| z.len() < size + size / 50) { return None }
     let all = crate::pool::parallel(d.chunks(MIXED_BLOCK).map(|p| move || {
         if stopped() { return None }
-        let (stored, z) = match smaller(t, Kind::Mixed, p) { Some(z) => (0, z), None => (STORED, p.to_vec()) };
+        let (stored, z) = match smaller_shown(t, Kind::Mixed, p) { Some(z) => (0, z), None => (STORED, p.to_vec()) };
         (stored > 0 || larger(t, Kind::Mixed, &z, p.len()).as_deref() == Some(p)).then(|| [&(z.len() as u32 | stored).to_le_bytes()[..], &z].concat())
     }).collect()).into_iter().collect::<Option<Vec<_>>>()?.concat();
     (all.len() < size - size / 100).then_some(all)
@@ -207,6 +249,13 @@ pub fn pack(t: &Tables, from: &mut (impl Read + Seek), size: u64, to: &mut impl 
     let unknown = index.as_ref().map(|i| no_method(&i.codec));
     let kind = best(t, from, size, index.is_some_and(|i| !i.tight())).map_err(cant_read)?;
     if stopped() { return Err(STOPPED.into()) }
+    if watch::once() {
+        let why = unknown.clone().filter(|_| kind.is_none()).unwrap_or(if kind.is_none() { NO_GAIN.into() } else { String::new() });
+        sample(t, from, size, kind, &why).map_err(cant_read)?;
+        return Err(why);
+    }
+    let name = &watch::name();
+    if kind.is_none() && watch::wanted() { sample(t, from, size, None, unknown.as_deref().unwrap_or(NO_GAIN)).map_err(cant_read)? }
     let Some(kind) = kind else { return Err(unknown.unwrap_or(NO_GAIN.into())) };
     let (mut hash, mut written) = (Sha256::new(), 0u64);
     std::thread::scope(|s| {
@@ -220,7 +269,8 @@ pub fn pack(t: &Tables, from: &mut (impl Read + Seek), size: u64, to: &mut impl 
                 hash.update(&d);
                 busy.push_back(begin(s, d.len(), 2, move || {
                     if stopped() { return Err(()) }
-                    let Some(z) = smaller(t, kind, &d) else { return Ok((d.len(), true, d)) };
+                    watch::set_name(name);
+                    let Some(z) = smaller_shown(t, kind, &d) else { return Ok((d.len(), true, d)) };
                     if larger(t, kind, &z, d.len()).as_ref() != Some(&d) { return Err(()) }
                     Ok((d.len(), false, z))
                 }));
@@ -242,7 +292,7 @@ pub fn pack(t: &Tables, from: &mut (impl Read + Seek), size: u64, to: &mut impl 
 /// Restores the blocks after the header. The caller compares the checksum that is returned.
 pub fn unpack(t: &Tables, kind: Kind, from: &mut impl Read, size: u64, to: &mut impl Write, step: &dyn Fn(u64) -> bool) -> Result<[u8; 32], String> {
     if kind == Kind::Video { return video::unpack(t, from, size, to, step) }
-    let mut hash = Sha256::new();
+    let (mut hash, name) = (Sha256::new(), &watch::name());
     std::thread::scope(|s| {
         let mut busy = VecDeque::new();
         let (mut left, mut done) = (size, 0u64);
@@ -256,7 +306,7 @@ pub fn unpack(t: &Tables, kind: Kind, from: &mut impl Read, size: u64, to: &mut 
                 if bytes > n || (stored && bytes != n) { return Err(DAMAGED.to_string()) }
                 let z = full(from, bytes).map_err(|_| DAMAGED)?;
                 left -= n as u64;
-                busy.push_back(begin(s, n, 1, move || if stopped() { None } else if stored { Some(z) } else { larger(t, kind, &z, n) }));
+                busy.push_back(begin(s, n, 1, move || { watch::set_name(name); if stopped() { None } else if stored { Some(z) } else { larger_shown(t, kind, &z, n) } }));
                 continue;
             }
             let d = first(&mut busy, done, step).flatten().ok_or(if stopped() { STOPPED } else { DAMAGED })?;

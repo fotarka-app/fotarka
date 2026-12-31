@@ -93,14 +93,14 @@ fn sizes(raw: &mut [u8], s: &hevc::Slice, cuts: &[usize]) -> bool {
 
 /// With `G` = 1 every picture is read, packed and rebuilt in one go, and what the rebuilding shows is written after it. With 2, the way of older versions,
 /// it is written before, so that takes a trial first.
-pub struct Stream<C: Coder, const AVX: bool, const G: usize> { pub m: Real<C, AVX, G>, pub careful: bool, pub failed: bool, hevc: bool, wide: usize, sets: Sets, tried: Views, views: Views, last: Vec<u8>, /* the slice that parts of it may follow */ before: Option<Box<hevc::Slice>>, seen: usize, show: Option<watch::Claim>, half: bool, small: Vec<u8>, room: Box<[i32; 1024]> }
+pub struct Stream<C: Coder, const AVX: bool, const G: usize> { pub m: Real<C, AVX, G>, pub careful: bool, pub failed: bool, hevc: bool, wide: usize, sets: Sets, tried: Views, views: Views, last: Vec<u8>, /* the slice that parts of it may follow */ before: Option<Box<hevc::Slice>>, seen: usize, show: Option<watch::Claim>, /* the bytes of the picture that is shown */ was: usize, half: bool, small: Vec<u8>, room: Box<[i32; 1024]> }
 
 impl<C: Coder, const AVX: bool, const G: usize> Stream<C, AVX, G> {
     /// `setup`: the descriptions from the index of the file.
     pub fn new(c: C, hevc: bool, wide: usize, setup: &[Vec<u8>]) -> Self {
         let mut sets = Sets::default();
         for s in setup { sets.learn(hevc, &bare(s)) }
-        Stream { m: Real::new(c), careful: true, failed: false, hevc, wide, sets, tried: Views::default(), views: Views::default(), last: Vec::new(), before: None, seen: 0, show: None, half: false, small: Vec::new(), room: Box::new([0; 1024]) }
+        Stream { m: Real::new(c), careful: true, failed: false, hevc, wide, sets, tried: Views::default(), views: Views::default(), last: Vec::new(), before: None, seen: 0, show: None, was: 0, half: false, small: Vec::new(), room: Box::new([0; 1024]) }
     }
     pub fn finish(mut self) -> C { self.shown(); self.m.c }
     fn remember(&mut self, h: &Head) { if let Head::H(s) = h { if !s.joined && s.can_go_on() { self.before = Some(Box::new(s.clone())) } } }
@@ -114,10 +114,10 @@ impl<C: Coder, const AVX: bool, const G: usize> Stream<C, AVX, G> {
         if self.seen < watch::EARLY.load(std::sync::atomic::Ordering::SeqCst) { return }
         // Pictures of every second row are shown twice as high.
         self.half = matches!(h, Head::A(s) if s.field);
-        self.show = watch::claim();
+        (self.show, self.was) = (watch::claim(), 0);
         if self.show.is_some() { watch::begin(watch::Sheet::new(if self.hevc { watch::HEVC } else { watch::AVC }, std::time::Instant::now(), 4, w, rows)) }
     }
-    fn shown(&mut self) { if let Some(s) = self.show.take() { s.end(0); s.show(watch::How { gain: 1.0, turn: 1 + self.half as u32 * 256, ..Default::default() }) } }
+    fn shown(&mut self) { if let Some(s) = self.show.take() { s.end(0); s.show(watch::How { was: self.was, gain: 1.0, turn: 1 + self.half as u32 * 256, ..Default::default() }) } }
 
     /// The parts of a frame: how many bytes are in front of each, where it starts, and its size.
     fn parts(&self, d: &[u8]) -> Option<Vec<(usize, usize, usize)>> {
@@ -156,6 +156,7 @@ impl<C: Coder, const AVX: bool, const G: usize> Stream<C, AVX, G> {
         for (front, start, n) in parts {
             if self.wide == 0 { self.m.count(front, 1); }
             self.part(&d[start..start + n]);
+            self.was += front + n;
             if self.failed { return false }
         }
         true
@@ -264,6 +265,7 @@ impl<C: Coder, const AVX: bool, const G: usize> Stream<C, AVX, G> {
     pub fn unpack(&mut self, out: &mut Vec<u8>, most: usize) -> Option<()> {
         for _ in 0..self.m.count(0, 0) {
             if out.len() > most { return None }
+            let from = out.len();
             if self.wide == 0 {
                 let front = self.m.count(0, 1);
                 if front < 3 || front > most { return None }
@@ -311,6 +313,7 @@ impl<C: Coder, const AVX: bool, const G: usize> Stream<C, AVX, G> {
                 let n = out.len() - start - self.wide;
                 for k in 0..self.wide { out[start + k] = (n >> (8 * (self.wide - 1 - k))) as u8 }
             }
+            self.was += out.len() - from;
         }
         Some(())
     }

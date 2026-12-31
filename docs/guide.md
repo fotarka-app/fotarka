@@ -39,8 +39,24 @@ Only a small window opens, and each new right-click gets its own. It shows the t
 - With "Close this window when all went well" it disappears when it is done, but never when something needs your attention.
 - Work that is started twice shares the processor, so both take longer.
 
-**Watch prediction** shows how the compressor predicts a photo or video. It replays a recording of the real work and never changes the result.
-Files that are packed with a general method have no view.
+### The prediction view
+
+![The prediction view of a photo](view-dark.png)
+
+**Watch prediction** shows how the files are predicted while they are packed or restored, at the speed at which it really happens. If nothing is being worked on, it shows the file that is chosen in the list: one photo, one frame of a video, or a part of anything else. Nothing is saved then.
+
+- It works for **every kind of file**. Photos and videos are shown as pictures. H.264 and HEVC videos are shown as maps of their details and movements. Everything else is shown byte by byte: blue is text, green small numbers, orange large ones.
+- One picture is large. A click on another one, or the keys 1 to 4, make that one large:
+  1. what is packed so far
+  2. what was predicted
+  3. the difference, which is what has to be stored
+  4. how much space each part needs
+- On the right you see how one place was predicted. Point at the picture to choose another place.
+- The line under the name of the file says which method was used, and on which graphics card, if it was one. If a file stays as it is, it says why.
+- Before a large video or file can be shown, a part of it is packed first: that can take some seconds.
+- A modern processor does a photo in less than half a second. Choose a slower speed to see more of it, or drag the line at the bottom.
+- What comes to the window is a recording. During long work it shows one photo, frame or part after another, but not all of them. The packed files are the same with and without the view.
+- Windows' method for repeats doesn't tell how it works inside, so the view searches the repeats again. The space is what the part really took, shared out over its bytes.
 
 ## Whole folders in one file
 
@@ -313,7 +329,6 @@ RAW and JPEG photos, compared with other programs: see [What it saves](savings.m
   - The files can differ by a few hundredths of a percent in size depending on which card made them. They all restore exactly.
   - On the command line, `fka cards` shows all cards, and `--card NAME` uses one of them. Give it more than once for several.
 - For videos the card has a part in packing only. Restoring them is faster too, on every computer, because their new method suits the processor better.
-- The prediction view shows the method of the processor for these files, because the card's method has nothing to show.
 
 ## Where things are kept
 

@@ -9,7 +9,7 @@ EXE = os.path.join(HERE, "fka.exe")
 DRAGGER = os.path.join(HERE, "fotarka-drag.exe")
 OPENER = os.path.join(HERE, "fotarka-open.exe")
 HIDE = subprocess.CREATE_NO_WINDOW
-TITLE = "Fotarka 1.16.0"
+TITLE = "Fotarka 1.17.0"
 PHOTOS = (*options.RAWS, *options.KINDS["take_jpeg"], *options.KINDS["take_other"])
 VIDEOS = options.KINDS["take_video"]
 DOWNLOADS = "https://github.com/fotarka-app/fotarka/releases/latest"
@@ -780,7 +780,7 @@ class App:
     def watch(self):
         """Shows the files in progress, or else the chosen one."""
         if not self.watcher or not self.watcher.winfo_exists():
-            self.watcher = watch.Watch(self.root, EXE, lambda: options.count(self.set["threads"]))
+            self.watcher = watch.Watch(self.root, EXE, lambda: options.count(self.set["threads"]), lambda: options.pack_choices(self.set))
             self.watcher.bind("<Destroy>", lambda e: e.widget is self.watcher and self.tell("watch off"))
         if self.proc:
             self.watcher.live()
@@ -792,7 +792,7 @@ class App:
                 self.watcher.photo(path)
             else:
                 self.watcher.destroy()
-                messagebox.showinfo(TITLE, "Add a photo or video first, and select it in the list.")
+                messagebox.showinfo(TITLE, "Add a file first, and select it in the list.")
 
     def options_changed(self):
         if self.theme != self.set["theme"]:

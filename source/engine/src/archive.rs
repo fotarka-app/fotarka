@@ -44,6 +44,7 @@ pub struct Entry {
 
 impl Entry {
     pub fn is_folder(&self) -> bool { self.kind == FOLDER }
+    pub fn is_packed(&self) -> bool { self.kind == PACKED }
     pub fn path(&self) -> PathBuf { std::ffi::OsString::from_wide(&self.path).into() }
     fn write(&self) -> Vec<u8> {
         let mut o = vec![self.kind];
@@ -415,6 +416,7 @@ fn build(t: &Tables, mut all: Look, mut old: Option<&mut Healed>, again: &dyn Fn
                         let i = next.fetch_add(1, SeqCst);
                         if i >= end || stopped() { break }
                         let (p, e) = &list[i];
+                        crate::watch::set_name(&p.to_string_lossy());
                         if there[i] { continue }
                         let r = if e.kind == TAKEN { if still(p, e) { take(t, p, e).map(|z| (Some(z), Vec::new(), e.hash)) } else { Err(changed(p)) } } else { fs::read(p).map_err(|e| format!("Can't read {}: {e}", p.display())).and_then(|d| {
                             if d.len() as u64 != e.size || !same_as(p, e) { return Err(changed(p)) }
@@ -495,6 +497,7 @@ fn build(t: &Tables, mut all: Look, mut old: Option<&mut Healed>, again: &dyn Fn
 fn large(t: &Tables, p: &Path, e: &Entry, pen: &mut Pen, step: &dyn Fn(u64) -> bool) -> Result<Entry, String> {
     let no = |e: std::io::Error| format!("Can't read {}: {e}", p.display());
     let mut e = e.clone();
+    crate::watch::set_name(&p.to_string_lossy());
     let mut from = File::open(p).map_err(no)?;
     let begin = pen.at;
     pen.line(&e)?; // written again at the end, when all is known
@@ -875,6 +878,7 @@ pub fn unpack(t: &Tables, path: &Path, to: Option<&Path>, only: &[PathBuf], step
     let one = |e: &Entry, step: &dyn Fn(u64) -> bool| {
         if stopped() { return }
         let place = to.map(|t| t.join(e.path()));
+        crate::watch::set_name(&path.join(e.path()).to_string_lossy());
         let run = || -> Result<(), String> {
             let mut z = good.lock().unwrap().0.again().map_err(no)?;
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| restore(t, &mut z, e, place.as_deref(), step))).unwrap_or(Err(DAMAGED.into()))

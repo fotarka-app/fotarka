@@ -1158,11 +1158,88 @@ impl Reader {
         }
         r.as_mut().filter(|r| r.l.shape == l.shape)
     }
+    /// A copy of the last frame, if somebody wants to see it later.
+    pub fn before(&self, wanted: bool) -> Option<Frame> { self.last.clone().filter(|_| wanted) }
+    pub fn now(&mut self) -> Option<(&Layout, &mut Frame)> { Some((&self.l, self.last.as_mut()?)) }
+    /// How the last frame was predicted, for the window. `old`: the one before it.
+    pub fn show(&self, old: Option<&Frame>, to: &crate::watch::Claim, kind: u32, cell: usize) {
+        use crate::watch;
+        let Some(f) = &self.last else { return };
+        let (l, begun) = (&self.l, std::time::Instant::now());
+        let around = &Around::new(l, f, old);
+        let rows = l.shape.high.div_ceil(crate::pool::limit().max(1) * 2);
+        crate::pool::parallel((0..l.shape.high.div_ceil(rows)).map(|k| move || {
+            let part = k * rows..((k + 1) * rows).min(l.shape.high);
+            to.run(k, watch::Sheet::new(kind, begun, cell, l.shape.wide[0] * cell, part.len() * cell), || self.show_rows(f, old, around, part));
+        }).collect());
+    }
+    fn show_rows(&self, f: &Frame, old: Option<&Frame>, around: &Around, rows: std::ops::Range<usize>) {
+        #[cfg(target_arch = "x86_64")]
+        if crate::mix::quick() {
+            #[target_feature(enable = "avx2,bmi1,bmi2,lzcnt")]
+            unsafe fn quick(r: &Reader, f: &Frame, old: Option<&Frame>, around: &Around, rows: std::ops::Range<usize>) { r.show_rows_::<true>(f, old, around, rows) }
+            // SAFETY: the processor was just checked.
+            return unsafe { quick(self, f, old, around, rows) };
+        }
+        self.show_rows_::<false>(f, old, around, rows)
+    }
+    #[inline(always)]
+    fn show_rows_<const AVX: bool>(&self, f: &Frame, old: Option<&Frame>, around: &Around, rows: std::ops::Range<usize>) {
+        use crate::watch;
+        let (l, m) = (&self.l, &self.m);
+        let need = |c: u16| (ONE as f32 / c.max(1) as f32).log2();
+        let costs: Vec<f32> = m.chances.iter().map(|c| need(*c)).collect();
+        for p in 0..l.planes() {
+            let (w, spread, key) = (l.shape.wide[p], l.shape.wide[0] / l.shape.wide[p], &m.mean[p * 2 + old.is_some() as usize]);
+            let s = Means { l, p, mean: f.mean.as_ptr(), miss: f.miss.as_ptr(), quality: &f.quality, old };
+            for y in rows.clone() {
+                let mut bits = vec![0f32; w];
+                for half in 0..2 { for i in (0..l.count(p, y, half)).step_by(TEAM) {
+                    // SAFETY: all numbers are there, and nothing is written.
+                    let spot = unsafe { Spot::new(l, around, f.v.as_ptr() as *mut i16, old.map(|o| o.v.as_ptr()), p, y, half, i) };
+                    let signs = m.guess[p * 2 + old.is_some() as usize];
+                    for j in 1..l.n {
+                        let (e, z) = unsafe { spot.expect::<AVX>(m, j, signs) };
+                        for t in 0..(l.count(p, y, half) - i).min(TEAM) {
+                            let v = unsafe { *spot.here.add(j * spot.s + t) };
+                            let size = v.unsigned_abs() as u32;
+                            let k = symbol(size);
+                            let sign = if v == 0 { 0.0 } else if signs { let right = m.trust[trust(z[t], size, e[t])]; need(if (z[t] < 0) == (v < 0) { right } else { ONE as u16 - right }) } else { 1.0 };
+                            bits[2 * (i + t) + ((half + y) & 1)] += costs[spot.context(e[t], j) * SYMBOLS + k] + BITS[k] as f32 + sign;
+                        }
+                    }
+                } }
+                for x in 0..w {
+                    let b = l.mean[p] + y * w + x;
+                    let (q, miss) = (f.quality[b].max(1) as f32, f.miss[b]);
+                    // SAFETY: all averages are there.
+                    let (c, (g, base)) = unsafe { (s.context(key, &s.misses(x, y)) * SYMBOLS, s.known(x, y)) };
+                    let k = symbol(miss.unsigned_abs());
+                    let bits = bits[x] + need(m.mean_chances[c + k]) + BITS[k] as f32 + (miss != 0) as u32 as f32;
+                    let (real, guess) = (f.mean[b] as f32 * q, f.mean[b].wrapping_sub(miss) as f32 * q);
+                    let yy = y - rows.start;
+                    if p < 3 { watch::block(x * spread, yy, spread, 1, p, real, guess, bits as f64) } else { watch::spend(x * spread, yy, spread, 1, bits as f64) }
+                    if p == 0 && watch::wants_cell(x, yy) {
+                        let v = |k: usize| key.value[k] as f32 / 4096.0;
+                        let then = v(6) + v(7) + v(8) + v(9) + v(10);
+                        let left = 1.0 - (0..5).map(v).sum::<f32>() - v(10);
+                        let at = |k: usize| (g[k] + base) as f32 * q;
+                        let mut known = vec![((0, -1), left, base as f32 * q), ((1, 0), v(0), at(0)), ((1, -1), v(1), at(1)), ((1, 1), v(2), at(2)), ((0, -2), v(3), at(3)), ((2, 0), v(4), at(4))];
+                        if old.is_some() { known.push(((0, 0), then, at(10))) }
+                        let cell = if l.shape.side == 16 { 16 } else { 8 };
+                        let list = |f: fn(&((i8, i8), f32, f32)) -> f32| known.iter().map(f).collect::<Vec<f32>>();
+                        watch::look(x * cell, yy * cell, guess, real, bits as f64, &known.iter().map(|k| k.0).collect::<Vec<_>>(), &list(|k| k.1), &list(|k| k.2));
+                    }
+                }
+            }
+        }
+    }
     /// The next frame. `new` has its quality.
-    pub fn next(&mut self, mut new: Frame, z: &mut &[u8]) -> Option<(&Layout, &mut Frame)> {
+    pub fn next(&mut self, mut new: Frame, z: &mut &[u8]) -> Option<()> {
         let n = read(&self.l, &self.m, z, &mut new, self.last.as_ref())?;
         *z = &z[n..];
-        Some((&self.l, self.last.insert(new)))
+        self.last = Some(new);
+        Some(())
     }
 }
 

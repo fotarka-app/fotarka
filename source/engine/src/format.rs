@@ -134,7 +134,7 @@ pub fn pack(t: &Tables, d: &[u8]) -> Result<Vec<u8>, String> {
         out.extend_from_slice(&z[0]);
         return Ok(out);
     }
-    pack_with(t, d, None)
+    shown(|show| pack_with(t, d, show))
 }
 
 /// Packs a picture file, such as PNG or TIFF. None if we don't understand it, or if another method is better.
@@ -157,18 +157,27 @@ pub(crate) fn sure<T: Clone + PartialEq + Default>(data: &mut [T], code: impl Fn
     (again == data).then_some(z)
 }
 
+/// Does this with a RAW photo, and gives the window a recording if it waits for one.
+pub fn shown(f: impl FnOnce(Option<&mut Vec<u8>>) -> Result<Vec<u8>, String>) -> Result<Vec<u8>, String> {
+    let (claim, mut seen) = (watch::claim(), Vec::new());
+    let r = f(claim.is_some().then_some(&mut seen));
+    if let (Some(c), true, false) = (claim, r.is_ok(), seen.is_empty()) { c.save(&seen) }
+    r
+}
+
 /// Packs a camera photo. With `show`, a recording of the predictions for the window is put there.
-pub fn pack_with(t: &Tables, d: &[u8], mut show: Option<&mut Vec<u8>>) -> Result<Vec<u8>, String> {
+pub fn pack_with(t: &Tables, d: &[u8], show: Option<&mut Vec<u8>>) -> Result<Vec<u8>, String> { pack_by(t, d, show, crate::gpu::USE.load(std::sync::atomic::Ordering::Relaxed)) }
+/// `card`: the method for graphics cards may be used.
+pub fn pack_by(t: &Tables, d: &[u8], mut show: Option<&mut Vec<u8>>, card: bool) -> Result<Vec<u8>, String> {
     let (begun, on) = (std::time::Instant::now(), show.is_some());
     if d.len() as u64 > MAX_FILE { return Err("This photo is too large.".into()) }
     let raw = find(d);
     // Sony keeps its preview before the pixels. Others, such as Hasselblad, have it elsewhere: photo.rs finds it.
     let sony = raw.as_ref().is_ok_and(|r| largest(d).is_some_and(|p| p.end <= r.offset) || photo::previews(d, &[(r.offset, r.width * r.height * 2)]).is_empty());
-    let card = crate::gpu::USE.load(std::sync::atomic::Ordering::Relaxed) && !on;
     if !sony || card {
         let done = std::thread::scope(|s| {
             let hash = s.spawn(|| sha256(d));
-            let z = catch_unwind(AssertUnwindSafe(|| photo::pack(t, d, show.as_deref_mut(), sony))).ok().flatten();
+            let z = catch_unwind(AssertUnwindSafe(|| photo::pack(t, d, show.as_deref_mut(), sony, card))).ok().flatten();
             z.map(|(a, s, kind)| (a, s, kind, hash.join().unwrap()))
         });
         let mut clock = std::time::Instant::now();
@@ -210,7 +219,7 @@ pub fn pack_with(t: &Tables, d: &[u8], mut show: Option<&mut Vec<u8>>) -> Result
         let small = s.spawn(move || if size > 0 { jpeg::pack(t, &d[at..at + size]).ok() } else { None });
         let strips = parallel(parts().map(|p| move || {
             let mut px: Vec<u16> = p.chunks_exact(2).map(|b| rank[value(b) as usize]).collect();
-            let mut w = on.then(|| watch::Strip::new(begun, width, px.len() / width));
+            let mut w = on.then(|| watch::Strip::new(begun, width, px.len() / width, watch::Sensor::BAYER));
             let z = sure(&mut px, |e, px| fast::code(e, px, width, max, w.as_mut()), |c, px| fast::code(c, px, width, max, None));
             // The numbers must also lead back to the real values.
             let same = px.iter().zip(p.chunks_exact(2)).all(|(&v, b)| values.get(v as usize) == Some(&value(b)));
@@ -222,7 +231,7 @@ pub fn pack_with(t: &Tables, d: &[u8], mut show: Option<&mut Vec<u8>>) -> Result
         (side, small, strips, hash.join().unwrap())
     });
     let (strips, seen): (Vec<_>, Vec<_>) = strips.into_iter().unzip();
-    if let Some(s) = show { *s = watch::finish(seen.into_iter().flatten().collect(), rows, turn(d), values) }
+    if let Some(s) = show { *s = watch::finish(seen.into_iter().flatten().collect(), rows, turn(d), values, pixels.len()) }
     let size = if small.is_some() { size } else { 0 };
     let mut streams = vec![side.ok_or(CHECK)?, small.unwrap_or_default()];
     for s in strips { streams.push(s.ok_or(CHECK)?) }
@@ -340,7 +349,9 @@ fn side(t: &Tables, z: &[u8], h: &Head) -> Result<Vec<u8>, String> {
 }
 
 pub fn unpack(t: &Tables, z: &[u8]) -> Result<Vec<u8>, String> {
-    unpack_with(t, z, None)
+    // (JPEG and pictures ask for themselves.)
+    if !info(z, z.len() as u64).is_ok_and(|i| i.kind.has_preview()) { return unpack_with(t, z, None) }
+    shown(|show| unpack_with(t, z, show))
 }
 
 pub fn unpack_with(t: &Tables, z: &[u8], show: Option<&mut Vec<u8>>) -> Result<Vec<u8>, String> {
@@ -375,7 +386,7 @@ fn photo(t: &Tables, z: &[u8], h: &Head, show: Option<&mut Vec<u8>>) -> Result<V
     let mut pixels = |max: i32| parallel(px.chunks_mut(h.rows * h.raw.width).zip(&h.strips).map(|(p, r)| {
         let (z, width) = (&z[r.clone()], h.raw.width);
         move || {
-            let mut w = on.then(|| watch::Strip::new(begun, width, p.len() / width));
+            let mut w = on.then(|| watch::Strip::new(begun, width, p.len() / width, watch::Sensor::BAYER));
             let mut d = Decoder::new(z);
             if h.old { pixels::code(&mut d, t, p, width, max, w.as_mut()) } else { fast::code(&mut d, p, width, max, w.as_mut()) }
             w
@@ -397,7 +408,7 @@ fn photo(t: &Tables, z: &[u8], h: &Head, show: Option<&mut Vec<u8>>) -> Result<V
     };
     let values = table(&side);
     if values.is_empty() || side.len() < 8192 + h.raw.offset { return Err(String::new()) }
-    if let Some(s) = show { *s = watch::finish(seen.into_iter().flatten().collect(), h.rows, turn(&side[8192..]), &values) }
+    if let Some(s) = show { *s = watch::finish(seen.into_iter().flatten().collect(), h.rows, turn(&side[8192..]), &values, px.len() * 2) }
     let mut out = vec![0u8; h.size as usize];
     let (a, rest) = out.split_at_mut(h.raw.offset);
     let (b, c) = rest.split_at_mut(px.len() * 2);

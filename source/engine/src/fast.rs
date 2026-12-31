@@ -2,7 +2,7 @@
 //! learns from 32 pixels at once and codes a value in one step, with a learned distribution instead of yes/no questions.
 use crate::coder::*;
 use crate::lanes::*;
-use crate::watch::{influence, Strip, NEAR, PLACES};
+use crate::watch::{influence, influence_around, Strip, AROUND, NEAR, PLACES};
 
 const M: usize = 6; // margin left and right
 const TOP: usize = 6;
@@ -633,9 +633,9 @@ unsafe fn strip<C: Coder, V: Lanes, const WATCH: bool, const MODE: u8>(c: &mut C
                     if w.wants(x, y) {
                         let mut mix = [0f32; N];
                         for k in 0..N { mix[k] = (slow[g].w[k] * ws + fast[g].w[k] * wf) / (ws + wf) }
-                        let mut near = [0f32; NEAR];
-                        for k in 0..NEAR { near[k] = at(PLACES[k].0 as usize, PLACES[k].1 as isize) }
-                        w.look(x, y, mu, s, val, bits, influence(&mix), near);
+                        let of = |p: &(i8, i8)| at(p.0 as usize, p.1 as isize);
+                        if MODE == XTRANS { w.look(x, y, mu, s, val, bits, &AROUND, &influence_around(&mix), &AROUND.each_ref().map(of)) }
+                        else { let near: [f32; NEAR] = PLACES.each_ref().map(of); w.look(x, y, mu, s, val, bits, &PLACES, &influence(&mix), &near) }
                     }
                 }
             }
@@ -719,21 +719,21 @@ pub fn code<C: Coder>(c: &mut C, px: &mut [u16], width: usize, max: i32, watch: 
 }
 
 /// The same for the colours of a Fujifilm X-Trans sensor. Strips must begin at a multiple of 6 rows.
-pub fn code_xtrans<C: Coder>(c: &mut C, px: &mut [u16], width: usize, max: i32) {
-    run::<C, false, XTRANS>(c, px, &mut [], width, max, None, NOT)
+pub fn code_xtrans<C: Coder>(c: &mut C, px: &mut [u16], width: usize, max: i32, watch: Option<&mut Strip>) {
+    if watch.is_some() { run::<C, true, XTRANS>(c, px, &mut [], width, max, watch, NOT) } else { run::<C, false, XTRANS>(c, px, &mut [], width, max, None, NOT) }
 }
 
 /// Sony's lossy numbers. `heads` has the largest and the smallest value of every 16 pixels; `width` is a multiple of 32.
-pub fn code_sony<C: Coder>(c: &mut C, px: &mut [u16], heads: &mut [[u16; 2]], width: usize) {
+pub fn code_sony<C: Coder>(c: &mut C, px: &mut [u16], heads: &mut [[u16; 2]], width: usize, watch: Option<&mut Strip>) {
     assert!(width % 32 == 0 && heads.len() == px.len() / 16);
-    run::<C, false, SONY>(c, px, heads, width, 2047, None, NOT)
+    if watch.is_some() { run::<C, true, SONY>(c, px, heads, width, 2047, watch, NOT) } else { run::<C, false, SONY>(c, px, heads, width, 2047, None, NOT) }
 }
 
 const NOT: Steps = Steps { group: 1, old: true, full: 0, last: [0; 2], begun: [false; 2], size: 0 };
 
 /// Panasonic's numbers; `max` is the largest pixel. The width is a multiple of the group.
-pub fn code_steps<C: Coder>(c: &mut C, px: &mut [u16], width: usize, max: i32, steps: Steps) {
-    run::<C, false, STEPS>(c, px, &mut [], width, max, None, steps)
+pub fn code_steps<C: Coder>(c: &mut C, px: &mut [u16], width: usize, max: i32, steps: Steps, watch: Option<&mut Strip>) {
+    if watch.is_some() { run::<C, true, STEPS>(c, px, &mut [], width, max, watch, steps) } else { run::<C, false, STEPS>(c, px, &mut [], width, max, None, steps) }
 }
 
 /// How many bits Sony leaves out for this difference between the largest and the smallest value.

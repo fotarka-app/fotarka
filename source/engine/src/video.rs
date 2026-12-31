@@ -297,9 +297,9 @@ fn jpeg_pack(t: &Tables, d: &[u8], show: bool) -> Option<(Vec<u8>, bool)> {
     jpeg::pack(t, &full).ok().map(|z| (z, true))
 }
 
-fn jpeg_unpack(t: &Tables, z: &[u8], own: bool, size: usize) -> Option<Vec<u8>> {
+fn jpeg_unpack(t: &Tables, z: &[u8], own: bool, size: usize, show: bool) -> Option<Vec<u8>> {
     let extra = if own { 420 } else { 0 };
-    let mut d = jpeg::unpack(t, z, size + extra).ok()?;
+    let mut d = jpeg::unpack_shown(t, z, size + extra, if show { watch::claim() } else { None }, false).ok()?;
     if own { if d.len() < 422 { return None } d.drain(2..422); }
     (d.len() == size).then_some(d)
 }
@@ -457,10 +457,14 @@ fn show(k: usize, method: u8, across: usize, planes: &[flat::Plane], rows: usize
     });
     Some(c)
 }
-fn shown(c: Option<watch::Claim>, method: u8) {
+/// `was`: the bytes of the frame.
+fn shown(c: Option<watch::Claim>, method: u8, was: usize) {
     let Some(c) = c else { return };
     c.end(0);
-    c.show(match method { HAP | FLAT => watch::How { gain: 4.0, turn: 1, ..Default::default() }, PRORES | PRORES_RAW => watch::How { yuv: true, stretch: true, gain: 4.0, turn: 1, ..Default::default() }, _ => watch::How { yuv: true, stretch: true, gain: 2.0, turn: 1, ..Default::default() } })
+    c.show(watch::How { was, ..how(method) })
+}
+fn how(method: u8) -> watch::How {
+    match method { HAP | FLAT => watch::How { gain: 4.0, turn: 1, ..Default::default() }, PRORES | PRORES_RAW => watch::How { yuv: true, stretch: true, gain: 4.0, turn: 1, ..Default::default() }, _ => watch::How { yuv: true, stretch: true, gain: 2.0, turn: 1, ..Default::default() } }
 }
 
 /// A group of frames. None if it was stopped, or if no frame is as we expect.
@@ -490,15 +494,15 @@ pub fn pack_group(t: &Tables, method: u8, across: usize, planes: &[flat::Plane],
         let (s, k) = (side.len(), notes.len());
         notes.push(MODEL);
         let done = if method == HAP {
-            hap_read(f, &mut side, &mut notes, &mut last).map(|mut b| { let w = show(seen.len(), method, across, planes, b.len() / across); m.hap().code(&mut c, t, &mut b, across); shown(w, method) })
+            hap_read(f, &mut side, &mut notes, &mut last).map(|mut b| { let w = show(seen.len(), method, across, planes, b.len() / across); m.hap().code(&mut c, t, &mut b, across); shown(w, method, n) })
         } else if method == RED {
-            red::read(f, &mut side, true).map(|r| { notes.push(n as u32); let (a, b) = r.area(); let w = show(seen.len(), method, a, planes, b); m.red().code(&mut c, t, r); shown(w, method) })
+            red::read(f, &mut side, true).map(|r| { notes.push(n as u32); let (a, b) = r.area(); let w = show(seen.len(), method, a, planes, b); m.red().code(&mut c, t, r); shown(w, method, n) })
         } else if method == MJPEG {
             jpeg_pack(t, f, seen.len() > 1).map(|(z, own)| { notes.extend([own as u32, n as u32, z.len() as u32]); data.extend_from_slice(&z) })
         } else if method == FLAT {
             let w = show(seen.len(), method, across, planes, 0);
             let r = flat::pack(&mut c, t, planes, f, &mut side, &mut notes);
-            shown(w, method);
+            shown(w, method, n);
             r
         } else if method == PRORES_RAW {
             praw::read(f, &mut side, &mut notes).and_then(|f| {
@@ -506,7 +510,7 @@ pub fn pack_group(t: &Tables, method: u8, across: usize, planes: &[flat::Plane],
                 let (a, b) = plan.area();
                 let w = show(seen.len(), method, a, planes, b);
                 m.raw().code(&mut c, t, f, &plan);
-                shown(w, method);
+                shown(w, method, n);
                 Some(())
             })
         } else {
@@ -515,7 +519,7 @@ pub fn pack_group(t: &Tables, method: u8, across: usize, planes: &[flat::Plane],
                 let (a, b) = plan.area();
                 let w = show(seen.len(), method, a, planes, b);
                 m.prores().code(&mut c, t, f, &plan);
-                shown(w, method);
+                shown(w, method, n);
                 Some(())
             })
         };
@@ -614,6 +618,17 @@ fn unpack_quick(method: u8, mut z: &[u8], size: usize) -> Option<(Vec<u8>, Vec<(
     let mut out: Vec<u8> = Vec::with_capacity(size);
     let mut seen: Vec<std::ops::Range<usize>> = Vec::new();
     let (mut told, mut reader): (_, Option<tides::Reader>) = (0, None);
+    let mut count = 0;
+    // The second frame has one before it to predict from.
+    let mut show = |r: &tides::Reader, old: Option<&tides::Frame>, size: usize, took: f32| {
+        count += 1;
+        if count != frames.min(2) { return }
+        let Some(c) = watch::claim() else { return };
+        let (kind, cell, usual) = if method == RED_QUICK { (watch::RED, 16, RED) } else { (watch::PRORES, 8, PRORES) };
+        let seconds = watch::pace().map_or(took, |p| p.1);
+        r.show(old, &c, kind, cell);
+        c.show(watch::How { was: size, order: watch::BOARD, seconds, method: "fast", ..how(usual) });
+    };
     for _ in 0..*notes.next()? {
         if stopped() { return None }
         tick(out.len() - told);
@@ -634,7 +649,10 @@ fn unpack_quick(method: u8, mut z: &[u8], size: usize) -> Option<(Vec<u8>, Vec<(
                 let mut f = red::empty(side)?;
                 let r = tides::Reader::of(&mut reader, || red::tides(&f), &mut z, frames)?;
                 let new = red::start_tides(&r.l, &f);
-                let (l, o) = r.next(new, &mut z)?;
+                let (begun, old) = (std::time::Instant::now(), r.before(watch::wanted()));
+                r.next(new, &mut z)?;
+                show(r, old.as_ref(), n, begun.elapsed().as_secs_f32());
+                let (l, o) = r.now()?;
                 red::from_tides(l, o, &mut f);
                 side = side.get(red::write(&f, side, n, &mut out)?..)?;
             }
@@ -646,10 +664,14 @@ fn unpack_quick(method: u8, mut z: &[u8], size: usize) -> Option<(Vec<u8>, Vec<(
                 let quality = side.get(used..used + prores::slices(&plan))?;
                 let mut new = r.l.empty();
                 prores::spread(&plan, &r.l, quality, &mut new);
-                let (l, o) = r.next(new, &mut z)?;
+                let (begun, old) = (std::time::Instant::now(), r.before(watch::wanted()));
+                r.next(new, &mut z)?;
+                let whole = begun.elapsed();
+                let (l, o) = r.now()?;
                 let f = prores::from_tides(&plan, l, o, quality);
                 if prores::write(&plan, &f, side, &mut out)? != used { return None }
                 side = &side[used + quality.len()..];
+                show(reader.as_ref()?, old.as_ref(), out.len() - start, whole.as_secs_f32());
             }
         }
         if out.len() > size { return None }
@@ -700,11 +722,11 @@ pub fn unpack_group(t: &Tables, method: u8, mut z: &[u8], size: usize) -> Option
                 let mut b = vec![[0u16; 4]; all / 8];
                 let w = show(seen.len() + 1, method, across, &planes, b.len() / across);
                 m.hap().code(&mut c, t, &mut b, across);
-                shown(w, method);
                 let raw: Vec<u8> = b.iter().flatten().flat_map(|v| v.to_le_bytes()).collect();
                 out.extend_from_slice(take(&mut side, head)?);
                 let mut at = 0;
                 for n in lengths { out.extend_from_slice(&hap::snap(raw.get(at..at + n)?, PARTS[version])); at += n }
+                shown(w, method, out.len() - start);
             }
             _ if method == RED => {
                 let n = *notes.next()? as usize;
@@ -713,23 +735,23 @@ pub fn unpack_group(t: &Tables, method: u8, mut z: &[u8], size: usize) -> Option
                 let (a, b) = r.area();
                 let w = show(seen.len() + 1, method, a, &planes, b);
                 m.red().code(&mut c, t, r);
-                shown(w, method);
                 let used = red::write(m.red().last()?, side, n, &mut out)?;
+                shown(w, method, n);
                 side = side.get(used..)?;
             }
             _ if method == MJPEG => {
                 let (own, n, packed) = (*notes.next()? == 1, *notes.next()? as usize, *notes.next()? as usize);
                 if n > size - start.min(size) { return None }
-                out.extend_from_slice(&jpeg_unpack(t, take(&mut z, packed)?, own, n)?);
+                out.extend_from_slice(&jpeg_unpack(t, take(&mut z, packed)?, own, n, seen.len() > 1)?);
             }
-            _ if method == FLAT => { let w = show(seen.len() + 1, method, across, &planes, 0); flat::unpack(&mut c, t, &planes, &mut side, &mut notes, &mut out)?; shown(w, method) }
+            _ if method == FLAT => { let w = show(seen.len() + 1, method, across, &planes, 0); flat::unpack(&mut c, t, &planes, &mut side, &mut notes, &mut out)?; shown(w, method, out.len() - start) }
             _ if method == PRORES_RAW => {
                 let plan = praw::plan(side, &mut notes)?;
                 let (a, b) = plan.area();
                 let w = show(seen.len() + 1, method, a, &planes, b);
                 m.raw().code(&mut c, t, praw::empty(&plan), &plan);
-                shown(w, method);
                 let used = praw::write(&plan, m.raw().last()?, side, &mut out)?;
+                shown(w, method, out.len() - start);
                 side = side.get(used..)?;
             }
             _ => {
@@ -737,8 +759,8 @@ pub fn unpack_group(t: &Tables, method: u8, mut z: &[u8], size: usize) -> Option
                 let (a, b) = plan.area();
                 let w = show(seen.len() + 1, method, a, &planes, b);
                 m.prores().code(&mut c, t, prores::empty(&plan), &plan);
-                shown(w, method);
                 let used = prores::write(&plan, m.prores().last()?, side, &mut out)?;
+                shown(w, method, out.len() - start);
                 side = side.get(used..)?;
             }
         }
@@ -749,31 +771,19 @@ pub fn unpack_group(t: &Tables, method: u8, mut z: &[u8], size: usize) -> Option
     (out.len() == size && notes.next().is_none()).then_some(out)
 }
 
-/// Is somebody making a picture for the window already?
-static SHOWING: AtomicBool = AtomicBool::new(false);
-
 /// Groups with fewer bytes stay with the usual method: the model of the other one alone would be a good part of them.
 const SMALL: usize = 1 << 20;
 
-/// If the window wants to see how frames are predicted: the usual method shows it with two frames, because the one for graphics cards has nothing to show.
-fn picture(t: &Tables, method: u8, across: usize, d: &[u8], frames: &[(usize, usize)]) {
-    let Some(first) = frames.first() else { return };
-    if !watch::wanted() || SHOWING.swap(true, Relaxed) { return }
-    let of = |f: &(usize, usize)| &d[f.0..f.0 + f.1];
-    let two: Vec<_> = std::iter::once(*first).chain(frames.iter().find(|f| of(f) != of(first)).copied()).collect();
-    watch::EARLY.store(two.len(), std::sync::atomic::Ordering::SeqCst);
-    let _ = pack_group(t, method, across, &[], &Default::default(), d, &two);
-    SHOWING.store(false, Relaxed);
-}
-
 /// How the method for graphics cards does this group. None if it can't, or if it doesn't save anything.
-fn quicker(t: &Tables, i: &Index, method: u8, d: &[u8], p: &Piece, cards: &Mutex<Vec<usize>>) -> Option<(u8, Vec<u8>)> {
+fn quicker(t: &Tables, method: u8, d: &[u8], p: &Piece, cards: &Mutex<Vec<usize>>) -> Option<(u8, Vec<u8>)> {
     let kind = match method { PRORES => PRORES_QUICK, RED => RED_QUICK, _ => return None };
     if d.len() < SMALL { return None }
-    picture(t, method, i.across, d, &p.frames);
     for sure in [false, true] {
+        let begun = std::time::Instant::now();
         let (z, card) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| pack_quick(kind, d, &p.frames, sure))).ok().flatten()?;
-        if larger(t, kind, &z, d.len()).is_some_and(|b| b == d) {
+        // The window sees the prediction while it is checked, but at the speed of the packing.
+        let (device, seconds) = (card.map_or(String::new(), crate::gpu::name), begun.elapsed().as_secs_f32() / p.frames.len() as f32);
+        if watch::paced(device, seconds, || larger(t, kind, &z, d.len())).is_some_and(|b| b == d) {
             if z.len() + z.len() / 64 >= d.len() { return None }
             if let Some(k) = card { let mut c = cards.lock().unwrap(); if c.len() <= k { c.resize(k + 1, 0) } c[k] += 1 }
             return Some((kind, z));
@@ -785,7 +795,7 @@ fn quicker(t: &Tables, i: &Index, method: u8, d: &[u8], p: &Piece, cards: &Mutex
 
 fn smaller(t: &Tables, i: &Index, method: u8, d: &[u8], p: &Piece, quick: Option<&Mutex<Vec<usize>>>) -> Option<(u8, Vec<u8>)> {
     if let Some(cards) = quick.filter(|_| !p.frames.is_empty()) {
-        if let Some(r) = quicker(t, i, method, d, p, cards) { return Some(r) }
+        if let Some(r) = quicker(t, method, d, p, cards) { return Some(r) }
         if stopped() { return None }
     }
     if !p.frames.is_empty() {
@@ -799,16 +809,17 @@ fn smaller(t: &Tables, i: &Index, method: u8, d: &[u8], p: &Piece, quick: Option
         if stopped() { return None }
         if d.len() > blocks::BLOCK { return None } // stored
     }
-    squeeze(d).filter(|z| expand(z, d.len()).is_some_and(|b| b == d)).map(|z| (LZMS, z))
+    let begun = std::time::Instant::now();
+    let z = squeeze(d);
+    if !p.frames.is_empty() { blocks::show_repeats(d, z.as_ref().map_or(d.len(), |z| z.len()), begun.elapsed().as_secs_f32()) }
+    z.filter(|z| expand(z, d.len()).is_some_and(|b| b == d)).map(|z| (LZMS, z))
 }
 
 fn larger(t: &Tables, method: u8, z: &[u8], size: usize) -> Option<Vec<u8>> {
     match method {
-        LZMS => expand(z, size),
+        LZMS => { let begun = std::time::Instant::now(); let d = expand(z, size)?; if size > 1 << 16 { blocks::show_repeats(&d, z.len(), begun.elapsed().as_secs_f32()) } Some(d) }
         PRORES_QUICK | RED_QUICK => std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let (d, frames) = unpack_quick(method, z, size)?;
-            picture(t, if method == RED_QUICK { RED } else { PRORES }, 1, &d, &frames);
-            Some(d)
+            unpack_quick(method, z, size).map(|r| r.0)
         })).ok().flatten(),
         HAP..=PRORES_RAW => std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unpack_group(t, method, z, size))).ok().flatten(),
         _ => None,
@@ -854,7 +865,7 @@ const HEAVY: usize = 512 << 20;
 pub fn pack(t: &Tables, i: &Index, from: &mut (impl Read + Seek), size: u64, to: &mut impl Write, step: &dyn Fn(u64) -> bool) -> Result<([u8; 32], u64, usize), String> {
     let mut method = i.method().ok_or(DAMAGED)?;
     let fast = || FAST.load(Relaxed) || crate::gpu::USE.load(Relaxed) && !crate::gpu::names().is_empty();
-    let heavy = if !watch::once() && i.method().is_some_and(|m| [PRORES, RED].contains(&m)) && fast() { heavy(i, from) } else { None };
+    let heavy = if i.method().is_some_and(|m| [PRORES, RED].contains(&m)) && fast() { heavy(i, from) } else { None };
     let mut parts = Vec::new();
     if stream(method) {
         if !watch::once() { parts = samples(i, from, size).map_err(|e| format!("Can't read this file: {e}"))? }
@@ -897,6 +908,7 @@ pub fn pack(t: &Tables, i: &Index, from: &mut (impl Read + Seek), size: u64, to:
             watch::EARLY.store(enough.min(3), std::sync::atomic::Ordering::SeqCst);
             let skip: usize = pieces.drain(..k).map(|p| p.size).sum();
             from.seek(SeekFrom::Start(skip as u64)).map_err(|e| format!("Can't read this file: {e}"))?;
+            pieces.truncate(4);
         }
         let mut pieces = pieces.into_iter().peekable();
         while pieces.peek().is_some() || !busy.is_empty() {

@@ -513,7 +513,7 @@ fn is_plain(all: &[Plan]) -> bool { all.iter().all(|p| p.wrap == PLAIN) }
 /// Codes pixels: model and the streams. The whole file is restored and compared at the end, so nothing is proven here.
 fn sheet(p: &Plan, begun: std::time::Instant, rows: usize) -> watch::Sheet { watch::Sheet::new(watch::PICTURE, begun, (p.width / 1000).max(1), p.width, rows) }
 /// Most kinds keep red first, a few blue.
-fn colours(d: &[u8], p: &Plan) -> watch::How { watch::How { swap: p.channels > 2 && (d.starts_with(b"BM") || d.starts_with(&[0x76, 0x2F, 0x31, 1]) || tga(d).is_some()), gain: 4.0, turn: if upside_down(d) { 4 } else { 1 }, ..Default::default() } }
+fn colours(d: &[u8], p: &Plan) -> watch::How { watch::How { was: p.areas.iter().map(|a| a[1]).sum(), swap: p.channels > 2 && (d.starts_with(b"BM") || d.starts_with(&[0x76, 0x2F, 0x31, 1]) || tga(d).is_some()), gain: 4.0, turn: if upside_down(d) { 4 } else { 1 }, ..Default::default() } }
 /// Some BMP and TGA files start with the row at the bottom.
 fn upside_down(d: &[u8]) -> bool { if d.starts_with(b"BM") { num(d, 22, 4, true).is_some_and(|h| (h as i32) > 0) } else { d.len() > 18 && d[17] & 0x20 == 0 && tga(d).is_some() } }
 

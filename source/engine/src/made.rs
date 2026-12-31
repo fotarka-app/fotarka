@@ -167,3 +167,38 @@ fn with_the_card() {
         assert!(format::unpack(&t, &z).unwrap() == d, "{name}: not the same");
     }
 }
+
+/// The window gets a recording of every kind of RAW photo, while it is packed and while it is restored, and the result is the same with and without it.
+/// MADE=folder keeps the files and the recordings.
+#[test]
+fn all_are_shown() {
+    let t = Tables::new();
+    let (w, h) = (1200usize, 804usize);
+    let mut all: Vec<(String, Vec<u8>, u32)> = Vec::new();
+    for (l, k) in [(0usize, 1usize), (3, 1), (3, 2)] { all.push((format!("canon {l} {k}.cr3"), crx::made(&picture(w, h, 14, 0), w, h, l, k), if l == 0 { 0 } else { 10 })) }
+    for x in [true, false] { all.push((format!("fuji {x}.raf"), fuji::made(&picture(w, h, 14, 0), w, h, x, 14), 0)) }
+    all.push(("olympus.orf".into(), orf(w, h), 0));
+    all.push(("pentax.pef".into(), pef(w, h), 0));
+    for (v, bits, w) in [(4usize, 12usize, 1400usize), (5, 12, 1400), (6, 14, 1100), (7, 14, 1008)] { all.push((format!("panasonic {v}.rw2"), rw2(v, bits, w, 900).0, 0)) }
+    let keep = |name: &str, d: &[u8]| if let Ok(f) = std::env::var("MADE") { std::fs::write(std::path::Path::new(&f).join(name), d).unwrap() };
+    for (name, d, kind) in &all {
+        keep(name, d);
+        let good = |v: &[u8], what: &str| {
+            let word = |k: usize| u32::from_le_bytes(v[8 + 4 * k..12 + 4 * k].try_into().unwrap()) as usize;
+            assert!(v.starts_with(b"ARWTRC3\0") && word(0) == *kind as usize && word(1) > 50 && word(2) > 40 && word(5) > 100, "{name}, {what}");
+        };
+        let mut seen = Vec::new();
+        let plain = format::pack_by(&t, d, None, false).unwrap();
+        assert!(format::pack_by(&t, d, Some(&mut seen), false).unwrap() == plain, "{name}: another result");
+        good(&seen, "packed");
+        keep(&format!("{name}.packed"), &seen);
+        let mut again = Vec::new();
+        assert!(format::unpack_with(&t, &plain, Some(&mut again)).unwrap() == *d, "{name}: not the same");
+        good(&again, "restored");
+        keep(&format!("{name}.restored"), &again);
+        // The prediction is the same in both directions.
+        let n = |v: &[u8]| { let word = |k: usize| u32::from_le_bytes(v[8 + 4 * k..12 + 4 * k].try_into().unwrap()) as usize; (44 + 4 * word(3) + 4 + 4 * word(8), word(1) * word(2) * 7) };
+        let ((a, m), (b, _)) = (n(&seen), n(&again));
+        assert!(seen[a..a + m] == again[b..b + m], "{name}: other pictures");
+    }
+}

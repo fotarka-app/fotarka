@@ -1,6 +1,6 @@
 //! Any kind of bytes: tables, text, and pictures in files that have no method of their own. Sixteen contexts for every bit: the bytes
 //! before, what followed the last time the same bytes came, and the bytes beside and above, when the data has rows.
-use crate::{coder::*, jmodel::{hash, Net, Sets}};
+use crate::{watch, coder::*, jmodel::{hash, Net, Sets}};
 
 /// How far the byte above is (0: there are no rows), and how many bytes a pixel has.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
@@ -75,6 +75,8 @@ fn model<C: Coder>(c: &mut C, t: &Tables, d: &mut [u8], f: Form) {
     let mut found = [0usize; 2];
     let mut long = [0usize; 2];
     let mut word = 0i32;
+    let show = watch::reads();
+    if show { watch::shape(f.row, step) }
     for i in 0..d.len() {
         let get = |k: usize| if k <= i && k > 0 { d[i - k] as i32 } else { 0 };
         let (c1, c2, c3, c4) = (get(1), get(2), get(3), get(4));
@@ -106,6 +108,7 @@ fn model<C: Coder>(c: &mut C, t: &Tables, d: &mut [u8], f: Form) {
         let near = (long[0].min(63).ilog2_or() * 4 + long[1].min(15).ilog2_or().min(3)) as usize;
         let expect = if m0 >= 0 { m0 & 255 } else if m1 >= 0 { m1 & 255 } else { -1 };
         let mut v = 0usize;
+        let mut seen = watch::Bits::new(if show { c.bits() } else { 0.0 });
         for half in 0..2usize {
             if half == 1 { for x in &mut h { *x = (*x ^ (v as u32 + 1)).wrapping_mul(0x2545F491) ^ *x >> 13 } }
             let p = net.place(h);
@@ -115,10 +118,12 @@ fn model<C: Coder>(c: &mut C, t: &Tables, d: &mut [u8], f: Form) {
             for k in (0..4).rev() {
                 let bit = d[i] >> (4 * (1 - half) + k) & 1 == 1;
                 node = node * 2 | net.bit(c, t, &p, s, node, bit) as usize;
+                if show { seen.bit(c.bits(), v << (4 - k) | node & ((1 << (4 - k)) - 1), (4 * (1 - half) + k) as u32) }
             }
             v = v << 4 | node & 15;
         }
         d[i] = v as u8;
+        if show { let (guess, bits) = seen.end(v as u8); let m = (long[0] == 0) as usize; watch::byte(i, guess, bits, found[m], long[m]) }
     }
 }
 

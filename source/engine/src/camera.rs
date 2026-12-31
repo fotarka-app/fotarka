@@ -123,6 +123,20 @@ fn nikon_start(d: &[u8], dirs: &[usize], little: bool) -> Option<[usize; 4]> {
     None
 }
 
+/// The colours of a Fujifilm X-Trans sensor, for the window: 6 x 6 of them.
+pub fn xtrans(d: &[u8], gone: usize) -> Option<[u8; 36]> {
+    if !d.starts_with(b"FUJIFILMCCD-RAW ") { return None }
+    let mut at = num(d, 92, 4, false)?.checked_sub(gone)?;
+    let count = num(d, at, 4, false)?.min(500);
+    at += 4;
+    for _ in 0..count {
+        let (tag, n) = (num(d, at, 2, false)?, num(d, at + 2, 2, false)?);
+        if tag == 0x131 && n == 36 { let c = d.get(at + 4..at + 40)?; return Some(std::array::from_fn(|k| c[35 - k] & 3)) }
+        at += 4 + n;
+    }
+    None
+}
+
 pub fn find(d: &[u8]) -> Vec<Plan> {
     let mut out = Vec::new();
     if d.starts_with(b"FUJIFILMCCD-RAW ") {

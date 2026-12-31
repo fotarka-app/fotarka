@@ -1027,12 +1027,49 @@ fn read_model(t: &Tables, z: &[u8], width: usize, height: usize, like: Option<&M
     (m.groups.iter().all(|&g| (g as usize) < SETS) && m.chances.chunks_exact(SYMBOLS).all(|c| c[0] > 0 && c.iter().sum::<u32>() == ONE)).then_some(m)
 }
 
+/// What the window needs to show how the pixels were predicted.
+pub struct Shown { m: Model, seconds: f32, device: String }
+impl Shown {
+    /// `px`: the pixels again. `values`: what the numbers stand for, if they aren't the pixels themselves.
+    pub fn show(&self, px: &[u16], turn: u32, values: &[u16], was: usize) -> Vec<u8> {
+        let (m, all) = (&self.m, passes(self.m.swap));
+        let err = errors(px, m, &all);
+        let (p, e) = (px.as_ptr() as usize, err.as_ptr() as usize);
+        let views: Vec<View> = all.iter().enumerate().map(|(k, pass)| View::new(m, pass, k, Layout::rows(m))).collect();
+        let mut seen = crate::watch::Passes::new(m.width, m.height);
+        seen.each(m.height, |to, rows| for (v, pass) in views.iter().zip(&all) {
+            // Of each pass, about 16 places in a row.
+            let every = (m.width / 16 / pass.step).max(1);
+            let round = 6 - pass.step.trailing_zeros().clamp(2, 6); // of 5, from coarse to fine
+            for y in (rows.start.saturating_sub(pass.oy).div_ceil(pass.step) * pass.step + pass.oy..rows.end).step_by(pass.step) { for x in (pass.ox..m.width).step_by(pass.step) {
+                // SAFETY: every place is in the picture.
+                let (at, size) = unsafe { let at = v.predict(p as *const u16, y, x); let size = v.size(&v.parts(&v.around(e as *const u16, y, x, 16, 0), &at)); (at, size) };
+                let real = px[y * m.width + x];
+                let s = (real as i32 >> low(size)) - View::zero(size, at.mu);
+                let s = if s > 0 && s < SYMBOLS as i32 { s as usize } else { 0 };
+                let bits = (ONE as f32 / m.chances[v.context(size, at.mu) * SYMBOLS + s].max(1) as f32).log2() + if s == 0 { 16.0 } else { low(size) as f32 };
+                let guess = at.mu as f32 / 16.0;
+                to.pixel(x, y, guess, real as f32, bits);
+                if pass.step > 32 || x / pass.step % every != every / 2 || y / pass.step % every != x / pass.step / every % every || pass.taps.is_empty() { continue }
+                // SAFETY: as above.
+                let near: [i32; TAPS] = unsafe { v.around(p as *const u16, y, x, m.mean as i32, 0) };
+                let w = v.weights(y, x);
+                let mut count: Vec<f32> = w[..TAPS].iter().map(|w| *w as f32 / 4096.0).collect();
+                let rest = (1.0 - count.iter().sum::<f32>() + w[TAPS] as f32 / 262_144.0) / 4.0;
+                for k in pass.own { count[k] += rest }
+                to.look(round, x, y, guess, 2f32.powf((size as f32 - 16.0) / 4.0), real as f32, bits, pass.taps.iter().map(|t| (-t.0 as i8, t.1 as i8)).collect(), count, near.iter().map(|v| *v as f32).collect());
+            } }
+        });
+        seen.finish(self.seconds, self.device.clone(), turn, values, was)
+    }
+}
+
 /// How many streams `pack` makes.
 pub const STREAMS: usize = 3;
 
 /// Packs the pixels of a Bayer sensor with the graphics card. The processor restores them, before anything is saved:
 /// a card that makes mistakes can't do any harm. None if there is no card, or if anything went wrong.
-pub fn pack(t: &Tables, px: &mut [u16], width: usize, height: usize, max: u32) -> Option<Vec<Vec<u8>>> {
+pub fn pack(t: &Tables, px: &mut [u16], width: usize, height: usize, max: u32) -> Option<(Vec<Vec<u8>>, Shown)> {
     if width < LEAST || height < LEAST || px.len() != width * height || px.len() < WORTH || max == 0 { return None }
     // Which two of the four colours are the green ones? Those that are most alike.
     let (mut a, mut b) = (0u64, 0u64);
@@ -1041,10 +1078,12 @@ pub fn pack(t: &Tables, px: &mut [u16], width: usize, height: usize, max: u32) -
         a += px[i + 1].abs_diff(px[i + width]) as u64;
         b += px[i].abs_diff(px[i + width + 1]) as u64;
     } }
-    let (m, ends, states, words, err) = crate::gpu::with(0, px.len(), |g| {
+    let (m, ends, states, words, err, seconds, place) = crate::gpu::with(0, px.len(), |g| {
+        let begun = std::time::Instant::now();
         let (m, ends, states, words) = g.encode(px, width, height, max, b < a)?;
+        let seconds = begun.elapsed().as_secs_f32();
         let err = g.errors(&m)?;
-        Some((m, ends, states, words, err))
+        Some((m, ends, states, words, err, seconds, g.place))
     })?;
     let mut clock = std::time::Instant::now();
     let (same, model) = std::thread::scope(|s| {
@@ -1058,11 +1097,11 @@ pub fn pack(t: &Tables, px: &mut [u16], width: usize, height: usize, max: u32) -
     for k in 0..ends.len() { table.extend_from_slice(&u16::try_from(ends[k] - if k > 0 { ends[k - 1] } else { 0 }).ok()?.to_le_bytes()) }
     let words = bytes_of(&words);
     crate::gpu::time("model and streams", &mut clock);
-    Some(vec![model, table, words])
+    Some((vec![model, table, words], Shown { m, seconds, device: crate::gpu::name(place) }))
 }
 
 /// The pixels, with the graphics card if it may be used, or else with the processor. `sure`: only with the processor.
-pub fn unpack(t: &Tables, z: &[&[u8]], width: usize, height: usize, sure: bool) -> Option<Vec<u16>> {
+pub fn unpack(t: &Tables, z: &[&[u8]], width: usize, height: usize, sure: bool) -> Option<(Vec<u16>, Shown)> {
     if width < LEAST || height < LEAST || width.checked_mul(height)? > 1 << 30 || z.len() != STREAMS { return None }
     let m = read_model(t, z[0], width, height, None)?;
     let (states, sizes) = z[1].split_at_checked(4 * m.lanes)?;
@@ -1073,8 +1112,9 @@ pub fn unpack(t: &Tables, z: &[&[u8]], width: usize, height: usize, sure: bool) 
     let mut words = vec![0u16; z[2].len() / 2];
     let n = 1 << 20;
     parallel(words.chunks_mut(n).zip(z[2].chunks(2 * n)).map(|(w, z)| move || w.iter_mut().zip(z.chunks_exact(2)).for_each(|(w, b)| *w = u16::from_le_bytes([b[0], b[1]]))).collect());
-    if !sure { if let Some(px) = crate::gpu::with_ready(width * height, |g| g.decode(&m, &ends, &states, &words)) { return Some(px) } }
-    decode(&m, &ends, &states, &words)
+    if !sure { if let Some(px) = crate::gpu::with_ready(width * height, |g| { let begun = std::time::Instant::now(); g.decode(&m, &ends, &states, &words).map(|px| (px, begun.elapsed().as_secs_f32(), g.place)) }) { return Some((px.0, Shown { m, seconds: px.1, device: crate::gpu::name(px.2) })) } }
+    let begun = std::time::Instant::now();
+    decode(&m, &ends, &states, &words).map(|px| (px, Shown { m, seconds: begun.elapsed().as_secs_f32(), device: String::new() }))
 }
 
 fn bytes_of(words: &[u16]) -> Vec<u8> {
@@ -1164,7 +1204,7 @@ mod tests {
         for k in 0..ends.len() { table.extend_from_slice(&((ends[k] - if k > 0 { ends[k - 1] } else { 0 }) as u16).to_le_bytes()) }
         let z = [write_model(&t, &m), table, bytes_of(&words)];
         let get = |z: &[Vec<u8>; 3]| unpack(&t, &[&z[0], &z[1], &z[2]], w, h, true);
-        assert!(get(&z).unwrap() == px);
+        assert!(get(&z).unwrap().0 == px);
         assert!(check(&m, &ends, &states, &words, &mut px, None));
         let mut r = 5u32;
         let mut next = |n: usize| { r = r.wrapping_mul(1664525).wrapping_add(1013904223); (r >> 8) as usize % n };

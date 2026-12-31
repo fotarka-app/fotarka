@@ -795,7 +795,7 @@ fn sheet(l: &Headers, begun: std::time::Instant, k: usize, count: usize) -> watc
     let (h, v) = (l.parts.iter().map(|p| p.h).max().unwrap_or(1), l.parts.iter().map(|p| p.v).max().unwrap_or(1));
     watch::Sheet::new(watch::JPEG, begun, 8, l.across * h * 8, rows * v * 8)
 }
-fn how(l: &Headers, d: &[u8]) -> watch::How { watch::How { yuv: l.parts.len() == 3, gain: 4.0, turn: turn(d).max(1), ..Default::default() } }
+fn how(l: &Headers, d: &[u8], was: usize) -> watch::How { watch::How { was, yuv: l.parts.len() == 3, gain: 4.0, turn: turn(d).max(1), ..Default::default() } }
 
 pub fn pack_shown(t: &Tables, d: &[u8], show: Option<watch::Claim>, best: bool) -> Result<Vec<u8>, String> {
     let begun = std::time::Instant::now();
@@ -841,7 +841,7 @@ pub fn pack_shown(t: &Tables, d: &[u8], show: Option<watch::Claim>, best: bool) 
     if !same { return Err(ODD.into()) }
     let mut streams = streams.into_iter().collect::<Option<Vec<_>>>().ok_or(ODD)?;
     streams.insert(0, work(|| bytes::sure(t, &other)).ok_or(ODD)?);
-    if let Some(s) = show { s.show(how(&l, d)) }
+    if let Some(s) = show { s.show(how(&l, d, d.len())) }
     let mut out = Vec::new();
     for v in [headers, pad as usize, count, l.blocks()] { out.extend_from_slice(&(v as u32).to_le_bytes()) }
     for s in &streams { out.extend_from_slice(&(s.len() as u32).to_le_bytes()) }
@@ -889,7 +889,7 @@ pub fn unpack_shown(t: &Tables, z: &[u8], size: usize, show: Option<watch::Claim
     let list = bands(&l, blocks.iter_mut().map(|b| &mut b[..]).collect(), count);
     let seen = &show;
     parallel(list.into_iter().zip(&streams[1..]).enumerate().map(|(k, (mut b, s))| { let l = &l; move || match seen { Some(c) => c.run(k, sheet(l, begun, k, count), || code(&mut Decoder::new(s), t, l, &mut b, best)), None => code(&mut Decoder::new(s), t, l, &mut b, best) } }).collect());
-    if let Some(s) = show { s.show(how(&l, &other)) }
+    if let Some(s) = show { s.show(how(&l, &other, size)) }
     work(|| rebuild(&other, &blocks, pad, size))
 }
 

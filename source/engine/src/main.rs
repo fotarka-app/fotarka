@@ -11,7 +11,7 @@ use std::time::Instant;
 /// A line for whoever listens. If the window is gone, the work must end properly, not with a crash that leaves half a file.
 macro_rules! say { ($($a:tt)*) => {{ let _ = writeln!(std::io::stdout(), $($a)*); }} }
 
-const HELP: &str = "Fotarka 1.16.0 - packs photos and videos without losing anything
+const HELP: &str = "Fotarka 1.17.0 - packs photos and videos without losing anything
 
   fka pack    [-o folder] photos or folders...   makes photo.arw.fka files
   fka unpack  [-o folder] files or folders...    restores the exact files
@@ -791,20 +791,11 @@ fn one(t: &Tables, mode: &str, source: &Path, relative: &Path, folder: Option<&P
     }
     // Camera photos with pixels that we can't predict are treated like any other file too.
     if mode == "pack" && !format::is_known(&data) { drop(data); return pack_picture(t, source, &place) }
-    // One camera photo at a time is recorded, and only when the last recording was taken.
-    let raw = mode == "pack" || format::info(&data, size).is_ok_and(|i| !matches!(i.kind, format::Kind::Jpeg | format::Kind::Finest | format::Kind::Picture | format::Kind::Fresh));
-    let claim = if raw { watch::claim() } else { None };
-    let mut seen = Vec::new();
-    let waves = mode != "pack" && format::info(&data, size).is_ok_and(|i| i.kind == format::Kind::Waves);
-    let card = waves || mode == "pack" && fotarka::gpu::USE.load(SeqCst);
-    let record = (claim.is_some() && !card).then_some(&mut seen);
-    let out = if mode == "pack" { format::pack_with(t, &data, record) } else { format::unpack_with(t, &data, record) };
-    // The method for graphics cards has nothing to show. The recording is made with the other one then.
-    if let (true, true, Ok(out)) = (card, claim.is_some(), &out) { let _ = format::pack_with(t, if waves { out } else { &data }, Some(&mut seen)); }
-    if let Some(c) = claim { if out.is_ok() && !seen.is_empty() { c.save(&seen) } }
+    let card = mode == "pack" && fotarka::gpu::USE.load(SeqCst);
+    let out = if mode == "pack" { format::pack(t, &data) } else { format::unpack(t, &data) };
     // Photos that are mostly something else than pixels: the slightly smaller files of the processor's method may be just small enough.
-    let slow = card && mode == "pack" && out.as_ref().is_ok_and(|o| !gains(o.len() as u64, size)) && !pool::stopped();
-    let out = if slow { format::pack_with(t, &data, Some(&mut Vec::new())) } else { out };
+    let slow = card && out.as_ref().is_ok_and(|o| !gains(o.len() as u64, size)) && !pool::stopped();
+    let out = if slow { format::pack_by(t, &data, None, false) } else { out };
     let out = match out {
         Err(_) if mode == "pack" && format::find(&data).is_err() => { drop(data); return pack_blocks(t, source, &place) }
         o => o?,
@@ -830,40 +821,42 @@ fn low_priority() {
     unsafe { SetPriorityClass(GetCurrentProcess(), 0x4000) };
 }
 
-/// Works on a file only for the window: nothing is saved but the recording.
+/// Works on a file only for the window: nothing is saved but the recording. It is made with the method that the file gets, and the program ends then.
 fn watch_one(t: &Tables, source: &Path, to: &Path) -> Result<(), String> {
     let no = |e: std::io::Error| format!("Can't read this file: {e}");
     let size = fs::metadata(source).map_err(no)?.len();
-    let mut start = Vec::new();
-    fs::File::open(source).and_then(|f| f.take(400).read_to_end(&mut start)).map_err(no)?;
+    if size == 0 { return Err("This file is empty.".into()) }
     watch::set_name(&source.to_string_lossy());
-    let packed = is_packed(source);
-    let kind = if packed { Some(format::info(&start, size)?) } else { None };
     let _ = fs::remove_file(to);
-    if let Some(i) = kind.as_ref().filter(|i| i.kind.large()) {
-        watch::aim(Some(to.into()), true);
-        let mut z = fs::File::open(source).map_err(no)?;
-        z.seek(SeekFrom::Start(i.start as u64)).map_err(no)?;
-        return blocks::unpack(t, i.kind, &mut z, i.size, &mut std::io::sink(), &|_| true).map(|_| ());
-    }
-    if !packed && (is_video(source) || size > 1 << 30) {
-        watch::aim(Some(to.into()), true);
-        let mut f = fs::File::open(source).map_err(no)?;
-        return if fotarka::video::index(&mut f, size).is_some_and(|i| i.method().is_some()) { blocks::pack(t, &mut f, size, &mut std::io::sink(), &|_| true).map(|_| ()) } else { Ok(()) };
-    }
-    let d = fs::read(source).map_err(no)?;
-    let raw = kind.map_or(!d.starts_with(&[0xFF, 0xD8]) && format::is_known(&d), |i| !matches!(i.kind, format::Kind::Jpeg | format::Kind::Finest | format::Kind::Picture | format::Kind::Fresh));
-    if raw {
-        let mut seen = Vec::new();
-        let waves = packed && format::info(&start, size)?.kind == format::Kind::Waves;
-        let d = if waves { format::unpack(t, &d)? } else { d }; // (shown with the method that is not for graphics cards)
-        let _ = if packed && !waves { format::unpack_with(t, &d, Some(&mut seen))? } else { format::pack_with(t, &d, Some(&mut seen))? };
-        watch::aim(Some(to.into()), true);
-        if let (false, Some(c)) = (seen.is_empty(), watch::claim()) { c.save(&seen) }
-        return Ok(());
-    }
     watch::aim(Some(to.into()), true);
-    if packed { format::unpack(t, &d).map(|_| ()) } else if d.starts_with(&[0xFF, 0xD8]) { format::pack(t, &d).map(|_| ()) } else { format::pack_picture(t, &d); Ok(()) }
+    let step = |_: u64| true;
+    if is_packed(source) {
+        let mut z = Healed::open(source).map_err(no)?;
+        let mut start = Vec::new();
+        z.seek(SeekFrom::Start(0)).and_then(|_| Read::by_ref(&mut z).take(400).read_to_end(&mut start)).map_err(no)?;
+        let i = format::info(&start, size)?;
+        if i.kind == format::Kind::Archive {
+            // The largest file in it that is packed.
+            let n = z.size();
+            let all = archive::list(t, &mut z, n)?;
+            let Some(e) = all.iter().filter(|e| e.is_packed()).max_by_key(|e| e.size.min(1 << 30)) else { return Err("No file in this archive could be made smaller, so there is nothing to show.".into()) };
+            archive::unpack(t, source, None, &[e.path()], &step)?;
+        } else if i.kind.large() {
+            z.seek(SeekFrom::Start(i.start as u64)).map_err(no)?;
+            blocks::unpack(t, i.kind, &mut z, i.size, &mut std::io::sink(), &step)?;
+        } else { format::unpack(t, &fs::read(source).map_err(no)?)?; }
+        return Err("There is nothing to show for this file.".into());
+    }
+    let mut why = String::new();
+    if size <= 1 << 30 && !is_video(source) {
+        let d = fs::read(source).map_err(no)?;
+        let photo = (d.starts_with(&[0xFF, 0xD8]) || format::is_known(&d)) && format::pack(t, &d).is_ok();
+        if !photo { format::pack_picture(t, &d); }
+    }
+    let mut f = fs::File::open(source).map_err(no)?;
+    if let Err(e) = blocks::pack(t, &mut f, size, &mut std::io::sink(), &step) { why = e }
+    // No method recorded anything: at least its bytes can be seen.
+    blocks::sample(t, &mut f, size, None, &why).map_err(no)
 }
 
 #[global_allocator]
@@ -885,9 +878,12 @@ fn main() {
     }
     if mode == "watch" && args.len() >= 3 {
         pool::set_limit(args.get(3).and_then(|v| v.to_str()).and_then(|v| v.parse().ok()).unwrap_or(0));
+        for a in &args[4.min(args.len())..] {
+            match a.to_str() { Some("--fast-video") => &fotarka::video::FAST, Some("--smallest") => &fotarka::video::SMALLEST, Some("--smallest-jpeg") => &fotarka::jpeg::SMALLEST, _ => continue }.store(true, SeqCst);
+        }
         // Ends the program as soon as there is a recording.
         let r = watch_one(&t, Path::new(&args[1]), Path::new(&args[2]));
-        eprintln!("{}", r.err().unwrap_or_else(|| "There is no prediction view for this file: it is packed with a general method that doesn't know its pixels.".into()));
+        eprintln!("{}", r.err().unwrap_or_else(|| "There is nothing to show for this file.".into()));
         std::process::exit(1);
     }
     if mode == "list" && args.len() == 2 {

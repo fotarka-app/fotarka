@@ -390,6 +390,9 @@ pub fn with_ready<T>(pixels: usize, f: impl Fn(&mut Gpu) -> Option<T>) -> Option
     with(1, pixels, f)
 }
 
+/// The name of one of the cards in use.
+pub fn name(place: usize) -> String { CARDS.get().and_then(|c| c.lock().get(place).map(|o| o.name.clone())).unwrap_or_default() }
+
 /// Lets a card work, as soon as one has a place. None if there is no card, if none may be used, or if all of them failed.
 /// A card that fails is not used any more. `what`: 0 is packing, 1 is restoring, 2 is packing videos.
 pub fn with<T>(what: usize, pixels: usize, f: impl Fn(&mut Gpu) -> Option<T>) -> Option<T> {

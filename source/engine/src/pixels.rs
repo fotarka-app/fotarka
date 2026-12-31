@@ -307,7 +307,7 @@ fn strip<C: Coder, const WATCH: bool, const AVX: bool>(c: &mut C, t: &Tables, px
                         for k in 0..N { mix[k] = (slow[g].w[k] * ws + fast[g].w[k] * wf) / (ws + wf) }
                         let mut near = [0f32; NEAR];
                         for k in 0..NEAR { near[k] = at(PLACES[k].0 as usize, PLACES[k].1 as isize) }
-                        w.look(x, y, mu, s, val, bits, influence(&mix), near);
+                        w.look(x, y, mu, s, val, bits, &PLACES, &influence(&mix), &near);
                     }
                 }
             }

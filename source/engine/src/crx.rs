@@ -1,7 +1,7 @@
 //! Canon CR3 (v1.6). The pixels are in four planes, each packed line by line with run lengths and Golomb codes. RAW has them
 //! as they are; C-RAW has wavelet numbers. Both are undone here, and can be written again in exactly the same way.
 //! The description of the format comes from LibRaw (Alexey Danilchenko and Alex Tutubalin, LGPL 2.1 / CDDL).
-use crate::{camera::{num, How, Plan}, coder::*, jmodel::{hash, level, Net, Sets}, pool::parallel};
+use crate::{camera::{num, How, Plan}, watch, coder::*, jmodel::{hash, level, Net, Sets}, pool::parallel};
 
 /// Reads or writes the codes: `v` is what to write; what was read (or written) comes back.
 trait Codes {
@@ -453,22 +453,25 @@ const SLICES: usize = 16;
 fn slice(b: &Band, k: usize) -> (usize, usize) { (b.h * k / SLICES, b.h * (k + 1) / SLICES) }
 
 /// Codes one slice of all bands in place.
-fn code<C: Coder>(c: &mut C, t: &Tables, list: &[Band], v: &mut [Vec<i32>], k: usize) {
+fn code<C: Coder>(c: &mut C, t: &Tables, list: &[Band], v: &mut [Vec<i32>], k: usize, layout: usize) {
     #[cfg(target_arch = "x86_64")]
     if is_x86_feature_detected!("avx2") && is_x86_feature_detected!("bmi2") && is_x86_feature_detected!("bmi1") && is_x86_feature_detected!("lzcnt") && std::env::var_os("FOTARKA_NO_AVX2").is_none() {
         // SAFETY: the processor has these. The steps are the same either way.
-        return unsafe { quick(c, t, list, v, k) };
+        return unsafe { quick(c, t, list, v, k, layout) };
     }
-    model(c, t, list, v, k)
+    model(c, t, list, v, k, layout)
 }
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2,bmi1,bmi2,lzcnt")]
-unsafe fn quick<C: Coder>(c: &mut C, t: &Tables, list: &[Band], v: &mut [Vec<i32>], k: usize) { model(c, t, list, v, k) }
+unsafe fn quick<C: Coder>(c: &mut C, t: &Tables, list: &[Band], v: &mut [Vec<i32>], k: usize, layout: usize) { model(c, t, list, v, k, layout) }
 
 #[inline(always)]
-fn model<C: Coder>(c: &mut C, t: &Tables, list: &[Band], v: &mut [Vec<i32>], k: usize) {
+fn model<C: Coder>(c: &mut C, t: &Tables, list: &[Band], v: &mut [Vec<i32>], k: usize, layout: usize) {
     let mut net = Net::new(t, 13, 16 * 16, 16 * 16, 16 * 16, 64, crate::jmodel::RATE);
     let mut signs = Net::new(t, 10, 64, 64, 64, 64, crate::jmodel::RATE);
+    // The window shows the smallest picture: every number of a larger one is beside a point of it.
+    let (show, levels) = (watch::on(), list.iter().map(|b| b.kind.div_ceil(3)).max().unwrap_or(0));
+    let mut paid = if show { c.bits() } else { 0.0 };
     // The same band of another plane, the band below it, and the other two of its level.
     let find = |b: &Band, plane: usize, kind: usize| list.iter().position(|o| o.tile == b.tile && o.plane == plane && o.kind == kind);
     for (i, b) in list.iter().enumerate() {
@@ -492,6 +495,8 @@ fn model<C: Coder>(c: &mut C, t: &Tables, list: &[Band], v: &mut [Vec<i32>], k: 
         let plane = (b.plane > 0) as i32 + (b.plane == 2) as i32;
         let id = (b.kind as i32) * 4 + plane;
         let mut usual = 64i32; // mean size * 16
+        let (finer, left, top) = (lev.max(1) - 1, b.tile.0 >> levels, slice(list.iter().find(|o| o.tile == b.tile && o.plane == b.plane && o.kind == 0).unwrap_or(b), k).0);
+        let (cx, cy) = corner(layout, b.plane);
         for y in 0..rows {
             for x in 0..w {
                 let at = |dx: isize, dy: usize| -> i32 { let q = x as isize + dx; if q < 0 || q >= w as isize || dy > y { 0 } else { now[(y - dy) * w + q as usize] } };
@@ -528,39 +533,63 @@ fn model<C: Coder>(c: &mut C, t: &Tables, list: &[Band], v: &mut [Vec<i32>], k: 
                 }
                 usual += (n.min(4000) * 256 - usual * 16) / 256;
                 now[i] = guess.wrapping_add(value);
+                if show {
+                    let bits = c.bits() - paid;
+                    paid = c.bits();
+                    let (px, py) = (left + (x >> finer), ((y + from) >> finer).saturating_sub(top));
+                    watch::spend(px, py, 1, 1, bits);
+                    if first {
+                        let share = if cx == cy { 1.0 } else { 0.5 };
+                        watch::light_of(px, py, cx + cy, share, now[i] as f32, guess as f32);
+                        if b.plane == 1 && watch::wants_cell(px, py) { watch::look(px * 16, py * 16, guess as f32, now[i] as f32, bits, &[(0, -1), (1, 0), (1, -1)], &if guess == l { [1.0, 0.0, 0.0] } else if guess == u { [0.0, 1.0, 0.0] } else { [1.0, 1.0, -1.0] }, &[l as f32, u as f32, lu as f32]) }
+                    }
+                }
             }
+            if show && first { watch::row(y, y + 1) }
         }
     }
 }
 #[inline(always)]
 fn fine(v: i32) -> i32 { crate::jmodel::fine(v) }
 
+/// Some rows of the smallest picture. None if there are tiles below each other.
+fn sheet(list: &[Band], k: usize, begun: std::time::Instant) -> Option<watch::Sheet> {
+    if list.iter().any(|b| b.tile.1 > 0) { return None }
+    let levels = list.iter().map(|b| b.kind.div_ceil(3)).max()?;
+    let (w, rows) = list.iter().filter(|b| b.kind == 0).map(|b| { let (a, z) = slice(b, k); ((b.tile.0 >> levels) + b.w, z - a) }).max()?;
+    (levels > 0 && rows > 0).then(|| watch::Sheet::new(watch::WAVELET, begun, 16, w * 16, rows * 16))
+}
+/// How the window shows it.
+pub fn how(turn: u32, was: usize) -> watch::How { watch::How { raw: true, gain: 6.0, turn, was, ..Default::default() } }
+
 /// The streams, and all bytes that they don't explain. None if the exact bytes would not come back.
-pub fn pack(t: &Tables, d: &[u8], p: &Plan) -> Option<(Vec<Vec<u8>>, Vec<u8>)> {
+pub fn pack(t: &Tables, d: &[u8], p: &Plan, show: Option<&watch::Sheets>) -> Option<(Vec<Vec<u8>>, Vec<u8>)> {
+    let (begun, layout) = (std::time::Instant::now(), shape(p).layout);
     let (list, numbers, left) = read_all(d, p)?;
     if write_all(p, &numbers, &left)? != d[p.areas[0].0..][..p.areas[0].1] || numbers.iter().flatten().any(|v| v.abs() > 1 << 21) { return None }
     let (list, numbers) = (&list, &numbers);
     let streams = parallel((0..SLICES).map(|k| move || {
         let mut own: Vec<Vec<i32>> = list.iter().zip(numbers).map(|(b, v)| { let (a, z) = slice(b, k); v[a * b.w..z * b.w].to_vec() }).collect();
         let mut e = Encoder::new();
-        code(&mut e, t, list, &mut own, k);
+        match show.zip(sheet(list, k, begun)) { Some((s, new)) => s.run(k, new, || code(&mut e, t, list, &mut own, k, layout)), None => code(&mut e, t, list, &mut own, k, layout) }
         let z = e.finish();
         let mut again: Vec<Vec<i32>> = own.iter().map(|v| vec![0; v.len()]).collect();
-        code(&mut Decoder::new(&z), t, list, &mut again, k);
+        code(&mut Decoder::new(&z), t, list, &mut again, k, layout);
         list.iter().zip(numbers).zip(&again).all(|((b, v), x)| { let (a, z) = slice(b, k); v[a * b.w..z * b.w] == x[..] }).then_some(z)
     }).collect()).into_iter().collect::<Option<Vec<_>>>()?;
     Some((streams, left))
 }
 
 /// The numbers from the streams. Then `finish` writes the bytes.
-pub fn unpack(t: &Tables, streams: &[&[u8]], p: &Plan, left: &[u8]) -> Option<Vec<u8>> {
-    let s = shape(p);
+pub fn unpack(t: &Tables, streams: &[&[u8]], p: &Plan, left: &[u8], show: Option<&watch::Sheets>) -> Option<Vec<u8>> {
+    let (begun, s) = (std::time::Instant::now(), shape(p));
+    let layout = s.layout;
     if streams.len() != SLICES { return None }
     let list = &bands(left.get(..s.head)?, &s, p.areas.first()?.1)?;
     if list.iter().map(|b| b.w * b.h).sum::<usize>() > p.width * p.height * 2 { return None }
     let parts = parallel(streams.iter().enumerate().map(|(k, z)| move || {
         let mut own: Vec<Vec<i32>> = list.iter().map(|b| { let (a, z) = slice(b, k); vec![0; (z - a) * b.w] }).collect();
-        code(&mut Decoder::new(z), t, list, &mut own, k);
+        match show.zip(sheet(list, k, begun)) { Some((s, new)) => s.run(k, new, || code(&mut Decoder::new(z), t, list, &mut own, k, layout)), None => code(&mut Decoder::new(z), t, list, &mut own, k, layout) }
         own
     }).collect());
     let mut all: Vec<Vec<i32>> = list.iter().map(|b| Vec::with_capacity(b.w * b.h)).collect();

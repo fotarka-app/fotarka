@@ -322,7 +322,7 @@ class Options(tk.Toplevel):
         self.check(page, "offer_free", "Afterwards, offer to move the originals to the Recycle Bin", "Every packed file is tested once more first, and you are asked before anything is removed.")
         self.check(page, "free_archive", "The same after making an archive", "The whole archive is restored from the disk and compared with your originals first, and you are asked. Can also be chosen in the window for one archive.")
         self.check(page, "remember", "Remember the \"Save in\" folder")
-        self.check(page, "watch", "Open the prediction view when work starts", "Shows how photos and videos are predicted. Takes a little processor time.")
+        self.check(page, "watch", "Open the prediction view when work starts", "Shows how the files are predicted. Takes a little processor time.")
         ttk.Label(page, style="Grey.TLabel", wraplength=525, justify="left",
                   text="Every file is always unpacked again and compared with its original. That can't be turned off.").pack(anchor="w", pady=10)
 
