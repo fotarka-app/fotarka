@@ -162,7 +162,7 @@ impl Net {
         for k in (0..e).rev() {
             let len = 1u32 << (k + 1);
             let from = 8 + (1 << e) + (low << (k + 1));
-            let at = (((hope.0 - from as f32) * 12.0 / len as f32) as i32).clamp(-9, 20) as usize + 9 & 31;
+            let at = (((hope.0 - from as f32) * 12.0 / len as f32) as i32).clamp(-9, 20).wrapping_add(9) as usize & 31;
             let (d, e) = ((e as usize).min(12), (e - 1 - k).min(3) as usize);
             let place = d * 4 + e;
             let [a, b, g, h] = &mut self.lower;

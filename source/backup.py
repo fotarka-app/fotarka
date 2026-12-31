@@ -20,19 +20,17 @@ class Stopped(Exception):
 def load():
     try:
         with open(FILE, encoding="utf-8") as f:
-            return json.load(f)
-    except ValueError:  # damaged: kept, not written over
-        os.replace(FILE, FILE + ".bad")
+            all = json.load(f)
+        return [{**new(), **b, **{k: os.path.abspath(b[k]) for k in ("here", "there") if os.path.isabs(b[k])}} for b in all if isinstance(b["id"], str) and isinstance(b["here"], str) and isinstance(b["there"], str)]
+    except (ValueError, TypeError, KeyError):  # damaged: kept, not written over
+        options.aside(FILE)
         return []
     except OSError:
         return []
 
 
 def save(all):
-    os.makedirs(options.FOLDER, exist_ok=True)
-    with open(FILE + ".tmp", "w", encoding="utf-8") as f:
-        json.dump(all, f, indent=1, ensure_ascii=False)
-    os.replace(FILE + ".tmp", FILE)
+    options.write(FILE, json.dumps(all, indent=1))
 
 
 def new():
@@ -47,7 +45,7 @@ def load_book(b):
     """What every file was when it was copied and read again: {key: (bytes, time of change, SHA-256)}. This tells later which of two files changed."""
     out = {}
     try:
-        with open(book(b), encoding="utf-8") as f:
+        with open(book(b), encoding="utf-8", errors="surrogatepass") as f:
             for l in f:
                 p = l.rstrip("\n").split("\t")
                 if len(p) == 4 and len(p[3]) == 64:
@@ -58,15 +56,15 @@ def load_book(b):
 
 
 def save_book(b, known):
-    os.makedirs(options.FOLDER, exist_ok=True)
-    with open(book(b) + ".tmp", "w", encoding="utf-8", newline="\n") as f:
-        f.writelines(f"{k}\t{n}\t{t}\t{h}\n" for k, (n, t, h) in known.items())
-    os.replace(book(b) + ".tmp", book(b))
+    try:
+        options.write(book(b), "".join(f"{k}\t{n}\t{t}\t{h}\n" for k, (n, t, h) in known.items()), "surrogatepass")
+    except OSError:
+        pass  # the last one stays. It only helps to tell which of two files is good, and must not hide what happened to the files
 
 
 def long(path):
     """Windows only takes more than 260 letters when the path begins like this."""
-    path = os.path.abspath(path)
+    path = options.exact(path)
     if path.startswith("\\\\?\\"):
         return path
     return "\\\\?\\UNC\\" + path[2:] if path.startswith("\\\\") else "\\\\?\\" + path
@@ -97,7 +95,8 @@ def scan(top, all, stop, tell=lambda n: None):
     """{path in small letters: (path inside top, bytes, time of change)}, what could not be read, how many files were left out, and old unfinished copies."""
     out, bad, left, old = {}, [], 0, []
     base = long(top)
-    short = lambda p: os.path.join(top, os.path.relpath(p, base))
+    inside = lambda p: p[len(base):].lstrip("\\")  # os.path.relpath leaves out a space at the end
+    short = lambda p: os.path.join(top, inside(p))
     for folder, dirs, files in os.walk(base, onerror=lambda e: bad.append(f"{short(e.filename)}: {e.strerror}")):
         for d in list(dirs):
             p = os.path.join(folder, d)
@@ -127,7 +126,7 @@ def scan(top, all, stop, tell=lambda n: None):
             except OSError as e:
                 bad.append(f"{short(p)}: {e.strerror}")
                 continue
-            rel = os.path.relpath(p, base)
+            rel = inside(p)
             out[os.path.normcase(rel)] = (rel, s.st_size, s.st_mtime_ns)
         tell(len(out))
     return out, bad, left, old
@@ -272,7 +271,8 @@ class Work(threading.Thread):
             self.say("end", f"{type(e).__name__}: {e}" if not isinstance(e, OSError) else f"It could not continue: {e.strerror or e}", None)
 
     def path(self, side, rel):
-        return os.path.join(self.b[side], rel)
+        p = os.path.join(self.b[side], rel)
+        return long(p) if re.search(r"[ .](\\|$)", rel) else p  # fka.exe needs the exact name too
 
     # -- comparing
     def compare(self, deep=False):
@@ -557,13 +557,15 @@ class Backups(Window):
         self.look = None
         self.files.delete(*self.files.get_children())
         self.rows = {}
-        save([x for x in load() if x["id"] != old] + [b])
+        with options.alone("backups"):
+            save([x for x in load() if x["id"] != old] + [b])
         self.show(b["id"])
 
     def remove(self):
         b = self.chosen()
         if b and not self.work and messagebox.askyesno("Backup", f"Remove this backup from the list?\n\n{b['here']}\n{b['there']}\n\nAll files stay where they are, on this computer and in the backup.", parent=self):
-            save([x for x in load() if x["id"] != b["id"]])
+            with options.alone("backups"):
+                save([x for x in load() if x["id"] != b["id"]])
             if os.path.exists(book(b)):
                 os.unlink(book(b))
             self.fill(None)
@@ -632,13 +634,14 @@ class Backups(Window):
         return f"\n{len(failed)} could not be copied. {os.path.basename(failed[0][0])}: {failed[0][1].rstrip('.')}." if failed else ""
 
     def note_down(self, b, text):
-        all = load()
-        for x in all:
-            if x["id"] == b["id"]:
-                x["last"], x["result"] = datetime.datetime.now().strftime("%Y-%m-%d %H:%M"), text
-                self.list.set(x["id"], "Last time", x["last"])
-                self.list.set(x["id"], "Result", text)
-        save(all)
+        with options.alone("backups"):
+            all = load()
+            for x in all:
+                if x["id"] == b["id"]:
+                    x["last"], x["result"] = datetime.datetime.now().strftime("%Y-%m-%d %H:%M"), text
+                    self.list.set(x["id"], "Last time", x["last"])
+                    self.list.set(x["id"], "Result", text)
+            save(all)
         self.all = all
 
     # -- the files
@@ -754,7 +757,7 @@ class Edit(tk.Toplevel):
     def apply(self):
         for name, v in self.vars.items():
             p = v.get().strip().strip('"').strip()
-            self.b[name] = os.path.normpath(p) if p else ""
+            self.b[name] = (os.path.abspath(p) if os.path.isabs(p) else os.path.normpath(p)) if p else ""
         self.b["all"] = self.all.get()
         error = wrong(self.b) or next((f"This is not a full path: {self.b[k]}" for k in ("here", "there") if not os.path.isabs(self.b[k])), "")
         if not error and not reach(self.b["here"]):

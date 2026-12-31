@@ -1,5 +1,5 @@
 """Fotarka: a window for fka.exe."""
-import glob, json, os, queue, re, subprocess, sys, tempfile, threading, time, tkinter as tk, traceback
+import ctypes, glob, json, os, queue, re, subprocess, sys, tempfile, threading, time, tkinter as tk, traceback
 from tkinter import filedialog, messagebox, ttk
 from PIL import Image, ImageTk
 import access, backup, dnd, first, folders, jobs, options, pictures, plugin, search, sizes, small, style, survey, tools, versions, watch
@@ -9,7 +9,7 @@ EXE = os.path.join(HERE, "fka.exe")
 DRAGGER = os.path.join(HERE, "fotarka-drag.exe")
 OPENER = os.path.join(HERE, "fotarka-open.exe")
 HIDE = subprocess.CREATE_NO_WINDOW
-TITLE = "Fotarka 1.17.1"
+TITLE = "Fotarka 1.17.2"
 PHOTOS = (*options.RAWS, *options.KINDS["take_jpeg"], *options.KINDS["take_other"])
 VIDEOS = options.KINDS["take_video"]
 DOWNLOADS = "https://github.com/fotarka-app/fotarka/releases/latest"
@@ -53,7 +53,7 @@ def preview(path):
             data = f.read()
         return pictures.decode(data)
     finally:
-        os.unlink(tmp)
+        options.gone(tmp)
 
 
 def tools_alive(pid):
@@ -122,7 +122,7 @@ class App:
         self.press, self.dragging, self.restored, self.helper = None, False, {}, None  # dragging files out of the list
         self.mend, self.matches, self.paused, self.unfinished = [], [], False, os.path.join(options.FOLDER, f"job_{os.getpid()}.json")
         self.order, self.problems, self.looks = [], {}, {}  # all rows, also hidden ones; path -> (tag, text); said about files in progress
-        self.adding, self.waiting, self.after_adding, self.cancel, self.last = None, [], None, False, None
+        self.adding, self.waiting, self.after_adding, self.cancel, self.last, self.newest = None, [], None, False, None, None
         self.only = tk.StringVar(value="0")  # the list shows only problems
         root.report_callback_exception = self.trouble_here
         self.telling = self.finding = self.only_now = self.placing = False  # finding: is the folder there? only_now: "Save in" was emptied for this time
@@ -385,7 +385,7 @@ class App:
                         give(p, os.path.basename(p))
                         continue
                     top = self.top_name(p)
-                    for folder, dirs, files in os.walk(p, onerror=lambda e: bad.append(str(e))):
+                    for folder, dirs, files in options.walk(p, onerror=lambda e: bad.append(str(e))):
                         dirs[:] = sorted(d for d in dirs if d.lower() not in options.CACHE_NAMES)  # restored copies
                         for f in sorted(files):
                             if self.cancel:
@@ -553,18 +553,19 @@ class App:
         keep = {self.items[p][0] for p in self.problems if p in self.items}
         chosen = [r for r in self.tree.selection() if not only or r in keep]
         shown = [r for r in self.order if not only or r in keep]
-        self.tree.detach(*self.tree.get_children())
-        for k, row in enumerate(shown):
-            self.tree.move(row, "", k)
-        self.tree.selection_set(*chosen)
+        self.tree.set_children("", *shown)  # all at once: one by one takes minutes with 100,000 rows
+        if set(self.tree.selection()) != set(chosen):  # only then: a new selection takes the place of what was said about the work
+            self.tree.selection_set(*chosen)
         self.last = None
 
     def tags(self, row):
         return {"bad", "warn"} & set(self.tree.item(row, "tags"))
 
-    def follow(self, row):
-        """Shows the row that was just finished, unless somebody is looking at another part of the list."""
-        if (self.only.get() == "0" or row in self.tree.get_children()) and (self.last is None or not self.tree.exists(self.last) or self.tree.bbox(self.last)):
+    def follow(self):
+        """Shows the row that was just finished, unless somebody is looking at another part of the list. Once per look at the
+        engine and not for every file: with thousands of small photos the window would spend all its time on it."""
+        row, self.newest = self.newest, None
+        if row and self.tree.exists(row) and (self.only.get() == "0" or row in self.tree.get_children()) and (self.last is None or not self.tree.exists(self.last) or self.tree.bbox(self.last)):
             self.tree.see(row)
             self.tree.update_idletasks()
             self.last = row
@@ -632,12 +633,12 @@ class App:
 
     def last_folder(self):
         """Where files were added from last time, also after a restart. None: Windows chooses."""
-        return self.set["last"] if os.path.isdir(self.set["last"]) else None
+        return self.set["last"] if self.set["last"] and options.soon(lambda: os.path.isdir(self.set["last"]), False) else None
 
     def add_from(self, paths):
         if paths:
             folder = os.path.normpath(paths[0])
-            folder = folder if os.path.isdir(folder) else os.path.dirname(folder)
+            folder = folder if options.soon(lambda: os.path.isdir(folder), False) else os.path.dirname(folder)
             if folder != self.set["last"]:
                 self.set["last"] = folder
                 self.keep()
@@ -802,7 +803,7 @@ class App:
             self.show_icons()
         self.threads.set(self.set["threads"])
         self.tell(f"threads {options.count(self.set['threads'])}")
-        side = int(self.set["list_size"])
+        side = int(self.set["list_size"]) if self.set["list_size"] in options.LIST else 0
         ttk.Style(self.root).configure("Treeview", rowheight=max(20, side + 4))
         self.tree.column("#0", width=380 + side)
         if side != self.side:
@@ -948,7 +949,7 @@ class App:
             self.proc = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                          encoding="utf-8", errors="replace", creationflags=HIDE)
         except OSError as e:
-            os.unlink(self.list)
+            options.gone(self.list)
             messagebox.showerror(TITLE, f"fka.exe can't be started: {e}")
             return
         if mode in ("pack", "unpack"):  # to go on after the program or the computer was closed
@@ -1052,9 +1053,7 @@ class App:
         """What to go on with, also what waits to be added."""
         if self.work and self.proc:
             try:
-                with open(self.unfinished + ".tmp", "w", encoding="utf-8") as f:
-                    json.dump(dict(self.work, later=self.later), f)
-                os.replace(self.unfinished + ".tmp", self.unfinished)
+                options.write(self.unfinished, json.dumps(dict(self.work, later=self.later)))
             except (OSError, ValueError):
                 pass
 
@@ -1085,8 +1084,11 @@ class App:
             except (OSError, ValueError):
                 continue
             done = lambda p: options.found(p) if job["mode"] == "pack" else os.path.exists(options.plain(p))
-            left = [(p, place) for p, place in job["files"] if os.path.isfile(p) and not done(os.path.join(job["folder"], place) if job["folder"] else p)]
-            later = [p for p in job.get("later", []) if os.path.exists(p)]
+            try:
+                left = [(p, place) for p, place in job["files"] if os.path.isfile(p) and not done(os.path.join(job["folder"], place) if job["folder"] else p)]
+                later = [p for p in job.get("later", []) if os.path.exists(p)]
+            except (KeyError, TypeError, ValueError, AttributeError):
+                continue  # damaged
             wait = f"{len(later)} file(s) or folder(s) that you dropped in the meantime have not been added yet."
             if not left:
                 if later and messagebox.askyesno(TITLE, wait + "\n\nAdd them now?"):
@@ -1108,7 +1110,7 @@ class App:
             if not self.closing:
                 self.forget()  # stopped on purpose
             self.pause_button.configure(state="disabled")
-            self.proc.stdin.close()   # the program stops after the photos it is working on; a large file stops at once
+            options.hush(self.proc)  # the program stops after the photos it is working on; a large file stops at once
             self.stop_button.configure(state="disabled")
             self.status.set("Stopping. Photos in progress are finished first" + (", others stop at once..." if self.large() else "..."))
 
@@ -1169,6 +1171,7 @@ class App:
                     self.enable(True)
             if self.closing and not self.proc:
                 return
+        self.follow()
 
     def so_far(self):
         """Bytes that were packed until now, what became of them, and the bytes of all that is to be packed."""
@@ -1278,15 +1281,16 @@ class App:
             elif old and not (e[0] == "keep" and self.mode == "compare"):
                 self.problem(e[1])
             self.fresh += e[1] in self.problems and (self.mode != "compare" or e[0] != "keep")
-            self.follow(row)
+            self.newest = row
         elif e[0] == "card":
             self.cards.append((e[1], int(e[2])))
         elif e[0] == "drag":
             self.drag_ready(*e[1:])
         elif e[0] == "finished":
+            self.follow()
             self.proc = None
             try:
-                os.unlink(self.list)
+                options.gone(self.list)
             except OSError:
                 pass
             if self.closing:
@@ -1358,7 +1362,7 @@ class App:
 
     def close(self):
         if self.helper:
-            self.helper.stdin.close()
+            options.hush(self.helper)
         if not self.proc:
             self.leave()
         elif not self.closing and messagebox.askyesno(TITLE, self.close_text()):
@@ -1415,7 +1419,7 @@ class App:
         try:
             self.helper = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, encoding="utf-8", errors="replace", creationflags=HIDE)
         except OSError as e:
-            os.unlink(name)
+            options.gone(name)
             self.status.set(f"fka.exe can't be started: {e}")
             return
         total = sum(self.items[p][2] for p in todo)
@@ -1431,7 +1435,7 @@ class App:
             elif e[0] in ("ok", "skip"):  # skip: it was there already
                 self.events.put(["drag", "one", e[1], os.path.normpath(e[5 if e[0] == "ok" else 2])])
         proc.wait()
-        os.unlink(name)
+        options.gone(name)
         self.events.put(["drag", "end", paths, bad])
 
     def drag_ready(self, what, value, more):
@@ -1575,6 +1579,7 @@ def job(ident):
 def begin(args):
     """--do MODE --list FILE: from the right-click menu. Otherwise files and folders to add."""
     jobs.take_over()
+    threading.Thread(target=options.tidy, daemon=True).start()
     root = tk.Tk()
     hidden = args[:1] == ["--do"] and len(args) >= 4 or args[:1] == ["--open"] and len(args) > 1
     if hidden:
@@ -1622,7 +1627,7 @@ def begin(args):
     root.mainloop()
 
 
-if __name__ == "__main__":
+def main():
     if sys.argv[1:2] == ["--job"] and len(sys.argv) > 2:
         job(sys.argv[2])
     elif sys.argv[1:2] == ["--lightroom"] and len(sys.argv) > 4:
@@ -1634,3 +1639,13 @@ if __name__ == "__main__":
         sys.exit(versions.machine_path(sys.argv[2]))
     else:
         begin(sys.argv[1:])
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as e:
+        log_error()
+        if sys.argv[1:2] not in (["--job"], ["--goodbye"], ["--machine-path"]):  # nobody is there to read it
+            ctypes.windll.user32.MessageBoxW(None, f"Fotarka can't go on: {e}\n\nDetails are in {os.path.join(options.FOLDER, 'errors.txt')}", TITLE, 0x10)
+        sys.exit(1)

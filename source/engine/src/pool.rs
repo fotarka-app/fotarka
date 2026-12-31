@@ -268,10 +268,22 @@ pub fn ahead<T>(busy: &VecDeque<Piece<T>>) -> u64 { busy.iter().map(Piece::now).
 pub fn first<T>(busy: &mut VecDeque<Piece<T>>, done: u64, step: &dyn Fn(u64) -> bool) -> Option<T> {
     let mut told = 0;
     loop {
-        match busy.front()?.result.recv_timeout(std::time::Duration::from_millis(250)) {
+        // Never waits for others while it keeps a place that they may need.
+        let p = busy.front()?;
+        match away(|| p.result.recv_timeout(std::time::Duration::from_millis(250))) {
             Ok(r) => { busy.pop_front(); return Some(r) }
             Err(RecvTimeoutError::Disconnected) => return None,
             Err(RecvTimeoutError::Timeout) => { let n = done + ahead(busy); if n > told { told = n; step(n); } } // when it stops, the pieces notice that themselves
         }
     }
+}
+
+#[test]
+fn a_piece_inside_of_work() {
+    // As many threads as there are places, and each of them waits for a piece that needs a place too.
+    let n = limit() + 2;
+    std::thread::scope(|s| for k in 0..n { s.spawn(move || {
+        let r = work(|| std::thread::scope(|s| { let mut busy = VecDeque::from([begin(s, 1, 1, move || k * 2)]); first(&mut busy, 0, &|_| true) }));
+        assert_eq!(r, Some(k * 2));
+    }); });
 }

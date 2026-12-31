@@ -363,7 +363,8 @@ pub fn unpack_with(t: &Tables, z: &[u8], show: Option<&mut Vec<u8>>) -> Result<V
 
 fn unpack_by(t: &Tables, z: &[u8], show: Option<&mut Vec<u8>>, sure: bool) -> Result<Vec<u8>, String> {
     let h = head(z, z.len() as u64)?;
-    let damaged = || "This file is damaged: the photo can't be restored exactly.".to_string();
+    // Work that was stopped looks the same from here as a damaged file.
+    let damaged = || if crate::pool::stopped() { crate::pool::STOPPED } else { "This file is damaged: the photo can't be restored exactly." }.to_string();
     let out = catch_unwind(AssertUnwindSafe(|| match h.kind {
         Kind::Arw => photo(t, z, &h, show),
         Kind::Jpeg | Kind::Finest => jpeg::unpack_shown(t, &z[h.strips[0].clone()], h.size as usize, watch::claim(), h.kind == Kind::Finest),

@@ -5,7 +5,7 @@ import backup, catalogue, folders, options, style, tools
 from survey import Stopped, Worker
 
 size = style.size
-day = lambda t: time.strftime("%Y-%m-%d %H:%M", time.localtime(max(0, t)))
+day = lambda t: time.strftime("%Y-%m-%d %H:%M", time.localtime(min(max(0, t), 32503680000)))  # Windows can't show more
 
 
 def ready(exe, tell=lambda all: None):
@@ -94,7 +94,7 @@ class Known(Worker):
 
     def walk(self, top):
         n = bad = 0
-        for folder, dirs, files in os.walk(top):
+        for folder, dirs, files in options.walk(top):
             dirs[:] = [d for d in dirs if d.lower() not in options.CACHE_NAMES]
             for f in files:
                 if self.halt.is_set():
@@ -368,7 +368,7 @@ class Twice(folders.Work):
                     elif e[0] in ("ok", "keep", "fail"):
                         last = e
             finally:
-                os.unlink(name)
+                options.gone(name)
             if last[0] == "fail":
                 said.append(f"{os.path.basename(path)}: {last[2]}")
         return "proved", go, set(same), before, left, said

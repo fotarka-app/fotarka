@@ -47,7 +47,16 @@ pub fn time(what: &str, t: &mut std::time::Instant) {
     *t = std::time::Instant::now();
 }
 
+/// Getting a card ready can take many seconds the first time, because its driver translates the programs. After this many it
+/// counts as one that doesn't work.
+const READY: u64 = 60;
+
 impl Gpu {
+    /// Opens a card and tries it.
+    fn ready(name: &str, shares: &Arc<AtomicUsize>, seconds: u64) -> Option<Gpu> {
+        let (name, shares) = (name.to_string(), shares.clone());
+        vk::within(seconds, move || Gpu::open(&name, &shares).and_then(|mut g| g.test().then_some(g)))
+    }
     fn open(name: &str, shares: &Arc<AtomicUsize>) -> Option<Gpu> {
         let card = Card::open(name, &PROGRAMS)?;
         let mut g = Gpu { place: 0, shares: shares.clone(), up: card.buffer(16, true, false)?, down: card.buffer(16, true, true)?, b: Vec::new(), room: 0, tides: 0, videos: false, full: false, card };
@@ -340,7 +349,7 @@ fn cards() -> &'static Cards {
         let all: Vec<_> = c.lock().iter().map(|o| (o.name.clone(), o.shares.clone())).collect();
         std::thread::scope(|s| for (k, (name, shares)) in all.iter().enumerate() {
             s.spawn(move || {
-                let g = catch_unwind(|| Gpu::open(name, shares).and_then(|mut g| g.test().then_some(g))).ok().flatten();
+                let g = Gpu::ready(name, shares, READY);
                 let o = &mut c.lock()[k];
                 o.opening = false;
                 if let Some(g) = g { o.all = 1; o.shares.store(1, Relaxed); o.free.push(g) }
@@ -363,8 +372,8 @@ fn more(n: usize) {
             if all[k].all == 0 { return }
             drop(all);
             for i in 1..n {
-                let Some(mut g) = Gpu::open(&name, &shares) else { return };
-                if g.places() <= i || !g.test() { return g.close() }
+                let Some(g) = Gpu::ready(&name, &shares, READY) else { return };
+                if g.places() <= i { return g.close() }
                 let o = &mut c.lock()[k];
                 if o.all == 0 { return } // it failed meanwhile
                 o.all += 1;
@@ -465,7 +474,7 @@ pub fn names() -> Vec<String> {
 pub fn every() -> Vec<(String, bool)> {
     let all = vk::cards();
     std::thread::scope(|s| {
-        let all: Vec<_> = all.into_iter().map(|c| s.spawn(move || catch_unwind(|| Gpu::open(&c.name, &Default::default()).is_some_and(|mut g| g.test())).unwrap_or(false).then(|| (c.name.clone(), c.shared())))).collect();
+        let all: Vec<_> = all.into_iter().map(|c| s.spawn(move || Gpu::ready(&c.name, &Default::default(), READY).map(|_| (c.name.clone(), c.shared())))).collect();
         all.into_iter().filter_map(|h| h.join().ok().flatten()).collect()
     })
 }

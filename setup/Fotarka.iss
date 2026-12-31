@@ -1,5 +1,5 @@
 ﻿; Inno Setup 6 script. Build: ISCC.exe "Fotarka.iss"
-#define Version "1.17.1"
+#define Version "1.17.2"
 ; Where build.ps1 puts the finished program.
 #define Program "..\dist\Fotarka"
 [Setup]
@@ -55,6 +55,8 @@ en.Older=Replace it with %1%nThis version is older than the installed one.
 fr.Older=Le remplacer par la version %1%nCette version est plus ancienne que celle installée.
 en.Beside=Install %1 separately%nYou keep both versions and choose which one Windows uses.
 fr.Beside=Installer la version %1 séparément%nVous gardez les deux versions et choisissez celle que Windows utilise.
+en.Open=Fotarka is still open. Close all its windows, then choose Retry.%n%nIgnore uninstalls it anyway: files that are in use stay in its folder.
+fr.Open=Fotarka est encore ouvert. Fermez toutes ses fenêtres, puis choisissez Recommencer.%n%nIgnorer le désinstalle quand même : les fichiers en cours d'utilisation restent dans son dossier.
 en.UseThis=Which version should Windows use? Tick what this version (%1) should do. The other version keeps the rest. You can change this later in Tools > Versions and Windows.
 fr.UseThis=Quelle version Windows doit-il utiliser ? Cochez ce que cette version (%1) doit faire. L'autre version garde le reste. Vous pourrez le modifier plus tard dans Tools > Versions and Windows.
 
@@ -67,6 +69,23 @@ Name: "path"; Description: "{cm:Path}"; Flags: unchecked
 [InstallDelete]
 ; Program files of the previous version. Settings and photos are elsewhere.
 Type: filesandordirs; Name: "{app}\_internal"
+Type: filesandordirs; Name: "{app}\docs"
+Type: filesandordirs; Name: "{app}\licenses"
+; What a setup that was broken off has left.
+Type: files; Name: "{app}\is-*.tmp"
+Type: files; Name: "{app}\cli\is-*.tmp"
+
+[UninstallDelete]
+; Also what an uninstall that could not finish has left. Settings and photos are elsewhere.
+Type: filesandordirs; Name: "{app}\_internal"
+Type: files; Name: "{app}\is-*.tmp"
+Type: files; Name: "{app}\cli\is-*.tmp"
+Type: files; Name: "{app}\docs\is-*.tmp"
+Type: files; Name: "{app}\licenses\is-*.tmp"
+Type: dirifempty; Name: "{app}\cli"
+Type: dirifempty; Name: "{app}\docs"
+Type: dirifempty; Name: "{app}\licenses"
+Type: dirifempty; Name: "{app}"
 
 [Files]
 Source: "{#Program}\Fotarka.exe"; DestDir: "{app}"; Flags: ignoreversion
@@ -252,6 +271,91 @@ begin
     Exec(ExpandConstant('{app}\_internal\fotarka-drag.exe'), '--stop', '', SW_HIDE, ewWaitUntilTerminated, Code);
 end;
 
+// A program that is running can't be deleted: half of it would stay behind.
+function InUse(Name: String): Boolean;
+var
+  F: TFileStream;
+begin
+  Result := False;
+  if not FileExists(Name) then exit;
+  try
+    F := TFileStream.Create(Name, fmOpenReadWrite);
+    F.Free;
+  except
+    Result := True;
+  end;
+end;
+
+function OpenProcess(Access: DWORD; Inherit: BOOL; Id: DWORD): THandle; external 'OpenProcess@kernel32.dll stdcall';
+function GetExitCodeProcess(Process: THandle; var Code: DWORD): BOOL; external 'GetExitCodeProcess@kernel32.dll stdcall';
+function CloseHandle(Handle: THandle): BOOL; external 'CloseHandle@kernel32.dll stdcall';
+
+// Does a program of this folder really run? One that has ended can still be in the list and keep its files: Windows can't let go of it as long as
+// a server doesn't answer. It has no window that somebody could close.
+function Running: Boolean;
+var
+  Locator, Service, All, One: Variant;
+  Path: String;
+  I: Integer;
+  Process: THandle;
+  Code: DWORD;
+begin
+  Result := False;
+  try
+    Locator := CreateOleObject('WbemScripting.SWbemLocator');
+    Service := Locator.ConnectServer('.', 'root\CIMV2');
+    All := Service.ExecQuery('SELECT ProcessId, ExecutablePath FROM Win32_Process WHERE Name LIKE ''fotarka%'' OR Name = ''fka.exe''');
+    for I := 0 to All.Count - 1 do begin
+      One := All.ItemIndex(I);
+      if VarIsNull(One.ExecutablePath) then continue;
+      Path := One.ExecutablePath;
+      if Pos(Lowercase(ExpandConstant('{app}\')), Lowercase(Path)) <> 1 then continue;
+      Process := OpenProcess($1000, False, One.ProcessId);
+      if Process = 0 then continue;
+      Code := 0;
+      GetExitCodeProcess(Process, Code);
+      if Code = 259 then Result := True;
+      CloseHandle(Process);
+    end;
+  except
+    Result := True;
+  end;
+end;
+
+// Files that are kept like that can't be replaced or deleted, but they can be moved away.
+procedure MoveUsed(Folder: String);
+var
+  Found: TFindRec;
+  Name, Away: String;
+  I: Integer;
+begin
+  Folder := AddBackslash(ExpandConstant(Folder));
+  Away := AddBackslash(GetEnv('TEMP')) + 'fotarka_old';
+  if not FindFirst(Folder + '*', Found) then exit;
+  try
+    repeat
+      Name := Lowercase(ExtractFileExt(Found.Name));
+      if ((Name = '.exe') or (Name = '.dll') or (Name = '.pyd')) and (Pos('unins', Found.Name) <> 1) and InUse(Folder + Found.Name) then begin
+        ForceDirectories(Away);
+        I := 1;
+        while FileExists(Away + '\' + IntToStr(I) + ' ' + Found.Name) and not DeleteFile(Away + '\' + IntToStr(I) + ' ' + Found.Name) do I := I + 1;
+        if RenameFile(Folder + Found.Name, Away + '\' + IntToStr(I) + ' ' + Found.Name) then Log('Moved away: ' + Found.Name);
+      end;
+    until not FindNext(Found);
+  finally
+    FindClose(Found);
+  end;
+end;
+
+procedure MakeRoom;
+begin
+  if Running then exit;
+  MoveUsed('{app}');
+  MoveUsed('{app}\cli');
+  MoveUsed('{app}\_internal');
+  MoveUsed('{app}\_internal\PIL');
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   StopHelper;
@@ -260,6 +364,7 @@ end;
 
 procedure CurStepChanged(Step: TSetupStep);
 begin
+  if Step = ssInstall then MakeRoom;
   if (Step = ssPostInstall) and WizardIsTaskSelected('path') then ChangePath(True);
 end;
 
@@ -278,6 +383,26 @@ begin
     Exec(ExpandConstant('{app}\_internal\fotarka-open.exe'), '--unregister', '', SW_HIDE, ewWaitUntilTerminated, Code);
 end;
 
+function InitializeUninstall: Boolean;
+var
+  I: Integer;
+begin
+  Result := True;
+  I := 0;
+  while InUse(ExpandConstant('{app}\Fotarka.exe')) or InUse(ExpandConstant('{app}\cli\fka.exe')) do begin
+    if not Running then exit;
+    if UninstallSilent then begin
+      I := I + 1;
+      if I > 20 then begin Result := False; exit; end;
+      Sleep(500);
+    end else
+      case MsgBox(CustomMessage('Open'), mbError, MB_ABORTRETRYIGNORE) of
+        IDABORT: begin Result := False; exit; end;
+        IDIGNORE: exit;
+      end;
+  end;
+end;
+
 procedure CurUninstallStepChanged(Step: TUninstallStep);
 var
   Code: Integer;
@@ -289,5 +414,6 @@ begin
     StopHelper;
     Exec(ExpandConstant('{app}\_internal\fotarka-drag.exe'), '--startup gone', '', SW_HIDE, ewWaitUntilTerminated, Code);
     Unregister;
+    MakeRoom;
   end;
 end;

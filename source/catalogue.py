@@ -33,7 +33,7 @@ class Archive:
     def rows(self):
         """(path in it, size, time, checksum) of every file."""
         if self.rows_ is None:
-            self.rows_ = [(p[5], int(p[1]), int(p[3]), p[4]) for l in self.text.splitlines() if len(p := l.split("\t", 5)) == 6 and p[0] == "file"]
+            self.rows_ = [(p[5], int(p[1]), int(p[3]), p[4]) for l in self.text.split("\n") if len(p := l.split("\t", 5)) == 6 and p[0] == "file"]
             self.text = ""
         return self.rows_
 
@@ -65,13 +65,10 @@ def look(exe, path):
         label, serial = volume(os.path.splitdrive(path)[0])
         a = Archive(dict(path=path, size=s.st_size, time=s.st_mtime_ns, label=label, serial=serial, read=int(time.time())), r.stdout)
         os.makedirs(FOLDER, exist_ok=True)
-        new = f"{a.file()}.{os.getpid()}.{threading.get_ident()}.tmp"
-        with open(new, "w", encoding="utf-8", newline="\n") as f:
-            f.write(json.dumps({k: getattr(a, k) for k in ("path", "size", "time", "label", "serial", "read")}) + "\n" + r.stdout)
-        os.replace(new, a.file())
+        options.write(a.file(), json.dumps({k: getattr(a, k) for k in ("path", "size", "time", "label", "serial", "read")}) + "\n" + r.stdout)
     except (OSError, UnicodeError):
         pass  # only the search is worse for it
-    return [l.split("\t", 5) for l in r.stdout.splitlines()]
+    return [l.split("\t", 5) for l in r.stdout.split("\n") if l]  # not splitlines: some characters in names would end a line
 
 
 def note(exe, path):

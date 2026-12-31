@@ -47,7 +47,7 @@ def project(path):
 
 
 def long(path):
-    p = os.path.abspath(path)
+    p = options.exact(path)
     return p if p.startswith("\\\\") else "\\\\?\\" + p
 
 
@@ -284,7 +284,7 @@ class Make(Work):
                 elif e[0] in ("ok", "keep", "fail", "mend"):
                     last = e
         finally:
-            os.unlink(name)
+            options.gone(name)
         return "compared", last, same, stay, before
 
     def compared(self, last, same, stay, before):
@@ -479,8 +479,9 @@ class Join(Make):
         except ValueError:  # on several drives
             base = ""
         name = os.path.basename(base) or "Archive"
-        place = out if out and os.path.isdir(out) else base or os.path.dirname(paths[0])
-        self.out = tk.StringVar(self, next(p for k in range(1, 9999) if not os.path.exists(p := os.path.join(place, name + (f" ({k})" if k > 1 else "") + ".fka"))))
+        place = out if out and options.soon(lambda: os.path.isdir(out), False) else base or os.path.dirname(paths[0])
+        called = [os.path.join(place, name + (f" ({k})" if k > 1 else "") + ".fka") for k in range(1, 9999)]
+        self.out = tk.StringVar(self, options.soon(lambda: next(p for p in called if not os.path.exists(p)), called[0]))
         r = self.row()
         ttk.Label(r, text="Archive:", width=9).pack(side="left")
         e = ttk.Entry(r, textvariable=self.out)
@@ -489,8 +490,8 @@ class Join(Make):
         style.path_field(e, self.out)
         ttk.Button(r, text="Choose...", command=self.choose_out).pack(side="left")
         self.ending()
-        n = len([p for p in paths if is_archive(p)])
-        self.status.set(f"{len(paths)} file(s), {size(sum(os.path.getsize(p) for p in paths if os.path.exists(p)))}." + (f" Archives among them are stored unchanged ({n})." if n else ""))
+        n, whole = options.soon(lambda: (len([p for p in paths if is_archive(p)]), sum(os.path.getsize(p) for p in paths if os.path.exists(p))), (0, None))
+        self.status.set(f"{len(paths)} file(s)" + ("" if whole is None else f", {size(whole)}") + "." + (f" Archives among them are stored unchanged ({n})." if n else ""))
         self.fit()
 
     def choose_out(self):
@@ -525,7 +526,7 @@ class Join(Make):
         try:
             e = self.run("join", out, "--files", name, *options.pack_choices(self.values))
         finally:
-            os.unlink(name)
+            options.gone(name)
         if e[0] == "ok":
             catalogue.note(self.exe, e[5])
         return e
@@ -697,7 +698,7 @@ class Contents(Work):
         c.delete("all")
         c.configure(background=style.C["field"])
         if p and self.kinds.get(p) == "file":
-            self.caption.set(f"{p.rpartition('\\')[2]}\n{size(self.sizes[p])}, {time.strftime('%Y-%m-%d %H:%M', time.localtime(max(0, self.times.get(p, 0))))}")
+            self.caption.set(f"{p.rpartition('\\')[2]}\n{size(self.sizes[p])}, {time.strftime('%Y-%m-%d %H:%M', time.localtime(min(max(0, self.times.get(p, 0)), 32503680000)))}")
         else:
             self.caption.set("")
         wide, high = c.winfo_width(), c.winfo_height()
@@ -831,7 +832,7 @@ class Contents(Work):
         """`paths`: only these are restored. The numbers of fka.exe are for the whole archive."""
         self.doing, self.changing = doing, None
         part = sum(self.sums[p][0] for p in paths if not any(p.startswith(q + "\\") for q in paths)) / max(1, self.sums[""][0]) if paths else 1
-        self.bar.configure(value=0, maximum=max(1, os.path.getsize(self.path) * part))
+        self.bar.configure(value=0, maximum=max(1, options.soon(lambda: os.path.getsize(self.path), 1) * part))
         self.working(True)
         self.status.set(doing)
 
@@ -861,7 +862,7 @@ class Contents(Work):
         try:
             return self.run("unpack", self.path, "--only-list", name, "-o", d)
         finally:
-            os.unlink(name)
+            options.gone(name)
 
     # -- dragging files out
     def pressed(self, e):
@@ -1178,7 +1179,7 @@ class Contents(Work):
         try:
             return self.run(mode, self.path, option, name, *more, *options.pack_choices(self.values))
         finally:
-            os.unlink(name)
+            options.gone(name)
 
     def on_whole(self, files, whole):
         self.count, self.whole = files, max(1, whole)

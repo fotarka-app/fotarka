@@ -11,7 +11,7 @@ use std::time::Instant;
 /// A line for whoever listens. If the window is gone, the work must end properly, not with a crash that leaves half a file.
 macro_rules! say { ($($a:tt)*) => {{ let _ = writeln!(std::io::stdout(), $($a)*); }} }
 
-const HELP: &str = "Fotarka 1.17.1 - packs photos and videos without losing anything
+const HELP: &str = "Fotarka 1.17.2 - packs photos and videos without losing anything
 
   fka pack    [-o folder] photos or folders...   makes photo.arw.fka files
   fka unpack  [-o folder] files or folders...    restores the exact files
@@ -47,6 +47,7 @@ Options:  --threads N  number of processor threads to use (0 = all)
           --copy       pack, with -o: files that would not get at least 3% smaller are copied to that folder unchanged
           --only PATH  unpack: only this file or folder from an archive (can be repeated)
           --convert    archive, add, same: .fka files are stored as their original files, as with join
+          --           only names follow, also those that begin with a dash
           --anywhere   same: the files may be anywhere in the archive, under any name
           --into PATH  add: the folder in the archive to put them in
           --replace    add: new files replace those with the same name
@@ -97,6 +98,13 @@ fn collect(p: &Path, base: &Path, take: &dyn Fn(&Path) -> bool, out: &mut Vec<(P
     for e in items {
         let kind = match e.file_type() { Ok(k) => k, Err(x) => { no(&e.path(), x, failed); continue } };
         if kind.is_dir() && e.file_name().eq_ignore_ascii_case(settings::CACHE) { continue } // restored copies
+        // Windows would open another folder or file instead, so nothing here may be packed under this name.
+        let name = e.file_name().to_string_lossy().into_owned();
+        if name.ends_with([' ', '.']) && (kind.is_dir() || take(Path::new(name.trim_end_matches([' ', '.'])))) {
+            say!("fail\t{}\tIts name ends with a space or a dot, so Windows programs can't open it. Rename it first.", e.path().display());
+            *failed += 1;
+            continue;
+        }
         if kind.is_dir() || (kind.is_file() && take(&e.path())) { collect(&e.path(), base, take, out, failed) }
     }
 }
@@ -216,10 +224,37 @@ fn pictures(t: &Tables, p: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// What tells that a file is still the same one.
+fn state(p: &Path) -> std::io::Result<(u64, std::time::SystemTime)> { fs::metadata(p).and_then(|m| Ok((m.len(), m.modified()?))) }
+const OTHER: &str = "changed by another program in the meantime. Nothing was done.";
+
+/// As long as it exists, no other Fotarka program on this computer puts something in the place of this file. The look
+/// whether it is still the same file, and the exchange, have to be one step.
+struct Alone(isize);
+#[link(name = "kernel32")]
+extern "system" { fn CreateMutexW(rights: *const u8, mine: i32, name: *const u16) -> isize; fn WaitForSingleObject(h: isize, ms: u32) -> u32; fn ReleaseMutex(h: isize) -> i32; fn CloseHandle(h: isize) -> i32; }
+impl Alone {
+    fn on(p: &Path) -> Result<Alone, String> {
+        let p = std::path::absolute(p).unwrap_or_else(|_| p.into());
+        let whole = p.parent().and_then(|d| fs::canonicalize(d).ok()).map_or(p.clone(), |d| d.join(p.file_name().unwrap_or_default()));
+        let sum = fotarka::sha256::sha256(whole.to_string_lossy().to_lowercase().as_bytes());
+        let name: Vec<u16> = format!("Global\\fotarka_{}\0", sum[..16].iter().map(|b| format!("{b:02x}")).collect::<String>()).encode_utf16().collect();
+        // SAFETY: the name ends with a zero, and the handle is only used here.
+        unsafe {
+            let h = CreateMutexW(std::ptr::null(), 0, name.as_ptr());
+            if h == 0 { return Ok(Alone(0)) } // (it belongs to another user of this computer)
+            // 0: it is free. 0x80: the program that had it was ended.
+            if matches!(WaitForSingleObject(h, 60_000), 0 | 0x80) { return Ok(Alone(h)) }
+            CloseHandle(h);
+        }
+        Err("Another program is changing this file now. Nothing was done.".into())
+    }
+}
+impl Drop for Alone { fn drop(&mut self) { if self.0 != 0 { unsafe { ReleaseMutex(self.0); CloseHandle(self.0); } } } }
+
 fn change_folder(t: &Tables, source: &Path, what: &archive::Change) -> Result<(usize, usize, PathBuf), String> {
     let no = |e: std::io::Error| format!("Can't read this file: {e}");
-    let state = || fs::metadata(source).and_then(|m| Ok((m.len(), m.modified()?)));
-    let was = state().map_err(no)?;
+    let was = state(source).map_err(no)?;
     if !is_archive(source) { return Err("This is not an archive of a folder.".into()) }
     if let archive::Change::Add { files, .. } = what {
         let me = fs::canonicalize(source).map_err(no)?;
@@ -229,29 +264,35 @@ fn change_folder(t: &Tables, source: &Path, what: &archive::Change) -> Result<(u
     fotarka::video::ENOUGH.store(970, SeqCst);
     let tmp = unfinished(source)?;
     let text = |e: std::io::Error| format!("Can't write {}: {e}", tmp.display());
-    let mut f = fs::OpenOptions::new().read(true).write(true).create_new(true).open(&tmp).map_err(text)?;
-    let result = (|| {
-        let Some((total, all)) = archive::change(t, source, what, &mut f, &tmp, &step)? else { return Err(format!("{EXISTS}Nothing to add: everything is already in the archive.")) };
+    let clean = Unfinished(&tmp);
+    let mut f = match fs::OpenOptions::new().read(true).write(true).create_new(true).open(&tmp) { Ok(f) => f, Err(e) => { std::mem::forget(clean); return Err(text(e)) } };
+    let tmp = clean.0;
+    let run = move || {
+        let Some((total, all)) = archive::change(t, source, what, &mut f, tmp, &step)? else { return Err(format!("{EXISTS}Nothing to add: everything is already in the archive.")) };
         if PROTECT.load(SeqCst) { repair::protect_file(&f).map_err(text)?; }
         f.sync_all().map_err(text)?;
         drop(f);
-        let whole = !PROTECT.load(SeqCst) || fs::File::open(&tmp).ok().and_then(|f| repair::examine_file(&f)).is_some_and(|r| r.bad == 0 && r.more == 0);
-        if !whole || !archive::verify(t, &tmp, &all, &|_| !STOP.load(SeqCst))? { return Err(format!("Can't write {}: the disk returned different data", tmp.display())) }
-        let n = fs::metadata(&tmp).map_err(text)?.len();
-        if state().map_err(no)? != was { return Err("This archive was changed by another program in the meantime. Nothing was done.".into()) }
+        let whole = !PROTECT.load(SeqCst) || fs::File::open(tmp).ok().and_then(|f| repair::examine_file(&f)).is_some_and(|r| r.bad == 0 && r.more == 0);
+        if !whole || !archive::verify(t, tmp, &all, &|_| !STOP.load(SeqCst))? { return Err(format!("Can't write {}: the disk returned different data", tmp.display())) }
+        let n = fs::metadata(tmp).map_err(text)?.len();
+        let _alone = Alone::on(source)?;
+        if state(source).ok().as_ref() != Some(&was) { return Err(format!("This archive was {OTHER}")) }
         if STOP.load(SeqCst) { return Err(pool::STOPPED.into()) }
         // From here on it can't be stopped. Whatever happens, the old archive and the new one are both whole.
         let stem = source.file_stem().unwrap_or_default().to_string_lossy().into_owned();
         let aside = (1..).map(|k| source.with_file_name(format!("{stem} (before{}).fka", if k > 1 { format!(" {k}") } else { String::new() }))).find(|p| !p.exists()).unwrap();
-        let moved = |a: &Path, b: &Path| { let mut r = Ok(()); for _ in 0..50 { if b.exists() { return Err(format!("{} already exists.", b.display())) } r = fs::rename(a, b); if r.is_ok() { break } std::thread::sleep(std::time::Duration::from_millis(100)) } r.map_err(|e| format!("Can't write {}: {e}. The archive was not changed.", b.display())) };
+        let moved = |a: &Path, b: &Path| { let mut r = Ok(()); for _ in 0..50 { if b.exists() { return Err(format!("{} already exists.", b.display())) } r = rename_new(a, b); if r.is_ok() { break } std::thread::sleep(std::time::Duration::from_millis(100)) } r.map_err(|e| format!("Can't write {}: {e}. The archive was not changed.", b.display())) };
         moved(source, &aside)?;
-        if let Err(e) = moved(&tmp, source) {
+        // Only now nobody else can change it any more, not even another computer on the same server.
+        if state(&aside).ok().as_ref() != Some(&was) {
+            return Err(match moved(&aside, source) { Ok(()) => format!("This archive was {OTHER}"), Err(_) => format!("This archive was changed by another program in the meantime. It is intact, but it is now called {}.", aside.display()) });
+        }
+        if let Err(e) = moved(tmp, source) {
             return Err(match moved(&aside, source) { Ok(()) => e, Err(_) => format!("The changed archive could not be renamed. Your archive is intact, but it is now called {}.", aside.display()) });
         }
         Ok((total as usize, n as usize, aside))
-    })();
-    if result.is_err() { let _ = fs::remove_file(&tmp); }
-    result
+    };
+    run()
 }
 
 /// And back. The folder gets its name only when everything is in it.
@@ -266,36 +307,42 @@ fn unpack_folder(t: &Tables, source: &Path, place: Option<&Path>, only: &[PathBu
         told(&d);
         return if d.lost.is_empty() { Ok((total as usize, d.bytes as usize, PathBuf::new())) } else { Err(format!("{} of {} file(s) in this archive damaged: {}", d.lost.len(), d.lost.len() + d.files, names(&d.lost))) };
     };
+    let place = &std::path::absolute(place).unwrap_or_else(|_| place.into());
     let tmp = unfinished(place)?;
-    // Windows and antivirus programs may still look at the new files for a moment.
-    let gone = |p: &Path| { for _ in 0..20 { if fs::remove_dir_all(p).is_ok() || !p.exists() { break } std::thread::sleep(std::time::Duration::from_millis(100)) } };
-    let moved = |a: &Path, b: &Path| { let mut r = Ok(()); for _ in 0..50 { if b.exists() { return Err(format!("{TAKEN}{} already exists.", b.display())) } r = fs::rename(a, b); if r.is_ok() { break } std::thread::sleep(std::time::Duration::from_millis(100)) } r.map_err(|e| format!("Can't write {}: {e}", b.display())) };
-    let d = match archive::unpack(t, source, Some(&tmp), only, &step) { Ok(d) => d, Err(e) => { gone(&tmp); return Err(e) } };
+    let _clean = Unfinished(&tmp); // (it has a number that no other program uses)
+    let moved = |a: &Path, b: &Path| { let mut r = Ok(()); for _ in 0..50 { if b.exists() { return Err(format!("{TAKEN}{} already exists.", b.display())) } r = rename_new(a, b); if r.is_ok() { break } std::thread::sleep(std::time::Duration::from_millis(100)) } r.map_err(|e| format!("Can't write {}: {e}", b.display())) };
+    let d = archive::unpack(t, source, Some(&tmp), only, &step)?;
     told(&d);
     if !only.is_empty() {
         // Some files: they are put where they belong, next to what may be there already. Nothing is overwritten.
-        let mut all = Vec::new();
-        let mut failed = 0;
-        collect(&tmp, &tmp, &|_| true, &mut all, &mut failed);
+        let (mut all, mut todo) = (Vec::new(), vec![(tmp.clone(), PathBuf::new())]);
+        while let Some((p, rel)) = todo.pop() {
+            let no = |e: std::io::Error| format!("Can't write {}: {e}", p.display());
+            for e in fs::read_dir(&p).map_err(no)? {
+                let e = e.map_err(no)?;
+                let next = (archive::exact(&p.join(e.file_name())), rel.join(e.file_name()));
+                if e.file_type().map_err(no)?.is_dir() { todo.push(next) } else { all.push(next) }
+            }
+        }
+        all.sort();
         let mut there = 0;
         for (p, rel) in &all {
-            let to = place.join(rel);
+            let to = archive::exact(&place.join(rel));
             if to.exists() { there += 1; continue }
             fs::create_dir_all(to.parent().unwrap()).map_err(|e| format!("Can't write {}: {e}", to.display()))?;
             moved(p, &to)?;
         }
-        gone(&tmp);
         if !d.lost.is_empty() { return Err(format!("Not restored: {}", names(&d.lost))) }
         if there > 0 { return Err(format!("{EXISTS}{there} of {} file(s) already exist in {}.", all.len(), place.display())) }
         return Ok((total as usize, d.bytes as usize, place.to_path_buf()));
     }
     if !d.lost.is_empty() {
-        if d.files == 0 { gone(&tmp); return Err(format!("This archive is damaged: {}", names(&d.lost))) }
+        if d.files == 0 { return Err(format!("This archive is damaged: {}", names(&d.lost))) }
         let name = (1..).map(|k| { let mut n = place.as_os_str().to_owned(); n.push(if k > 1 { format!(" (incomplete {k})") } else { " (incomplete)".into() }); PathBuf::from(n) }).find(|p| !p.exists()).unwrap();
         moved(&tmp, &name)?;
         return Err(format!("{} of {} file(s) damaged and could not be restored: {}. All others are in {}", d.lost.len(), d.lost.len() + d.files, names(&d.lost), name.display()));
     }
-    if let Err(e) = moved(&tmp, place) { gone(&tmp); return Err(e) }
+    moved(&tmp, place)?;
     Ok((total as usize, d.bytes as usize, place.to_path_buf()))
 }
 
@@ -327,9 +374,64 @@ fn unfinished(target: &Path) -> Result<PathBuf, String> {
     let long = |n: &std::ffi::OsStr| n.encode_wide().count();
     let mut name = target.file_name().unwrap_or_default().to_owned();
     if long(&name) > 255 { return Err(format!("This name is too long: with its new ending it would have {} characters, and Windows allows 255.", long(&name))) }
+    clear_away(target);
     name.push(format!(".{}.tmp", std::process::id()));
     if long(&name) > 255 { name = format!("fotarka {} {}.tmp", std::process::id(), COUNT.fetch_add(1, SeqCst)).into() }
     Ok(target.with_file_name(name))
+}
+
+/// An earlier run that was killed, or a power failure, may have left its unfinished file for this same target. Only a file with exactly
+/// our name for that is removed, when nothing was written to it for a day and its program doesn't run any more.
+fn clear_away(target: &Path) {
+    static SEEN: std::sync::Mutex<Vec<(PathBuf, Vec<String>)>> = std::sync::Mutex::new(Vec::new());
+    #[link(name = "kernel32")]
+    extern "system" { fn OpenProcess(access: u32, inherit: i32, id: u32) -> isize; fn CloseHandle(h: isize) -> i32; }
+    let (Some(folder), Some(name)) = (target.parent(), target.file_name().and_then(|n| n.to_str())) else { return };
+    let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    if !seen.iter().any(|s| s.0 == folder) {
+        let here = if folder.as_os_str().is_empty() { Path::new(".") } else { folder };
+        let all = fs::read_dir(here).map(|d| d.flatten().filter_map(|e| e.file_name().into_string().ok()).filter(|n| n.ends_with(".tmp")).collect()).unwrap_or_default();
+        if seen.len() >= 64 { seen.remove(0); }
+        seen.push((folder.into(), all));
+    }
+    for n in &seen.iter().find(|s| s.0 == folder).unwrap().1 {
+        let Some(id) = n.strip_prefix(name).and_then(|n| n.strip_prefix('.')).and_then(|n| n.strip_suffix(".tmp")).filter(|n| n.bytes().all(|b| b.is_ascii_digit())).and_then(|n| n.parse().ok()) else { continue };
+        let p = folder.join(n);
+        let old = fs::symlink_metadata(&p).ok().filter(|m| m.is_file()).and_then(|m| m.modified().ok()?.elapsed().ok()).is_some_and(|t| t.as_secs() > 24 * 3600);
+        if !old { continue }
+        let h = unsafe { OpenProcess(0x1000, 0, id) };
+        if h != 0 { unsafe { CloseHandle(h); } } else { let _ = fs::remove_file(&p); }
+    }
+}
+
+/// Removes an unfinished file or folder, whatever happens: also after an unexpected error. What got its final name isn't there any more.
+struct Unfinished<'a>(&'a Path);
+impl Drop for Unfinished<'_> {
+    fn drop(&mut self) {
+        // Windows and antivirus programs may still look at new files for a moment.
+        for _ in 0..20 {
+            let Ok(m) = fs::symlink_metadata(self.0) else { return };
+            if if m.is_dir() { fs::remove_dir_all(self.0) } else { fs::remove_file(self.0) }.is_ok() { return }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    }
+}
+
+/// Gives a file or folder its final name. Unlike `fs::rename`, it never replaces a file, even one that appears at the last moment.
+fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    #[link(name = "kernel32")]
+    extern "system" { fn MoveFileExW(from: *const u16, to: *const u16, flags: u32) -> i32; }
+    let long = |p: &Path| -> std::io::Result<Vec<u16>> {
+        let p = std::path::absolute(p)?;
+        let w: Vec<u16> = p.as_os_str().encode_wide().collect();
+        let start = |s: &str| w.starts_with(&s.encode_utf16().collect::<Vec<_>>());
+        let mut out: Vec<u16> = if start(r"\\?\") || start(r"\\.\") { w } else if start(r"\\") { r"\\?\UNC\".encode_utf16().chain(w[2..].iter().copied()).collect() } else { r"\\?\".encode_utf16().chain(w).collect() };
+        out.push(0);
+        Ok(out)
+    };
+    let (a, b) = (long(from)?, long(to)?);
+    if unsafe { MoveFileExW(a.as_ptr(), b.as_ptr(), 0) } != 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) }
 }
 
 /// Writes next to the final name first, checks what is on the disk, then renames. Never overwrites.
@@ -342,8 +444,10 @@ fn save(source: &Path, target: &Path, write: impl FnOnce(&mut fs::File) -> Resul
     if let Some(d) = target.parent() {
         fs::create_dir_all(d).map_err(text)?;
     }
-    let mut f = fs::OpenOptions::new().read(true).write(true).create_new(true).open(&tmp).map_err(text)?;
-    let result = (|| {
+    let clean = Unfinished(&tmp);
+    let mut f = match fs::OpenOptions::new().read(true).write(true).create_new(true).open(&tmp) { Ok(f) => f, Err(e) => { std::mem::forget(clean); return Err(text(e)) } };
+    let tmp = clean.0;
+    let run = move || {
         write(&mut f)?;
         if let Ok(m) = fs::metadata(source) {
             let mut times = fs::FileTimes::new();
@@ -356,10 +460,9 @@ fn save(source: &Path, target: &Path, write: impl FnOnce(&mut fs::File) -> Resul
         if !check(&tmp)? { return Err(format!("Can't write {}: the disk returned different data", target.display())) }
         if fs::hard_link(&tmp, target).is_ok() { return Ok(()) }
         if target.exists() { return Err(format!("{TAKEN}{} already exists.", target.display())) }
-        fs::rename(&tmp, target).map_err(text)
-    })();
-    let _ = fs::remove_file(&tmp);
-    result
+        rename_new(&tmp, target).map_err(|e| if target.exists() { format!("{TAKEN}{} already exists.", target.display()) } else { text(e) })
+    };
+    run()
 }
 
 fn save_bytes(source: &Path, target: &Path, data: &[u8]) -> Result<(), String> {
@@ -543,7 +646,8 @@ fn repair_one(t: &Tables, source: &Path) -> Result<(usize, usize, PathBuf), Stri
     if marked(source) == Some(false) {
         return match one(t, "check", source, source, None) { Ok(_) => Err(format!("{EXISTS}not damaged")), Err(e) => Err(format!("{e} It has no repair data.")) };
     }
-    let r = fs::File::open(source).ok().and_then(|f| repair::examine_file(&f)).ok_or("This file is damaged, and it has no repair data that can be used.")?;
+    let was = state(source).map_err(no)?;
+    let r = fs::File::open(source).ok().and_then(|f| repair::examine_file(&f)).ok_or_else(|| if marked(source).is_none() { "This is not a .fka file, or too much of it is damaged." } else { "This file is damaged, and it has no repair data that can be used." })?;
     if r.bad == 0 { return Err(format!("{EXISTS}not damaged")) }
     if r.lost > 0 { return damage(source).map(|_| (0, 0, PathBuf::new())) }
     // Whatever is behind the end may be of use to somebody: it is never thrown away.
@@ -556,6 +660,8 @@ fn repair_one(t: &Tables, source: &Path) -> Result<(usize, usize, PathBuf), Stri
         if !checksum(&place).is_ok_and(|h| h == sum) { let _ = fs::remove_file(&place); return Err("Can't repair this file: the disk returned different data.".into()) }
         say!("look\t{}\t{} bytes that were after its end are now in {}", source.display(), r.more, place.display());
     }
+    let alone = Alone::on(source)?;
+    if state(source).ok() != Some(was) { return Err(format!("This file was {OTHER}")) }
     let m = fs::metadata(source).map_err(no)?;
     let (locked, date) = (m.permissions(), m.modified());
     let open = |on: bool| if locked.readonly() { let mut p = locked.clone(); #[allow(clippy::permissions_set_readonly_false)] p.set_readonly(!on); let _ = fs::set_permissions(source, p); };
@@ -567,6 +673,7 @@ fn repair_one(t: &Tables, source: &Path) -> Result<(usize, usize, PathBuf), Stri
         Ok::<_, String>(())
     })();
     open(false);
+    drop(alone);
     done?;
     damage(source)?;
     one(t, "check", source, source, None)?;
@@ -579,8 +686,10 @@ fn protect_one(t: &Tables, source: &Path) -> Result<(usize, usize, PathBuf), Str
     if marked(source) == Some(true) { return Err(format!("{EXISTS}already has repair data")) }
     one(t, "check", source, source, None)?;
     let m = fs::metadata(source).map_err(no)?;
+    let was = state(source).map_err(no)?;
     let tmp = unfinished(source)?;
-    let done = (|| {
+    let _clean = Unfinished(&tmp);
+    let run = || {
         let mut to = fs::OpenOptions::new().read(true).write(true).create_new(true).open(&tmp).map_err(no)?;
         std::io::copy(&mut fs::File::open(source).map_err(no)?, &mut to).map_err(no)?;
         if !repair::protect_file(&to).map_err(no)? { return Err(format!("{KEEP}made by a very old version: to add repair data, restore it and pack it again")) }
@@ -593,11 +702,12 @@ fn protect_one(t: &Tables, source: &Path) -> Result<(usize, usize, PathBuf), Str
         damage(&tmp)?;
         one(t, "check", &tmp, &tmp, None)?;
         let n = fs::metadata(&tmp).map_err(no)?.len() as usize;
+        let _alone = Alone::on(source)?;
+        if state(source).ok() != Some(was) { return Err(format!("This file was {OTHER}")) }
         fs::rename(&tmp, source).map_err(no)?;
         Ok((m.len() as usize, n, source.into()))
-    })();
-    if done.is_err() { let _ = fs::remove_file(&tmp); }
-    done
+    };
+    run()
 }
 
 /// Deletes a restored copy that another program doesn't need any more: only if it is exact, and can be restored again.
@@ -865,10 +975,17 @@ static MEMORY: reuse::Reuse = reuse::Reuse::new();
 fn has_groups(p: &Path) -> bool { p.extension().is_some_and(|e| ["r3d", "mov", "mxf"].iter().any(|n| e.eq_ignore_ascii_case(n))) && fs::metadata(p).is_ok_and(|m| m.len() > 100 << 20) }
 
 fn main() {
-    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let mut args: Vec<_> = std::env::args_os().skip(1).collect();
     let mode = args.first().and_then(|a| a.to_str()).unwrap_or("").to_string();
     let t = Tables::new();
     if std::env::var_os("FOTARKA_USE_GPU").is_some_and(|v| v == "1") { fotarka::gpu::USE.store(true, SeqCst) } // from the window
+    // What they make never takes the place of a file. (The window makes an empty one first, and uses the name of a recording again.)
+    if ["preview", "watch"].contains(&mode.as_str()) && args.len() >= 3 {
+        let to = Path::new(&args[2]);
+        let mut start = Vec::new();
+        let there = fs::symlink_metadata(to).is_ok_and(|m| m.is_dir() || m.len() > 0) && !(mode == "watch" && fs::File::open(to).and_then(|f| f.take(5).read_to_end(&mut start)).is_ok() && start == b"ARWTR");
+        if there { eprintln!("{} already exists.", to.display()); std::process::exit(1) }
+    }
     if mode == "preview" && args.len() == 3 {
         let r = fs::read(&args[1]).map_err(|e| e.to_string()).and_then(|d| format::preview(&t, &d, d.len() as u64))
             .and_then(|j| fs::write(&args[2], j).map_err(|e| e.to_string()));
@@ -937,18 +1054,27 @@ fn main() {
     let mut i = 1;
     let mut only = Vec::new();
     let (mut into, mut files, mut replace, mut anywhere) = (PathBuf::new(), Vec::new(), None, false);
+    // After -- there are only names, also those that begin with a dash.
+    if let Some(k) = args.iter().skip(1).position(|a| a == "--") {
+        args.remove(k + 1);
+        for a in &mut args[k + 1..] { if a.to_string_lossy().starts_with('-') { *a = Path::new(".").join(&*a).into_os_string() } }
+    }
+    // Names that end with a space or a dot stay as they are, if there is such a file.
+    let given = |a: &std::ffi::OsStr| { let p = archive::exact(&std::env::current_dir().unwrap_or_default().join(a)); if p.to_string_lossy().starts_with("\\\\?\\") && p.exists() { p } else { std::path::absolute(a).unwrap_or_else(|_| a.into()) } };
+    let inner = |a: &std::ffi::OsStr| { let t = a.to_string_lossy().replace('/', "\\"); PathBuf::from(t.strip_prefix(".\\").unwrap_or(&t).trim_matches('\\')) };
     while i < args.len() {
         if args[i] == if mode == "cache" { "--cache" } else { "-o" } && i + 1 < args.len() {
             folder = Some(PathBuf::from(&args[i + 1]));
             i += 1;
         } else if args[i] == "--threads" && i + 1 < args.len() {
-            pool::set_limit(args[i + 1].to_str().and_then(|v| v.parse().ok()).unwrap_or(0));
+            let Some(n) = args[i + 1].to_str().and_then(|v| v.parse().ok()) else { eprintln!("--threads needs a number: 0 for all, or 1 and more."); std::process::exit(2) };
+            pool::set_limit(n);
             i += 1;
         } else if args[i] == "--types" && i + 1 < args.len() {
             types = Some(args[i + 1].to_string_lossy().split(',').map(|t| t.trim().trim_start_matches('.').to_string()).collect());
             i += 1;
         } else if args[i] == "--only" && i + 1 < args.len() {
-            only.push(PathBuf::from(args[i + 1].to_string_lossy().replace('/', "\\").trim_matches('\\')));
+            only.push(inner(&args[i + 1]));
             i += 1;
         } else if args[i] == "--only-list" && i + 1 < args.len() {
             match fs::read_to_string(&args[i + 1]) { Ok(text) => only.extend(text.lines().filter(|l| !l.is_empty()).map(PathBuf::from)), Err(e) => { eprintln!("Can't read the list: {e}"); std::process::exit(2) } }
@@ -959,7 +1085,7 @@ fn main() {
         } else if args[i] == "--replace" || args[i] == "--leave" {
             replace = Some(args[i] == "--replace");
         } else if args[i] == "--files" && i + 1 < args.len() {
-            match fs::read_to_string(&args[i + 1]) { Ok(text) => files.extend(text.lines().filter(|l| !l.is_empty()).map(PathBuf::from)), Err(e) => { eprintln!("Can't read the list: {e}"); std::process::exit(2) } }
+            match fs::read_to_string(&args[i + 1]) { Ok(text) => files.extend(text.lines().filter(|l| !l.is_empty()).map(|l| archive::exact(Path::new(l)))), Err(e) => { eprintln!("Can't read the list: {e}"); std::process::exit(2) } }
             i += 1;
         } else if args[i] == "--no-repair" {
             PROTECT.store(false, SeqCst);
@@ -998,12 +1124,16 @@ fn main() {
                 Err(e) => { eprintln!("Can't read the list: {e}"); std::process::exit(2) }
             }
             i += 1;
+        } else if args[i].to_string_lossy().starts_with('-') && !Path::new(&args[i]).exists() {
+            // A typing mistake in an option must not go unnoticed. (A file with such a name can be given as .\-name, or after --.)
+            eprintln!("Unknown option, or its value is missing: {}. Without anything, fka lists all options.", args[i].to_string_lossy());
+            std::process::exit(2);
         } else {
-            let p = std::path::absolute(&args[i]).unwrap_or_else(|_| PathBuf::from(&args[i]));
+            let p = given(&args[i]);
             // The folder that was given keeps its own name in the output.
             let base = p.parent().unwrap_or(&p).to_path_buf();
             if ["same", "join", "add", "remove"].contains(&mode.as_str()) {
-                if list.is_empty() { list.push((p.clone(), PathBuf::from(p.file_name().unwrap_or_default()))) } else if mode != "remove" { files.push(p) } else { only.push(PathBuf::from(args[i].to_string_lossy().replace('/', "\\").trim_matches('\\'))) }
+                if list.is_empty() { list.push((p.clone(), PathBuf::from(p.file_name().unwrap_or_default()))) } else if mode != "remove" { files.push(p) } else { only.push(inner(&args[i])) }
                 i += 1;
                 continue;
             }
@@ -1125,9 +1255,13 @@ fn main() {
                         say!("ok\t{}\t{a}\t{b}\t{:.2}\t{}{by}", p.display(), began.elapsed().as_secs_f32(), out.display());
                     }
                     Err(e) if skip && e.starts_with(EXISTS) => say!("skip\t{}\t{}", p.display(), &e[1..]),
-                    Err(e) if e == pool::STOPPED => {} // the window shows it as not done
+                    // The window shows it as not done. Never call a file damaged that was only stopped.
+                    Err(e) if e == pool::STOPPED || STOP.load(SeqCst) && ["damaged", "check failed", "different from", "Unexpected"].iter().any(|w| e.contains(w)) => {}
                     Err(e) if e.starts_with(COPIED) => say!("keep\t{}\t{}", p.display(), &e[1..]),
-                    Err(e) if e.starts_with(KEEP) => say!("keep\t{}\t{}", p.display(), &e[1..]),
+                    Err(e) if e.starts_with(KEEP) => {
+                        if mode == "same" { bad.fetch_add(1, SeqCst); } // a script may delete the originals after this
+                        say!("keep\t{}\t{}", p.display(), &e[1..]);
+                    }
                     Err(e) if e.starts_with(MEND) => {
                         bad.fetch_add(1, SeqCst);
                         say!("mend\t{}\t{}", p.display(), &e[1..]);

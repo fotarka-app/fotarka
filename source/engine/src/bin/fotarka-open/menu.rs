@@ -67,11 +67,14 @@ pub fn collect(args: &[OsString]) {
         let mutex = |n: &str| CreateMutexW(std::ptr::null(), 0, wide(format!("Local\\FotarkaMenu{n}{mode}")).as_ptr());
         let (file, first) = (mutex("File"), mutex("First"));
         WaitForSingleObject(file, 10_000);
+        // Nobody collects? Then a list that is there was left behind by a program that was ended by force: its files are not meant now.
+        let one = WaitForSingleObject(first, 0) & !0x80 == 0;
+        if one { let _ = std::fs::remove_file(&list); }
         if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&list) {
             for a in &args[2..] { let _ = writeln!(f, "{}", a.to_string_lossy()); }
         }
         ReleaseMutex(file);
-        if WaitForSingleObject(first, 0) & !0x80 != 0 { return } // another one collects
+        if !one { return } // another one collects
         let size = || std::fs::metadata(&list).map_or(0, |m| m.len());
         let (mut last, mut calm) = (size(), 0);
         let mine = folder.join(format!("fotarka_menu_{mode}_{}.txt", std::process::id()));

@@ -124,6 +124,15 @@ impl Found {
 
 /// Vulkan, and the cards of this computer, as the driver tells them.
 unsafe fn instance() -> Option<(Functions, Vec<Found>)> {
+    // Screen recorders and similar programs put themselves between every program and the card. Nothing is shown on the
+    // screen here, so they have nothing to do, and one of them that stands still would stop the work. These are the switches
+    // that Vulkan (since 1.3.234) and OBS have for this. Somebody who set the first one has a reason.
+    static ALONE: std::sync::Once = std::sync::Once::new();
+    ALONE.call_once(|| if std::env::var_os("VK_LOADER_LAYERS_DISABLE").is_none() {
+        // SAFETY: on Windows, any thread may change them at any time.
+        unsafe { std::env::set_var("VK_LOADER_LAYERS_DISABLE", "~implicit~"); std::env::set_var("DISABLE_VULKAN_OBS_CAPTURE", "1") }
+    });
+    hang("list");
     unsafe {
         let name: Vec<u16> = "vulkan-1.dll\0".encode_utf16().collect();
         let dll = LoadLibraryExW(name.as_ptr(), null_mut(), 0x800); // only from the folder of Windows
@@ -160,10 +169,21 @@ unsafe fn instance() -> Option<(Functions, Vec<Found>)> {
     }
 }
 
+/// For tests: a driver that never answers.
+fn hang(at: &str) { while std::env::var("FOTARKA_GPU_HANG").is_ok_and(|h| h == at) { std::thread::sleep(std::time::Duration::from_secs(1)) } }
+
+/// Does something with a driver, but doesn't wait longer than this many seconds for it. A driver that stands still can't be
+/// stopped: its thread is left alone, and the card counts as one that doesn't work.
+pub fn within<T: Send + 'static>(seconds: u64, f: impl FnOnce() -> Option<T> + Send + 'static) -> Option<T> {
+    let (tell, told) = std::sync::mpsc::channel();
+    std::thread::spawn(move || tell.send(std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).ok().flatten()));
+    told.recv_timeout(std::time::Duration::from_secs(seconds)).ok().flatten()
+}
+
 /// The cards of this computer, the best one first.
 pub fn cards() -> Vec<Found> {
     // SAFETY: the structures are those of the Vulkan standard, and live as long as the calls that use them.
-    unsafe { instance() }.map_or(Vec::new(), |i| i.1)
+    within(15, || unsafe { instance() }.map(|i| i.1)).unwrap_or_default()
 }
 
 impl Card {
@@ -172,6 +192,7 @@ impl Card {
         // SAFETY: as in `cards`.
         unsafe {
             let (f, found) = instance()?;
+            hang("open");
             let Found { place: p, kind, largest, .. } = found.into_iter().find(|f| f.name == name)?;
             let mut n = 16;
             let mut families = [[0u32; 6]; 16];

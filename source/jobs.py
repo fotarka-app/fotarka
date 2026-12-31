@@ -1,6 +1,6 @@
 """Work that Windows starts by itself: checking archives, and packing new photos of watched folders.
 Windows' Task Scheduler runs "Fotarka.exe --job ID". Nothing stays in memory in between."""
-import datetime, hashlib, json, os, shutil, subprocess, sys, tempfile, time, uuid
+import datetime, json, os, subprocess, sys, tempfile, threading, time, uuid
 from xml.sax.saxutils import escape
 import options
 
@@ -27,16 +27,17 @@ DAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sun
 def load():
     try:
         with open(FILE, encoding="utf-8") as f:
-            return json.load(f)
-    except (OSError, ValueError):
+            all = json.load(f)
+        return [{**new(j["kind"]), **j} for j in all if j["kind"] in KINDS and isinstance(j["id"], str) and isinstance(j["folders"], list)]
+    except (ValueError, TypeError, KeyError):  # damaged: kept, not written over
+        options.aside(FILE)
+        return []
+    except OSError:
         return []
 
 
 def save(jobs):
-    os.makedirs(options.FOLDER, exist_ok=True)
-    with open(FILE + ".tmp", "w", encoding="utf-8") as f:
-        json.dump(jobs, f, indent=1, ensure_ascii=False)
-    os.replace(FILE + ".tmp", FILE)
+    options.write(FILE, json.dumps(jobs, indent=1))
 
 
 def new(kind):
@@ -84,7 +85,7 @@ def schedule(job):
             f.write(xml)
         return schtasks("/Create", "/F", "/TN", f"{GROUP}\\{job['id']}", "/XML", name)
     finally:
-        os.unlink(name)
+        options.gone(name)
 
 
 def missing(job):
@@ -151,19 +152,17 @@ class Run:
         try:
             for line in p.stdout:
                 yield line.rstrip("\n").split("\t")
-            p.wait()
+            if p.wait() not in (0, 1):
+                self.say(f"fka.exe stopped before it had finished (error {p.returncode & 0xffffffff:x}). What it had finished is complete, the rest is done next time", True)
         finally:
             self.stop()
             if name:
-                os.unlink(name)
+                options.gone(name)
 
     def stop(self):
         """Files that were begun are given up, nothing half done stays."""
         if self.proc and not self.proc.stdin.closed:
-            try:
-                self.proc.stdin.close()
-            except OSError:
-                pass
+            options.hush(self.proc)
 
     def reachable(self):
         good = []
@@ -208,7 +207,7 @@ class Run:
         out = self.job["out"]
         rest = options.copy_rest(self.values) if out else []
         for top in self.reachable():
-            for folder, dirs, files in os.walk(top, onerror=lambda e: self.say(f"This folder can't be read: {e}", True)):
+            for folder, dirs, files in options.walk(top, onerror=lambda e: self.say(f"This folder can't be read: {e}", True)):
                 dirs[:] = [d for d in dirs if d.lower() not in options.CACHE_NAMES and not (out and os.path.normcase(os.path.join(folder, d)) == os.path.normcase(out))]
                 for f in files:
                     p = os.path.join(folder, f)
@@ -234,17 +233,21 @@ class Run:
                         todo.append((p, place))
         good = before = after = copied = 0
         if todo:
+            places = dict(todo)
             for e in self.pack("pack", *options.pack_choices(self.values), *(["-o", out] if out else []), *rest, files=todo):
                 if e[0] == "ok":
                     good, before, after = good + 1, before + int(e[2]), after + int(e[3])
-                    packed.append((e[5], next(b for a, b in todo if a == e[1]) + options.PACKED[0]))
+                    packed.append((e[5], places[e[1]] + options.PACKED[0]))
                 elif e[0] == "look":  # packed all the same, and said only once: it is not tried again
                     self.say(f"{e[1]}: this original looks damaged: {e[2]}", True)
                 elif e[0] == "keep":
                     copied += len(e) == 4
-                    s = os.stat(e[1])
-                    with open(KEPT, "a", encoding="utf-8") as f:
-                        f.write(kept_line(e[1], s) + "\n")
+                    try:
+                        s = os.stat(e[1])
+                        with open(KEPT, "a", encoding="utf-8") as f:
+                            f.write(kept_line(e[1], s) + "\n")
+                    except OSError:
+                        pass  # it is gone, or the note can't be written: it is tried again next time
                 elif e[0] == "fail":
                     self.say(f"{e[1]}: {e[2]}", True)
         text = f"{good} new file(s) compressed" + (f", {(before - after) / 1e6:.0f} MB less" if good else "") + (f", {copied} copied unchanged" if copied else "")
@@ -257,6 +260,7 @@ class Run:
 
     def copy(self, packed):
         """Copies packed files that are not there yet, and reads every copy again to compare it."""
+        import backup  # which itself needs this file
         n = 0
         for p, place in dict(packed).items():
             to = os.path.join(self.job["copy"], place)
@@ -269,19 +273,10 @@ class Run:
                     if os.path.getsize(to) != os.path.getsize(p):
                         self.say(f"Another file with this name already exists, so this one was not copied: {to}", True)
                     continue
-                os.makedirs(os.path.dirname(to), exist_ok=True)
-                shutil.copyfile(p, to + ".tmp")
-                with open(p, "rb") as a, open(to + ".tmp", "rb") as b:
-                    same = hashlib.file_digest(a, "sha256").digest() == hashlib.file_digest(b, "sha256").digest()
-                if not same:
-                    os.unlink(to + ".tmp")
-                    self.say(f"The copy was not identical, so it was deleted: {to}", True)
-                    continue
-                shutil.copystat(p, to + ".tmp")
-                os.rename(to + ".tmp", to)
+                backup.copy(p, to, threading.Event())  # read again from the disk itself, and compared, before it gets its name
                 n += 1
             except OSError as e:
-                self.say(f"Can't copy {p}: {e}", True)
+                self.say(f"Can't copy {p}: {e.strerror or e}", True)
         return n
 
 
@@ -299,16 +294,17 @@ def run(exe, ident):
     if r.problems:
         result += f", {len(r.problems)} problem(s)"
     stamp = began.strftime("%Y-%m-%d %H:%M")
-    os.makedirs(REPORTS, exist_ok=True)
     name = os.path.join(REPORTS, f"{began.strftime('%Y-%m-%d %H%M%S')} {job['kind']}.txt")
-    with open(name, "w", encoding="utf-8") as f:
-        f.write("\n".join([f"{stamp}  {text(job)}", *job["folders"], "", f"Result: {result}", ""] + r.lines) + "\n")
-    old = sorted(os.listdir(REPORTS))[:-200]
-    for o in old:
-        os.unlink(os.path.join(REPORTS, o))
-    jobs = load()  # it may have been changed while we worked
-    for j in jobs:
-        if j["id"] == ident:
-            j["last"], j["bad"], j["report"] = f"{stamp}: {result}", len(r.problems), name
-    save(jobs)
+    try:
+        options.write(name, "\n".join([f"{stamp}  {text(job)}", *job["folders"], "", f"Result: {result}", ""] + r.lines) + "\n")
+        for o in sorted(os.listdir(REPORTS))[:-200]:
+            options.gone(os.path.join(REPORTS, o))
+        with options.alone("jobs"):
+            jobs = load()  # it may have been changed while we worked
+            for j in jobs:
+                if j["id"] == ident:
+                    j["last"], j["bad"], j["report"] = f"{stamp}: {result}", len(r.problems), name
+            save(jobs)
+    except OSError as e:  # the problems themselves are still shown
+        r.say(f"The report can't be saved: {e.strerror or e}", True)
     return result, r.problems, name

@@ -1,5 +1,5 @@
 """The options: saved as name=value lines, which fotarka-open.exe reads too."""
-import os, queue, shutil, subprocess, threading, tkinter as tk, winreg
+import contextlib, ctypes, os, queue, random, re, shutil, subprocess, tempfile, threading, time, tkinter as tk, winreg
 from tkinter import filedialog, messagebox, ttk
 import style
 
@@ -102,7 +102,7 @@ def menu_there():
 
 def count(value):
     """Threads for a saved value: 0 means all, also on a computer with more of them."""
-    n = int(value) if str(value).isdigit() else 0
+    n = int(value) if str(value).isdecimal() else 0
     return THREADS if n == 0 else min(n, THREADS)
 
 
@@ -137,13 +137,13 @@ class Threads(ttk.Frame):
 def load(opener):
     values, old = dict(DEFAULTS), {}
     try:
-        with open(FILE, encoding="utf-8") as f:
+        with open(FILE, encoding="utf-8", errors="replace") as f:
             for line in f:
                 name, sign, value = line.strip().partition("=")
                 old[name] = value
-                if sign and name in values:
-                    values[name] = value
-    except (OSError, UnicodeDecodeError):
+                if sign and name in values and (value.isdecimal() or not DEFAULTS[name].isdecimal()):  # a damaged number counts as not there
+                    values[name] = value.replace("\0", "")
+    except OSError:
         pass
     if values["viewer"] not in ("", "imageglass", "default", "off"):
         values["program"], values["viewer"] = values["viewer"], "program"
@@ -173,10 +173,61 @@ def use_card(values):
 def cards(exe):
     """The graphics cards that fka.exe can use, the best one first: their names, and what else there is to say."""
     try:
-        r = subprocess.run([exe, "cards"], stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", errors="replace", timeout=30, creationflags=subprocess.CREATE_NO_WINDOW)
+        r = subprocess.run([exe, "cards"], stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", errors="replace", timeout=90, creationflags=subprocess.CREATE_NO_WINDOW)
         return [(l.split("\t") + [""])[:2] for l in r.stdout.splitlines() if l.strip()] if r.returncode == 0 else []
     except (OSError, subprocess.TimeoutExpired):
         return []
+
+
+def soon(ask, otherwise, most=1.5):
+    """The answer of ask(), or `otherwise` if it takes too long: a server that is switched off lets Windows wait for half a minute, and the window with it."""
+    box = []
+
+    def work():
+        with contextlib.suppress(OSError, ValueError):
+            box.append(ask())
+    t = threading.Thread(target=work, daemon=True)
+    t.start()
+    t.join(most)
+    return box[0] if box else otherwise
+
+
+def gone(path):
+    """Deletes a temporary file of ours. An antivirus program may be reading it: then Windows clears it away some day."""
+    with contextlib.suppress(OSError):
+        os.unlink(path)
+
+
+def tidy():
+    """Lists of file names and other small temporary things that stayed behind when Fotarka was ended by force. Only our own exact names, and only
+    after two days. Restored copies ("Fotarka ...") are never touched: somebody may still need them."""
+    mine = re.compile(r"fotarka_(([a-z0-9_]{8}|drag_\d+|menu_[a-z]+(_\d+)?)\.(txt|xml|jpg)|estimate_\d+|old|(trial|watch)_[a-z0-9_]{8})")
+    with contextlib.suppress(OSError):
+        for f in os.scandir(tempfile.gettempdir()):
+            with contextlib.suppress(OSError):
+                if mine.fullmatch(f.name) and not f.is_symlink() and not f.is_junction() and time.time() - f.stat().st_mtime > 2 * 86400:
+                    shutil.rmtree(f.path, ignore_errors=True) if f.is_dir() else os.unlink(f.path)
+
+
+def exact(path):
+    """The full path of this. Windows and os.path.abspath leave out spaces and dots at the end of a name, and would open another file."""
+    return os.path.normpath(path) if os.path.isabs(path) else os.path.abspath(path)
+
+
+def walk(top, onerror=None):
+    """os.walk, without folders whose name ends with a space or a dot: Windows programs would find the files of another folder in them."""
+    for folder, dirs, files in os.walk(top, onerror=onerror):
+        for d in [d for d in dirs if d.endswith((" ", "."))]:
+            dirs.remove(d)
+            if onerror:
+                onerror(OSError(22, "The name of this folder ends with a space or a dot, so Windows programs can't open it. Rename it first", os.path.join(folder, d)))
+        yield folder, dirs, files
+
+
+def hush(proc):
+    """Closes the input of a program of ours, which tells it to stop. It may have ended at this very moment."""
+    with contextlib.suppress(OSError, ValueError):
+        proc.stdin.close()
 
 
 def dragger(opener):
@@ -208,12 +259,55 @@ def tell_windows(before, now, opener, first=False):
     return wrong
 
 
+def write(path, text, errors="replace"):
+    """Saves one of our own files. It is either the old or the new one, whatever happens: also when the power fails, or when two windows save at the same moment."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    new = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
+    try:
+        with open(new, "w", encoding="utf-8", newline="\n", errors=errors) as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        end = time.monotonic() + 5
+        while True:  # another program may be reading the old one at this moment
+            try:
+                return os.replace(new, path)
+            except PermissionError:
+                if time.monotonic() > end:
+                    raise
+                time.sleep(random.uniform(.005, .05))
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(new)
+        raise
+
+
+def aside(path):
+    """A file of ours that can't be read is kept, not written over."""
+    with contextlib.suppress(OSError):
+        os.replace(path, path + ".bad")
+
+
+@contextlib.contextmanager
+def alone(what):
+    """Reading a list, changing it and saving it, while no other window of ours does the same."""
+    k = ctypes.WinDLL("kernel32")
+    k.CreateMutexW.restype, k.WaitForSingleObject.argtypes = ctypes.c_void_p, [ctypes.c_void_p, ctypes.c_uint]
+    k.ReleaseMutex.argtypes = k.CloseHandle.argtypes = [ctypes.c_void_p]
+    h = k.CreateMutexW(None, False, f"Fotarka {what}")
+    got = h and k.WaitForSingleObject(h, 5000) in (0, 0x80)  # 0x80: the one that had it has ended. After 5 seconds it goes on anyway.
+    try:
+        yield
+    finally:
+        if got:
+            k.ReleaseMutex(h)
+        if h:
+            k.CloseHandle(h)
+
+
 def save(values):
-    os.makedirs(FOLDER, exist_ok=True)
     out = dict(values, viewer=values["program"] if values["viewer"] == "program" else values["viewer"])
-    with open(FILE + ".tmp", "w", encoding="utf-8", newline="\n") as f:
-        f.writelines(f"{k}={str(v).strip()}\n" for k, v in out.items())
-    os.replace(FILE + ".tmp", FILE)
+    write(FILE, "".join(f"{k}={str(v).replace(chr(10), ' ').strip()}\n" for k, v in out.items()))
     use_card(values)
 
 

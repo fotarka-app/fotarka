@@ -53,15 +53,15 @@ pub fn sps(d: &[u8]) -> Option<Sps> {
     let (w, h) = (b.ue() as usize, b.ue() as usize);
     if b.u(1) == 1 { for _ in 0..4 { b.ue(); } }
     let depth = [b.ue(), b.ue()];
-    let poc_bits = b.ue() + 4;
+    let poc_bits = b.ue().wrapping_add(4);
     let all = b.u(1) == 1;
     for _ in 0..if all { sub + 1 } else { 1 } { b.ue(); b.ue(); b.ue(); }
-    let cb = b.ue() + 3; let ctb = cb + b.ue();
-    let t = b.ue() + 2; let tb = [t, t + b.ue()];
+    let cb = b.ue().wrapping_add(3); let ctb = cb.wrapping_add(b.ue());
+    let t = b.ue().wrapping_add(2); let tb = [t, t.wrapping_add(b.ue())];
     let levels = [b.ue(), b.ue()];
     if b.u(1) == 1 && b.u(1) == 1 { scaling(&mut b) }
     let (amp, sao) = (b.u(1) == 1, b.u(1) == 1);
-    let pcm = if b.u(1) == 1 { let x = [b.u(4) + 1, b.u(4) + 1]; let lo = b.ue() + 3; let hi = lo + b.ue(); b.u(1); Some([x[0], x[1], lo, hi]) } else { None };
+    let pcm = if b.u(1) == 1 { let x = [b.u(4) + 1, b.u(4) + 1]; let lo = b.ue().wrapping_add(3); let hi = lo.wrapping_add(b.ue()); b.u(1); Some([x[0], x[1], lo, hi]) } else { None };
     let n = b.ue() as usize;
     if n > 64 || depth[0] > 8 || depth[1] > 8 || poc_bits > 16 || !(4..=6).contains(&ctb) || cb > ctb || tb[1] > 5 || tb[0] >= cb || w == 0 || h == 0 || w * h > 1 << 26 || w > 1 << 14 || h > 1 << 14 || w % (1 << cb) > 0 || h % (1 << cb) > 0 || levels[0] > 4 || levels[1] > 4 { return None }
     let mut sets = Vec::new();
@@ -89,7 +89,7 @@ pub fn pps(d: &[u8]) -> Option<Pps> {
     let (id, sps) = (b.ue(), b.ue());
     let (dependent, output, extra, hide, init) = (b.u(1) == 1, b.u(1) == 1, b.u(3), b.u(1) == 1, b.u(1) == 1);
     let refs = [b.ue().min(99) + 1, b.ue().min(99) + 1];
-    let qp = 26 + b.se();
+    let qp = 26i32.wrapping_add(b.se());
     b.u(1);
     let skip = b.u(1) == 1;
     let dqp = if b.u(1) == 1 { Some(b.ue()) } else { None };
@@ -181,7 +181,7 @@ pub fn header(d: &[u8], ss: &[Sps], ps: &[Pps], before: Option<&Slice>) -> Optio
         merge = 5u32.checked_sub(b.ue())?;
         if merge == 0 { return None }
     }
-    let qp = p.qp + b.se();
+    let qp = p.qp.wrapping_add(b.se());
     if p.chroma_qp { b.se(); b.se(); }
     let mut off = p.off;
     if p.over && b.u(1) == 1 { off = b.u(1) == 1; if !off { b.se(); b.se(); } }
@@ -204,7 +204,7 @@ pub fn header(d: &[u8], ss: &[Sps], ps: &[Pps], before: Option<&Slice>) -> Optio
 /// The end of a header: the sizes of the rows, and what is not known.
 fn sizes(b: &mut Bits, p: &Pps) -> Option<Option<(usize, usize, u32)>> {
     let mut entries = None;
-    if p.tiles.is_some() || p.sync { let n = b.ue(); if n > 1 << 14 { return None } if n > 0 { let k = b.ue() + 1; if k > 32 { return None } entries = Some((b.at, n as usize, k)); b.at += (n * k) as usize } }
+    if p.tiles.is_some() || p.sync { let n = b.ue(); if n > 1 << 14 { return None } if n > 0 { let k = b.ue().wrapping_add(1); if k > 32 { return None } entries = Some((b.at, n as usize, k)); b.at += (n * k) as usize } }
     if p.more { let n = b.ue(); b.at += 8 * n.min(1 << 16) as usize }
     b.u(1);
     b.at = b.at.div_ceil(8) * 8;

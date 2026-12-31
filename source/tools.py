@@ -138,14 +138,25 @@ class Window(tk.Toplevel):
 
     def later(self, work, then):
         """Works in the background, then calls `then` with the result in this window."""
-        box = []
-        threading.Thread(target=lambda: box.append(work()), daemon=True).start()
+        box, wrong = [], []
+
+        def run():
+            try:
+                box.append(work())
+            except Exception as e:
+                wrong.append(e)
+        threading.Thread(target=run, daemon=True).start()
+
+        def fail():
+            raise wrong[0]  # is written down and shown, instead of waiting for ever
 
         def look():
             if not self.winfo_exists():
                 return
             if box:
                 then(box[0])
+            elif wrong:
+                self.after(1, fail)
             else:
                 self.after(80, look)
         look()
@@ -188,7 +199,7 @@ def cache_copies(more=()):
     """Restored copies that are still there: {folder: [(copy, packed, bytes, exact)]}."""
     known = {e[0]: e[1] for e in lines(CACHED) if len(e) == 2}
     for folder in more:
-        for d, _, files in os.walk(folder):
+        for d, _, files in options.walk(folder):
             if os.path.basename(d).lower() in options.CACHE_NAMES:
                 known.update({os.path.join(d, f): z for f in files if (z := options.found(os.path.join(os.path.dirname(d), f)))})
     out = collections.defaultdict(list)
@@ -286,28 +297,33 @@ def delete_copies(exe, copies):
     try:
         r = subprocess.run([exe, "uncache", "--list", name], capture_output=True, encoding="utf-8", errors="replace", creationflags=HIDE, stdin=subprocess.DEVNULL)
     finally:
-        os.unlink(name)
-    e = [l.split("\t") for l in r.stdout.splitlines()]
+        options.gone(name)
+    e = [l.split("\t") for l in r.stdout.split("\n") if l]
     return sum(x[0] == "ok" for x in e), sum(int(x[2]) for x in e if x[0] == "ok"), [f"{os.path.basename(x[1])}: {x[2]}" for x in e if x[0] in ("fail", "keep")]
 
 
 # -- statistics
+LAST = 32503680000  # the year 3000: Windows can't show dates that are far away or before 1970
+
+
 def history(more=()):
     """What was packed: [(time, before, after, seconds, camera, path)]. A file that was packed again counts once."""
     all = {}
     for folder in more:
-        for d, _, files in os.walk(folder):
+        for d, _, files in options.walk(folder):
             for f in files:
                 if options.packed(f):
                     p = os.path.join(d, f)
                     try:
                         s = os.stat(p)
-                        all[options.plain(p).lower()] = (s.st_mtime, original_size(p), s.st_size, 0, "", options.plain(p))
+                        all[options.plain(p).lower()] = (min(max(s.st_mtime, 0), LAST), original_size(p), s.st_size, 0, "", options.plain(p))
                     except (OSError, ValueError, struct.error):
                         pass
     for e in lines(HISTORY):
         try:
-            all[e[5].lower()] = (int(e[0]), int(e[1]), int(e[2]), float(e[3]), e[4], e[5])
+            when, before, after = map(int, e[:3])
+            if 0 <= when <= LAST and 0 <= before < 1 << 60 and 0 <= after < 1 << 60:  # otherwise the line is damaged
+                all[e[5].lower()] = (when, before, after, float(e[3]), e[4], e[5])
         except (IndexError, ValueError):
             pass
     return list(all.values())
@@ -402,21 +418,28 @@ class Statistics(Window):
 
     def show(self):
         self.small.configure(text="Looking...")
-        self.later(lambda: history(self.more), self.fill)
+        self.later(lambda: self.sums(history(self.more)), self.fill)
 
-    def fill(self, h):
-        self.all = sorted(h, reverse=True)
+    def sums(self, h):
+        """In the background: with a million files this takes seconds."""
+        kind = lambda x: os.path.splitext(x[5])[1][1:].upper() or "(none)"
+        month = lambda x: datetime.datetime.fromtimestamp(x[0]).strftime("%Y-%m")
+        groups = {}
+        for name, key in (("Cameras", lambda x: x[4] or "(not known)"), ("File types", kind), ("Months", month)):
+            g = groups[name] = collections.defaultdict(lambda: [0, 0, 0])
+            for x in h:
+                v = g[key(x)]
+                v[0], v[1], v[2] = v[0] + 1, v[1] + x[1], v[2] + x[2]
+        return sorted(h, reverse=True), groups
+
+    def fill(self, found):
+        h, groups = found
+        self.all = h
         self.files()
         before, after = sum(x[1] for x in h), sum(x[2] for x in h)
         self.big.configure(text=f"{size(before - after)} saved" if h else "Nothing has been compressed yet")
         self.small.configure(text=f"{len(h)} file(s): {size(before)} became {size(after)}, {100 * after / before:.1f}% of the original size." if before else "")
-        kind = lambda x: os.path.splitext(x[5])[1][1:].upper() or "(none)"
-        month = lambda x: datetime.datetime.fromtimestamp(x[0]).strftime("%Y-%m")
-        for name, key in (("Cameras", lambda x: x[4] or "(not known)"), ("File types", kind), ("Months", month)):
-            g = collections.defaultdict(lambda: [0, 0, 0])
-            for x in h:
-                v = g[key(x)]
-                v[0], v[1], v[2] = v[0] + 1, v[1] + x[1], v[2] + x[2]
+        for name, g in groups.items():
             t = self.tables[name]
             t.delete(*t.get_children())
             order = sorted(g.items(), reverse=True) if name == "Months" else sorted(g.items(), key=lambda i: i[1][2] - i[1][1])
@@ -503,7 +526,7 @@ class Estimate(Window):
         for l in self.proc.stdout:
             self.got.append(l.rstrip("\n").split("\t"))
         self.proc.wait()
-        os.unlink(self.name)
+        options.gone(self.name)
         self.got.append(["end"])
 
     def look(self):
@@ -529,7 +552,7 @@ class Estimate(Window):
 
     def destroy(self):
         if self.proc.poll() is None:
-            self.proc.stdin.close()
+            options.hush(self.proc)
         super().destroy()
 
 
@@ -612,7 +635,8 @@ class Schedule(Window):
     def remove(self):
         if (j := self.chosen()) and messagebox.askyesno("Schedule", f"Remove this?\n\n{jobs.text(j)}", parent=self):
             jobs.unschedule(j)
-            jobs.save([x for x in jobs.load() if x["id"] != j["id"]])
+            with options.alone("jobs"):
+                jobs.save([x for x in jobs.load() if x["id"] != j["id"]])
             self.show()
 
 
@@ -718,7 +742,8 @@ class Edit(tk.Toplevel):
         if error:
             messagebox.showerror("Schedule", f"Windows can't schedule this: {error}", parent=self)
             return
-        jobs.save([x for x in jobs.load() if x["id"] != j["id"]] + [j])
+        with options.alone("jobs"):
+            jobs.save([x for x in jobs.load() if x["id"] != j["id"]] + [j])
         self.destroy()
         self.parent.show()
         self.parent.look_after(30000)

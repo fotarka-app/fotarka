@@ -6,7 +6,7 @@ use crate::{watch, avctab::*, vmodel::*, vlctab::*};
 pub trait Plain {
     fn bits(&mut self, n: u32, v: u32) -> u32;
     fn num(&mut self, v: u32) -> u32;
-    fn signed(&mut self, v: i32) -> i32 { let k = self.num(if v > 0 { 2 * v as u32 - 1 } else { (-2 * v) as u32 }); if k & 1 == 1 { (k / 2 + 1) as i32 } else { -((k / 2) as i32) } }
+    fn signed(&mut self, v: i32) -> i32 { let k = self.num(if v > 0 { 2 * v as u32 - 1 } else { v.unsigned_abs().wrapping_mul(2) }); if k & 1 == 1 { (k / 2 + 1) as i32 } else { -((k / 2) as i32) } }
 }
 pub struct Bits<'a> { pub d: &'a [u8], pub at: usize }
 impl Bits<'_> {
@@ -57,10 +57,10 @@ pub fn sps(d: &[u8]) -> Option<Sps> {
         b.u(1);
         if b.u(1) == 1 { lists(&mut b, if chroma == 3 { 12 } else { 8 }) }
     }
-    let frame_bits = b.ue() + 4;
+    let frame_bits = b.ue().wrapping_add(4);
     let poc = b.ue();
     let (mut poc_bits, mut delta_zero) = (0, false);
-    if poc == 0 { poc_bits = b.ue() + 4 } else if poc == 1 { delta_zero = b.u(1) == 1; b.se(); b.se(); for _ in 0..b.ue().min(255) { b.se(); } }
+    if poc == 0 { poc_bits = b.ue().wrapping_add(4) } else if poc == 1 { delta_zero = b.u(1) == 1; b.se(); b.se(); for _ in 0..b.ue().min(255) { b.se(); } }
     b.ue(); b.u(1);
     let (w, h) = (b.ue().min(4096) as usize + 1, b.ue().min(4096) as usize + 1);
     let frames_only = b.u(1) == 1;
@@ -73,10 +73,10 @@ pub fn pps(d: &[u8]) -> Option<Pps> {
     let end = d.len() * 8 - d.last()?.trailing_zeros() as usize - 1;
     let mut b = Bits { d, at: 8 };
     let (id, sid) = (b.ue(), b.ue());
-    let (cabac, bottom, groups) = (b.u(1) == 1, b.u(1) == 1, b.ue() + 1);
+    let (cabac, bottom, groups) = (b.u(1) == 1, b.u(1) == 1, b.ue().wrapping_add(1));
     if groups > 1 { return Some(Pps { id, sps: sid, cabac, bottom, groups, refs: [1; 2], wp: false, wb: 0, qp: 26, deblock: false, redundant: false, t8: false }) }
-    let refs = [b.ue() + 1, b.ue() + 1];
-    let (wp, wb, qp) = (b.u(1) == 1, b.u(2), 26 + b.se());
+    let refs = [b.ue().wrapping_add(1), b.ue().wrapping_add(1)];
+    let (wp, wb, qp) = (b.u(1) == 1, b.u(2), 26i32.wrapping_add(b.se()));
     b.se(); b.se();
     let (deblock, _, redundant) = (b.u(1) == 1, b.u(1), b.u(1) == 1);
     let t8 = b.at < end && b.u(1) == 1;
@@ -117,8 +117,8 @@ pub fn header(d: &[u8], ss: &[Sps], ps: &[Pps]) -> Option<Slice> {
     if idc > 0 {
         if nal == 5 { b.u(2); } else if b.u(1) == 1 { for _ in 0..70 { let o = b.ue(); if o == 0 { break } b.ue(); if o == 3 { b.ue(); } } }
     }
-    let init = if p.cabac && kind != 2 { b.ue() + 1 } else { 0 };
-    let qp = p.qp + b.se();
+    let init = if p.cabac && kind != 2 { b.ue().wrapping_add(1) } else { 0 };
+    let qp = p.qp.wrapping_add(b.se());
     if p.deblock { if b.ue() != 1 { b.se(); b.se(); } }
     if init > 3 || b.over() || first >= s.w * s.h || !(-40..=51).contains(&qp) { return None }
     if p.cabac { b.at = (b.at + 7) & !7 }

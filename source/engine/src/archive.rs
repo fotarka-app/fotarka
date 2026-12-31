@@ -82,20 +82,33 @@ impl Entry {
     }
 }
 
+/// Names that end with a space or a dot can come from other systems. Without the first characters added here, Windows leaves that end out, and
+/// would silently open "a.txt" instead of "a.txt ". A file with the name of a device, such as nul, needs them too.
+pub fn exact(p: &Path) -> PathBuf {
+    let device = |n: &str| ["CON", "PRN", "AUX", "NUL", "CLOCK$", "CONIN$", "CONOUT$"].contains(&n) || (n.starts_with("COM") || n.starts_with("LPT")) && n.chars().count() == 4;
+    let odd = |c: Component| matches!(c, Component::Normal(n) if n.encode_wide().last().is_some_and(|c| c == b' ' as u16 || c == b'.' as u16)
+        || device(n.to_string_lossy().split('.').next().unwrap_or_default().trim_end().to_uppercase().as_str()));
+    let w: Vec<u16> = p.as_os_str().encode_wide().collect();
+    let slash = b'\\' as u16;
+    let start = if w.starts_with(&[slash, slash, b'?' as u16]) || w.starts_with(&[slash, slash, b'.' as u16]) || !p.components().any(odd) { return p.to_path_buf() }
+        else if w.starts_with(&[slash, slash]) { ("\\\\?\\UNC\\", 2) } else if w.get(1..3) == Some(&[b':' as u16, slash]) { ("\\\\?\\", 0) } else { return p.to_path_buf() };
+    PathBuf::from(std::ffi::OsString::from_wide(&start.0.encode_utf16().chain(w[start.1..].iter().map(|c| if *c == b'/' as u16 { slash } else { *c })).collect::<Vec<_>>()))
+}
+
 /// What a folder has. Links are refused: what they lead to belongs somewhere else, and to leave them out in silence would be wrong.
 fn look(top: &Path) -> Result<Vec<(PathBuf, Entry)>, String> {
     let mut all = Vec::new();
-    let mut todo = vec![top.to_path_buf()];
-    while let Some(p) = todo.pop() {
+    let mut todo = vec![(top.to_path_buf(), PathBuf::new())];
+    while let Some((p, inside)) = todo.pop() {
         let no = |e: std::io::Error| format!("Can't read {}: {e}", p.display());
         let m = fs::symlink_metadata(&p).map_err(no)?;
         if m.file_type().is_symlink() && p != top { return Err(format!("{} is a link to another place. An archive can't contain links: put the real files there, or remove the link.", p.display())) }
         let folder = fs::metadata(&p).map_err(no)?.is_dir();
-        let path: Vec<u16> = p.strip_prefix(top).unwrap().as_os_str().encode_wide().collect();
+        let path: Vec<u16> = inside.as_os_str().encode_wide().collect();
         let e = Entry { kind: if folder { FOLDER } else { PLAIN }, attributes: m.file_attributes() & 0x2027, created: m.creation_time(), modified: m.last_write_time(), size: if folder { 0 } else { m.len() }, hash: [0; 32], at: 0, len: 0, skip: 0, sum: [0; 32], path };
         if !e.path.is_empty() && !e.safe() { return Err(format!("The name of {} can't be kept in an archive.", p.display())) }
         all.push((p.clone(), e));
-        if folder { for i in fs::read_dir(&p).map_err(no)? { todo.push(i.map_err(no)?.path()) } }
+        if folder { for i in fs::read_dir(&p).map_err(no)? { let n = i.map_err(no)?.file_name(); todo.push((exact(&p.join(&n)), inside.join(&n))) } }
         if stopped() { return Err(STOPPED.into()) }
     }
     // A few folders of Windows (for Linux programs) can hold A.txt and a.txt. Most others can't, so they could not come back everywhere.
@@ -422,8 +435,9 @@ fn build(t: &Tables, mut all: Look, mut old: Option<&mut Healed>, again: &dyn Fn
                             if d.len() as u64 != e.size || !same_as(p, e) { return Err(changed(p)) }
                             let hash = pool::work(|| sha256(&d));
                             let z = small(t, &d, is_video(p) && !is_text(p));
-                            // What was packed is restored and compared.
-                            if let Some(z) = &z { if !format::info(z, z.len() as u64).is_ok_and(|i| i.hash == hash && i.size == e.size) || pool::work(|| format::unpack(t, z)).as_ref() != Ok(&d) { return Err("The check failed, so nothing was saved.".into()) } }
+                            // What was packed is restored and compared. That asks for its places itself: inside of `work` it would wait for
+                            // helpers that find no place, for ever when all places are taken this way.
+                            if let Some(z) = &z { if !format::info(z, z.len() as u64).is_ok_and(|i| i.hash == hash && i.size == e.size) || format::unpack(t, z).as_ref() != Ok(&d) { return Err("The check failed, so nothing was saved.".into()) } }
                             Ok(match z { Some(z) => (Some(z), Vec::new(), hash), None => (None, d, hash) })
                         }) };
                         made.fetch_add(r.as_ref().map_or(0, |(z, plain, _)| z.as_ref().unwrap_or(plain).len() as u64), SeqCst);
@@ -870,14 +884,14 @@ pub fn unpack(t: &Tables, path: &Path, to: Option<&Path>, only: &[PathBuf], step
     if let Some(to) = to {
         if let Some(free) = space(to).filter(|f| *f < total + (8 << 20)) { return Err(format!("There is not enough space: {:.1} GB are needed, and {:.1} GB are free.", total as f64 / 1e9, free as f64 / 1e9)) }
         fs::create_dir_all(to).map_err(write)?;
-        for e in &chosen { let p = to.join(e.path()); fs::create_dir_all(if e.kind == FOLDER { &p } else { p.parent().unwrap() }).map_err(write)?; }
+        for e in &chosen { let p = exact(&to.join(e.path())); fs::create_dir_all(if e.kind == FOLDER { &p } else { p.parent().unwrap() }).map_err(write)?; }
     }
     let good = Mutex::new((z, healed, false)); // the archive, healed, already tried
     let lost = Mutex::new(Vec::new());
     let (files, done, parts) = (AtomicUsize::new(0), AtomicU64::new(0), AtomicU64::new(0)); // parts: of the files that are not finished
     let one = |e: &Entry, step: &dyn Fn(u64) -> bool| {
         if stopped() { return }
-        let place = to.map(|t| t.join(e.path()));
+        let place = to.map(|t| exact(&t.join(e.path())));
         crate::watch::set_name(&path.join(e.path()).to_string_lossy());
         let run = || -> Result<(), String> {
             let mut z = good.lock().unwrap().0.again().map_err(no)?;
@@ -918,7 +932,7 @@ pub fn unpack(t: &Tables, path: &Path, to: Option<&Path>, only: &[PathBuf], step
     for e in few { let n = done.load(SeqCst); one(e, &|k| step(n + k)) }
     if stopped() { return Err(STOPPED.into()) }
     // The folders last: every new file in them changes their date.
-    if let Some(to) = to { for e in chosen.iter().rev().filter(|e| e.kind == FOLDER) { dress(&to.join(e.path()), e).map_err(write)? } }
+    if let Some(to) = to { for e in chosen.iter().rev().filter(|e| e.kind == FOLDER) { dress(&exact(&to.join(e.path())), e).map_err(write)? } }
     let healed = good.into_inner().unwrap().1;
     Ok(Done { files: files.into_inner(), bytes: total, healed, lost: lost.into_inner().unwrap() })
 }

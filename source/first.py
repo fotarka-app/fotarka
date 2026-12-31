@@ -138,7 +138,7 @@ class First(tk.Toplevel):
 
     def apply(self):
         new = {k: v.get() for k, v in self.vars.items()}
-        if new["where"] == "folder" and not os.path.isdir(new["out"]):
+        if new["where"] == "folder" and not options.soon(lambda: os.path.isdir(new["out"]), False, 5):
             messagebox.showwarning("First setup", "Choose the folder for packed files.", parent=self)
             return
         drag, plugin, path, where = new.pop("drag"), new.pop("plugin", None), new.pop("path", None), new.pop("where")

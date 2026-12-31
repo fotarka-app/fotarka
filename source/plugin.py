@@ -57,8 +57,8 @@ class Plugin:
 
 
 def main(exe, ico, args):
-    with open(args[1], encoding="utf-8") as f:
-        paths = list(dict.fromkeys(l for l in f.read().splitlines() if l))
+    with open(args[1], encoding="utf-8", errors="replace") as f:
+        paths = list(dict.fromkeys(l for l in f.read().split("\n") if l))
     work, box = Plugin(exe, args[0], paths), []
 
     def go():
@@ -101,6 +101,4 @@ def main(exe, ico, args):
         root.after(100, look)
     look()
     root.mainloop()
-    with open(args[2] + ".tmp", "w", encoding="utf-8", newline="\n") as f:
-        f.writelines(f"{p}\t{' '.join(m.split())}\n" for p, m in work.result.items())
-    os.replace(args[2] + ".tmp", args[2])
+    options.write(os.path.abspath(args[2]), "".join(f"{p}\t{' '.join(m.split())}\n" for p, m in work.result.items()))

@@ -165,6 +165,7 @@ impl Bits<'_> {
         }
     }
     fn take(&mut self, n: u32) -> Result<u32, String> {
+        if n == 0 { return Ok(0) }
         if self.n < n { return Err(ODD.into()) }
         self.n -= n;
         Ok((self.bits >> self.n) as u32 & ((1u32 << n) - 1))

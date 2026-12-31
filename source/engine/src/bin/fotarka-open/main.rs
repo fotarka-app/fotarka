@@ -179,6 +179,7 @@ fn restore(source: &Path, quick: bool, set: &Settings) -> Result<PathBuf, String
         }
         f.write_all(&data)?;
         if let Ok(t) = fs::metadata(source).and_then(|m| m.modified()) { let _ = f.set_modified(t); }
+        if large { f.sync_all()?; } // it is used again later without being compared
         drop(f);
         if target.exists() { remove(&target) }
         fs::rename(&part, &target)?;
@@ -272,6 +273,16 @@ fn low_priority() {
 
 fn main() {
     std::panic::set_hook(Box::new(|_| {}));
+    // Without this, a double-click on a file with an unforeseen problem would just do nothing.
+    if std::panic::catch_unwind(run).is_err() {
+        if std::env::var_os("FOTARKA_TEST").is_none() {
+            unsafe { MessageBoxW(std::ptr::null_mut(), wide("This file could not be opened because of an unexpected error. Fotarka > Check integrity tells more about it.").as_ptr(), wide("Fotarka").as_ptr(), 0x30) };
+        }
+        std::process::exit(1);
+    }
+}
+
+fn run() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let has = |x: &str| args.iter().any(|a| a == x);
     let file = args.iter().find(|a| !a.to_string_lossy().starts_with("--"));

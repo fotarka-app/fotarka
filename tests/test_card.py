@@ -1,6 +1,6 @@
 """RAW photos packed by the graphics card (--gpu). Without a card, only what doesn't need one is tested."""
 from common import *
-import random
+import random, time
 
 OLDER = os.environ.get("OLDER")
 KIND = 12
@@ -170,6 +170,8 @@ shutil.rmtree(join(WORK, "huge out"))
 # -- everything around it
 for n in ("usual.arw", "other order.dng"):
     j = join(WORK, "preview.jpg")
+    if os.path.exists(j):
+        os.unlink(j)  # nothing is written over
     r = fka("preview", place(n), j)
     check(f"the preview of {n} is there", r[0] == 0 and Image.open(j).size == (320, 240), r)
 t = join(WORK, "trace")
@@ -244,6 +246,20 @@ os.environ["FOTARKA_GPU_BREAK"] = " "  # every card fails while it works
 code, lines = fka("pack", "--gpu", *(a for n in names_of for a in ("--card", n)), "-o", join(WORK, "all broken"), src)
 check("if every card fails, the processor does the work", code == 0 and all(sha(place(n, join(WORK, "all broken"))) == sha(place(n, join(WORK, "plain"))) for n in names), lines)
 del os.environ["FOTARKA_GPU_BREAK"]
+from concurrent.futures import ThreadPoolExecutor
+
+
+def stuck(at):
+    """A driver that never answers: the engine may not wait for it for ever."""
+    begun = time.time()
+    f = join(WORK, "stuck " + at)
+    r = subprocess.run([EXE, "pack", "--gpu", "-o", f, src], env=dict(os.environ, FOTARKA_GPU_HANG=at), capture_output=True, timeout=300)
+    return r.returncode, time.time() - begun, all(sha(place(n, f)) == sha(place(n, join(WORK, "plain"))) for n in names)
+
+
+with ThreadPoolExecutor() as pool:
+    for at, (code, took, same) in zip(("list", "open"), pool.map(stuck, ("list", "open"))):
+        check(f"a card that never answers ({at}): the processor does the work", code == 0 and same and took < 150, (code, took, same))
 code, lines = fka("pack", "--card", "there is no such card", "-o", join(WORK, "no such"), src)
 check("a card that isn't there: the processor does the work", code == 0 and all(sha(place(n, join(WORK, "no such"))) == sha(place(n, join(WORK, "plain"))) for n in names), lines)
 os.environ["FOTARKA_USE_GPU"], os.environ["FOTARKA_CARDS"] = "1", "a card that was taken out"

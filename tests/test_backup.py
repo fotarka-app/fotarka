@@ -256,6 +256,7 @@ e, r = go("back_up", during=lambda w: threading.Timer(0, lambda: None).start() o
 check("Stop leaves nothing half done", "Stopped" in e and tree(there) == state_there and not parts(), e)
 code = f"""import sys, os, time; sys.path.insert(0, {SOURCE!r}); import backup
 backup.os.fsync = lambda n: (print('writing', flush=True), time.sleep(60))
+backup.save_book = lambda *a: None
 w = backup.Work({EXE!r}, {b!r}, lambda *e: None).begin('back_up'); w.join()"""
 p = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE)
 p.stdout.readline(), p.kill(), p.wait()

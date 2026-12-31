@@ -20,7 +20,7 @@ def digest(path):
 def walk(top, values, stop, tell=lambda n: None, bad=None):
     """All files in a folder that Fotarka could pack by its options, and packed ones: (path, bytes)."""
     wanted, n = options.kinds(values), 0
-    for folder, dirs, files in os.walk(top, onerror=lambda e: bad is not None and bad.append(f"{e.filename}: {e.strerror}")):
+    for folder, dirs, files in options.walk(top, onerror=lambda e: bad is not None and bad.append(f"{e.filename}: {e.strerror}")):
         dirs[:] = [d for d in dirs if d.lower() not in options.CACHE_NAMES]
         for f in files:
             if stop.is_set():
@@ -94,15 +94,12 @@ class Worker(Window):
         finally:
             self.close_input()
             p.wait()
-            os.unlink(name)
+            options.gone(name)
         if self.halt.is_set():
             raise Stopped
 
     def close_input(self):
-        try:
-            self.proc.stdin.close()
-        except OSError:
-            pass
+        options.hush(self.proc)
 
     def stop(self):
         self.halt.set()
@@ -366,7 +363,7 @@ class Overview(Worker):
             self.stop()
             return
         top = self.folder.get().strip().strip('"')
-        if not os.path.isdir(top):
+        if not options.soon(lambda: os.path.isdir(top), False, 5):
             messagebox.showinfo("What isn't packed yet", "Choose a folder first.", parent=self)
             return
         self.top = os.path.abspath(top)
