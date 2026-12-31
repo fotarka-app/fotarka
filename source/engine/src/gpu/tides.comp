@@ -1,0 +1,238 @@
+// The model of tides.rs for graphics cards: learning and packing. One file for all steps: TASK says which (see build.py).
+#version 450
+#extension GL_EXT_shader_16bit_storage : require
+#extension GL_EXT_control_flow_attributes : require
+
+#define TAPS 18
+#define SIGNS 5
+#define PAIRS 189
+#define SIGN_PAIRS 20
+#define LEVELS 96
+#define CONTEXTS 768
+#define SYMBOLS 16
+#define TRUST 40
+#define TOP 2047
+
+struct Team { int at, block, left, up, low, what, stride, stream; }; // what: plane, half, frame before, mates, blocks
+
+layout(std430, binding = 0) readonly buffer B0 { int16_t v[]; };
+layout(std430, binding = 1) readonly buffer B1 { uint16_t side[]; };  // for every frame: before, four around, busy, across, down
+layout(std430, binding = 2) readonly buffer B2 { int order[]; };      // for every place: 7 before it, 4 around, zone
+layout(std430, binding = 3) readonly buffer B3 { Team team[]; };
+layout(std430, binding = 4) readonly buffer B4 { int weight[]; };
+layout(std430, binding = 5) readonly buffer B5 { int sign_[]; };
+layout(std430, binding = 6) readonly buffer B6 { uint chance[]; };    // chance and start of all symbols, then of the signs, then where signs are predicted
+layout(std430, binding = 7) readonly buffer B7 { uvec4 stream[]; };   // first group of 16 blocks, their number, first word in the end
+layout(std430, binding = 8) buffer B8 { uint lane[]; };
+layout(std430, binding = 9) buffer B9 { uint16_t word[]; };
+layout(std430, binding = 10) buffer B10 { uint16_t note[]; };
+layout(std430, binding = 11) buffer B11 { uint count[]; };
+layout(std430, binding = 12) buffer B12 { float sums[]; };
+layout(std430, binding = 13) readonly buffer B13 { int job[]; };
+layout(std430, binding = 15) buffer B15 { uint16_t packed_[]; };
+
+layout(push_constant) uniform P { int n, whole, blocks, mate, side_, streams, room, pa, pb, pc, pd, pe; };
+// n: numbers of a block. whole: of a frame. side_: of `side` for one plane of facts.
+
+int f[TAPS]; int g[SIGNS];
+Team o; int plane, half_, old, mates, live;
+
+void load(int t) { o = team[t]; plane = o.what & 3; half_ = o.what >> 2 & 1; old = o.what >> 3 & 1; mates = o.what >> 4 & 3; live = o.what >> 8; }
+int size(int a, int j, int i) { return min(abs(int(v[a + j * o.stride + i])), TOP); }
+int by(int v, int fact, int i) { return int(uint(v) * uint(side[o.block + fact * side_ + i]) >> 16); }
+int fact(int k, int i) { return int(side[o.block + k * side_ + i]) << 16 >> 16; }
+int clip(int a, int j, int i) { return clamp(int(v[a + j * o.stride + i]), -TOP, TOP) * 4; }
+int all(int a, int j, int i) { int s = 0; [[unroll]] for (int k = 7; k < 11; k++) s += size(a, order[j * 12 + k], i); return s; }
+
+void known(int j, int i) {
+    [[unroll]] for (int k = 0; k < 7; k++) f[k] = size(o.at, order[j * 12 + k], i) * 4;
+    [[unroll]] for (int k = 7; k < 16; k++) f[k] = 0;
+    [[unroll]] for (int k = 0; k < 3; k++) g[k] = 0;
+    if (old == 1) {
+        int a = o.at - whole;
+        f[7] = min(by(size(a, j, i) << 4, 0, i), 4 * TOP);
+        f[8] = min(by(all(a, j, i) << 2, 0, i), 4 * TOP);
+        f[9] = min(by(size(a + o.left, j, i) + size(a + o.left + 1, j, i) + size(a + o.up, j, i) + size(a + o.low, j, i) << 2, 0, i), 4 * TOP);
+        g[0] = f[7] * sign(int(v[a + j * o.stride + i]));
+    }
+    if (mates > 0) { int a = o.at - mate; f[10] = size(a, j, i) * 4; f[11] = all(a, j, i); g[1] = clip(a, j, i); }
+    if (mates > 1) { int a = o.at - 2 * mate; f[12] = size(a, j, i) * 4; f[13] = all(a, j, i); g[2] = clip(a, j, i); }
+    if (half_ == 1) {
+        f[14] = min(by(size(o.at + o.left, j, i) << 3, 1, i) + by(size(o.at + o.left + 1, j, i) << 3, 2, i), 4 * TOP);
+        f[15] = min(by(size(o.at + o.up, j, i) << 3, 3, i) + by(size(o.at + o.low, j, i) << 3, 4, i), 4 * TOP);
+    }
+    f[16] = fact(5, i); f[17] = 1;
+    g[3] = fact(6, i); g[4] = fact(7, i);
+}
+int key() { return ((plane * 2 + half_) * 2 + old) * n; }
+int skey() { return plane * 2 + old; }
+
+int e, z;
+void expect(int j, int i, bool signs) {
+    known(j, i);
+    int w = (key() + j) * TAPS;
+    e = 0; z = 0;
+    [[unroll]] for (int k = 0; k < TAPS; k++) e += f[k] * weight[w + k];
+    e >>= 2;
+    if (signs) {
+        w = (skey() * n + j) * SIGNS;
+        [[unroll]] for (int k = 0; k < SIGNS; k++) z += g[k] * sign_[w + k];
+        z >>= 2;
+    }
+}
+// The logarithm: a straight line between the powers of two. With whole numbers, which gives what processors get from a float.
+int log_(int e, int parts) { e = clamp(e, 1, (1 << 24) - 1); int m = findMSB(e); return m << parts | (m >= parts ? e >> (m - parts) : e << (parts - m)) & (1 << parts) - 1; }
+int context(int j) { return (clamp(log_(e, 3) - 56, 0, LEVELS - 1) * 2 + (plane > 0 ? 1 : 0)) * 4 + order[j * 12 + 11]; }
+int trust(int m) { return clamp(log_(abs(z), 1) + log_(min(m, TOP) * 4096, 1) - 2 * log_(e, 1) + 26, 0, TRUST - 1); }
+int symbol(int m) { return m < 8 ? m : m < 68 ? 8 + int(m >= 12) + int(m >= 20) + int(m >= 36) : 12 + int(m >= 196) + int(m >= 708) + int(m >= 4804); }
+
+#if TASK == 0 // sums for the least squares, for one kind of blocks (x) and one place in them (y)
+layout(local_size_x = 128) in;
+shared float x_[128][TAPS + 1];
+shared float y_[128][SIGNS + 1];
+void main() {
+    int kind = int(gl_WorkGroupID.x), j = int(gl_WorkGroupID.y) + 1, id = int(gl_LocalInvocationIndex);
+    int first = job[kind * 2], teams = job[kind * 2 + 1];
+    float a[2]; a[0] = 0.0; a[1] = 0.0;
+    float b = 0.0;
+    for (int t = 0; t < teams; t += 8) {
+        bool ok = t + id / 16 < teams;
+        load(job[first + (ok ? t + id / 16 : 0)]);
+        int i = id & 15;
+        ok = ok && i < live;
+        known(j, i);
+        int w = (key() + j) * TAPS;
+        float e = 0.0;
+        [[unroll]] for (int k = 0; k < TAPS; k++) e += float(f[k]) * float(weight[w + k]);
+        e = max(e, 0.0) / 16384.0;
+        float much = ok ? 1.0 / (e + 0.05) : 0.0;
+        int own = int(v[o.at + j * o.stride + i]);
+        [[unroll]] for (int k = 0; k < TAPS; k++) x_[id][k] = float(f[k]) * 0.25 * much;
+        x_[id][TAPS] = min(float(abs(own)), e * 12.0 + 4.0) * much;
+        if (own == 0) much = 0.0;
+        [[unroll]] for (int k = 0; k < SIGNS; k++) y_[id][k] = float(g[k]) * 0.25 * much;
+        y_[id][SIGNS] = float(own) * much;
+        barrier();
+        [[unroll]] for (int k = 0; k < 2; k++) {
+            int p = id + k * 128;
+            if (p >= PAIRS) break;
+            int r = int(floor((sqrt(8.0 * float(p) + 1.0) - 1.0) / 2.0));
+            if (r * (r + 1) / 2 > p) r--;
+            if ((r + 1) * (r + 2) / 2 <= p) r++;
+            int c = p - r * (r + 1) / 2;
+            float s = 0.0;
+            for (int m = 0; m < 128; m++) s += x_[m][r] * x_[m][c];
+            a[k] += s;
+        }
+        if (id < SIGN_PAIRS) {
+            int r = id < 1 ? 0 : id < 3 ? 1 : id < 6 ? 2 : id < 10 ? 3 : id < 15 ? 4 : 5;
+            int c = id - r * (r + 1) / 2;
+            float s = 0.0;
+            for (int m = 0; m < 128; m++) s += y_[m][r] * y_[m][c];
+            b += s;
+        }
+        barrier();
+    }
+    int to = (kind * n + j) * (PAIRS + SIGN_PAIRS);
+    sums[to + id] = a[0];
+    if (id + 128 < PAIRS) sums[to + id + 128] = a[1];
+    if (id < SIGN_PAIRS) sums[to + PAIRS + id] = b;
+}
+
+#elif TASK == 1 // how often every symbol comes in every context, and how often the signs are as predicted
+layout(local_size_x = 16, local_size_y = 16) in;
+void main() {
+    int j = int(gl_GlobalInvocationID.y), i = int(gl_LocalInvocationID.x);
+    load(job[pa + int(gl_WorkGroupID.x)]);
+    if (j == 0 || i >= live) return;
+    int own = int(v[o.at + j * o.stride + i]), m = abs(own);
+    expect(j, i, true);
+    atomicAdd(count[context(j) * SYMBOLS + symbol(m)], 1);
+    if (m > 0) atomicAdd(count[CONTEXTS * SYMBOLS + (skey() * TRUST + trust(m)) * 2 + int(z < 0 == own < 0)], 1);
+}
+
+#elif TASK == 2 // context of every number, and how its sign was predicted
+layout(local_size_x = 16, local_size_y = 16) in;
+void main() {
+    int j = int(gl_GlobalInvocationID.y), i = int(gl_LocalInvocationID.x);
+    load(pa + int(gl_WorkGroupID.x));
+    if (j == 0 || i >= live) return;
+    int at = o.at + j * o.stride + i, own = int(v[at]);
+    bool signs = chance[CONTEXTS * SYMBOLS + TRUST + skey()] > 0;
+    expect(j, i, signs);
+    note[at] = uint16_t((context(j) * TRUST + (signs && own != 0 ? trust(abs(own)) : 0)) * 2 + int(z < 0 == own < 0));
+}
+
+#elif TASK == 3 // the streams, from the last number to the first. All 16 blocks of a group share the words
+layout(local_size_x = 16) in;
+const uint bits[16] = { 0, 0, 0, 0, 0, 0, 0, 0, 2, 3, 4, 5, 7, 9, 12, 16 };
+const uint from_[16] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 20, 36, 68, 196, 708, 0 };
+shared uint said[3][2];
+uint x;
+uint code(uint t) { // a word to write, or none
+    uint c = t & 0xFFFFu, w = 0x10000u;
+    if (x >> 20 >= c) { w = x & 0xFFFFu; x >>= 16; }
+    x = (x / c << 12) + x % c + (t >> 16);
+    return w;
+}
+void main() {
+    uint i = gl_LocalInvocationIndex, s = gl_WorkGroupID.x + uint(pa);
+    if (s >= uint(streams)) return;
+    if (i == 0) [[unroll]] for (int k = 0; k < 3; k++) { said[k][0] = 0u; said[k][1] = 0u; }
+    barrier();
+    x = 65536u;
+    uint at = 0u, end = (s + 1u) * uint(room), slot = 0u;
+    bool full = false;
+    for (int t = int(stream[s].y) - 1; t >= 0 && !full; t--) {
+        load(int(stream[s].x) + t);
+        bool signs = chance[CONTEXTS * SYMBOLS + TRUST + skey()] > 0;
+        for (int j = n - 1; j > 0; j--) {
+            uint a = 0x10000u, b = 0x10000u, c = 0x10000u;
+            if (i < uint(live)) {
+                int p = o.at + j * o.stride + int(i);
+                uint m = uint(abs(int(v[p]))), k = uint(note[p]);
+                if (m > 0) {
+                    uint t = signs ? chance[CONTEXTS * SYMBOLS + (k / 2u) % TRUST] : 2048u;
+                    a = code((k & 1u) == 1u ? t : 4096u - t | t << 16);
+                }
+                uint q = k / (TRUST * 2u) * SYMBOLS, y = uint(symbol(int(m)));
+                uint t = chance[q + y];
+                if ((t & 0xFFFFu) == 0u) { y = 15u; t = chance[q + y]; }
+                uint n_ = bits[y];
+                if (n_ > 0u) {
+                    if (x >> (32u - n_) > 0u) { b = x & 0xFFFFu; x >>= 16; }
+                    x = x << n_ | m - from_[y];
+                }
+                c = code(t);
+            }
+            uint one = (a < 0x10000u ? 1u << i : 0u) | (b < 0x10000u ? 0x10000u << i : 0u);
+            if (one != 0u) atomicOr(said[slot][0], one);
+            if (c < 0x10000u) atomicOr(said[slot][1], 1u << i);
+            barrier();
+            uint q = said[slot][0], r = said[slot][1];
+            uint above = 0xFFFEu << i & 0xFFFFu;
+            uint low = q & 0xFFFFu, high = q >> 16;
+            uint to = end - 1u - at;
+            if (a < 0x10000u) word[to - uint(bitCount(low & above))] = uint16_t(a);
+            if (b < 0x10000u) word[to - uint(bitCount(low) + bitCount(high & above))] = uint16_t(b);
+            if (c < 0x10000u) word[to - uint(bitCount(q) + bitCount(r & above))] = uint16_t(c);
+            at += uint(bitCount(q) + bitCount(r));
+            // Nobody looks at the one before any more.
+            slot = (slot + 1u) % 3u;
+            if (i == 0u) { said[(slot + 1u) % 3u][0] = 0u; said[(slot + 1u) % 3u][1] = 0u; }
+            if (at + 64u > uint(room)) { full = true; break; }
+        }
+    }
+    lane[s * 16u + i] = x;
+    if (i == 0u) lane[uint(streams) * 16u + s] = full ? 0xFFFFFFFFu : at;
+}
+
+#elif TASK == 4 // the words of all streams next to each other
+layout(local_size_x = 64) in;
+void main() {
+    uint s = gl_WorkGroupID.x + uint(pa);
+    if (s >= uint(streams)) return;
+    uint size = lane[uint(streams) * 16u + s], from = (s + 1u) * uint(room) - size, to = stream[s].z;
+    for (uint k = gl_LocalInvocationIndex; k < size; k += 64u) packed_[to + k] = word[from + k];
+}
+#endif

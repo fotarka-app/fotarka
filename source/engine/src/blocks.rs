@@ -88,8 +88,9 @@ fn larger(t: &Tables, kind: Kind, z: &[u8], size: usize) -> Option<Vec<u8>> {
 
 fn block(kind: Kind) -> usize { match kind { Kind::Bits => BITS_BLOCK, Kind::Mixed => MIXED_BLOCK, _ => BLOCK } }
 
-/// The free memory of this computer.
+/// The free memory of this computer. (FOTARKA_FREE: for the tests.)
 pub fn free() -> u64 {
+    if let Some(n) = std::env::var("FOTARKA_FREE").ok().and_then(|v| v.parse().ok()) { return n }
     let mut m = [0u64; 8];
     m[0] = 64;
     if unsafe { GlobalMemoryStatusEx(&mut m) } != 0 { m[2] } else { 4 << 30 }
@@ -185,8 +186,8 @@ pub fn pack(t: &Tables, from: &mut (impl Read + Seek), size: u64, to: &mut impl 
     let index = video::index(from, size);
     if let Some(i) = index.as_ref().filter(|i| video::fits(i, from)) {
         if size > 4 << 20 {
-            let (hash, n) = video::pack(t, i, from, size, to, step)?;
-            return Ok((hash, n, Kind::Video, video::note(i)));
+            let (hash, n, note) = video::pack(t, i, from, size, to, step)?;
+            return Ok((hash, n, Kind::Video, note));
         }
         let mut z = Vec::new();
         let made = video::pack(t, i, from, size, &mut z, step);
@@ -197,7 +198,7 @@ pub fn pack(t: &Tables, from: &mut (impl Read + Seek), size: u64, to: &mut impl 
         if stopped() { return Err(STOPPED.into()) }
         let (hash, n, kind, note) = match other {
             Some(o) => { z = o; (crate::sha256::sha256(&d), z.len() as u64, Kind::Mixed, MIXED_BLOCK) }
-            None => { let (hash, n) = made?; (hash, n, Kind::Video, video::note(i)) }
+            None => { let (hash, n, note) = made?; (hash, n, Kind::Video, note) }
         };
         to.write_all(&z).map_err(cant_write)?;
         return Ok((hash, n, kind, note));

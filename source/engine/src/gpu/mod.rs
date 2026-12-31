@@ -1,12 +1,14 @@
-//! waves.rs on a graphics card. Every step gives what the version for processors would give; the checks compare them.
+//! waves.rs and tides.rs on a graphics card. Every step gives what the version for processors would give; the checks compare them.
+mod tides;
 mod vk;
 use crate::waves::*;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::{atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed}, Arc, Condvar, Mutex, OnceLock};
 use vk::{Buffer, Card, Work, BINDINGS, NUMBERS};
 
-static PROGRAMS: [&[u8]; 10] = [include_bytes!("waves0.spv"), include_bytes!("waves1.spv"), include_bytes!("waves2.spv"), include_bytes!("waves3.spv"), include_bytes!("waves4.spv"),
-    include_bytes!("waves5.spv"), include_bytes!("waves6.spv"), include_bytes!("waves7.spv"), include_bytes!("waves8.spv"), include_bytes!("waves9.spv")];
+static PROGRAMS: [&[u8]; 15] = [include_bytes!("waves0.spv"), include_bytes!("waves1.spv"), include_bytes!("waves2.spv"), include_bytes!("waves3.spv"), include_bytes!("waves4.spv"),
+    include_bytes!("waves5.spv"), include_bytes!("waves6.spv"), include_bytes!("waves7.spv"), include_bytes!("waves8.spv"), include_bytes!("waves9.spv"),
+    include_bytes!("tides0.spv"), include_bytes!("tides1.spv"), include_bytes!("tides2.spv"), include_bytes!("tides3.spv"), include_bytes!("tides4.spv")];
 // What the programs are for.
 const ERRORS: usize = 0; const NOTES: usize = 1; const STREAMS: usize = 2; const TOGETHER: usize = 3; const RESTORE: usize = 4;
 const ROUGH: usize = 5; const LEARN: usize = 6; const CHOOSE: usize = 7; const EXPECT: usize = 8; const MEND: usize = 9;
@@ -16,7 +18,7 @@ const LANE: usize = 8; const WORD: usize = 9; const NOTE: usize = 10; const COUN
 const TASK: usize = 8192; // samples of one group of the least squares
 const JOBS: usize = 8192;
 
-pub struct Gpu { card: Card, b: Vec<Buffer>, up: Buffer, down: Buffer, room: usize, /** The card had no memory left. */ full: bool, /** How many photos share the memory of this card. */ shares: Arc<AtomicUsize> }
+pub struct Gpu { /** Which of the cards in use this is. */ pub place: usize, card: Card, b: Vec<Buffer>, up: Buffer, down: Buffer, room: usize, /** The same for videos: only one of both has the memory. */ tides: usize, /** The programs for videos gave the right results. */ videos: bool, /** The card had no memory left. */ full: bool, /** How many photos share the memory of this card. */ shares: Arc<AtomicUsize> }
 
 /// This thread goes before others as long as it exists: it has little to do itself, but keeps the card at work. That is
 /// also why it does everything alone: new threads would have to wait for a free processor first.
@@ -48,7 +50,7 @@ pub fn time(what: &str, t: &mut std::time::Instant) {
 impl Gpu {
     fn open(name: &str, shares: &Arc<AtomicUsize>) -> Option<Gpu> {
         let card = Card::open(name, &PROGRAMS)?;
-        let mut g = Gpu { shares: shares.clone(), up: card.buffer(16, true, false)?, down: card.buffer(16, true, true)?, b: Vec::new(), room: 0, full: false, card };
+        let mut g = Gpu { place: 0, shares: shares.clone(), up: card.buffer(16, true, false)?, down: card.buffer(16, true, true)?, b: Vec::new(), room: 0, tides: 0, videos: false, full: false, card };
         g.reserve(1 << 22)?;
         Some(g)
     }
@@ -80,6 +82,7 @@ impl Gpu {
     fn clear(&mut self) {
         for b in self.b.drain(..) { self.card.free(b) }
         self.room = 0;
+        self.tides = 0;
     }
     fn grow(&mut self, pixels: usize) -> Option<()> {
         self.full = false;
@@ -295,7 +298,7 @@ pub static USE: AtomicBool = AtomicBool::new(false);
 /// processor, the card works on another. Each has buffers of its own.
 struct Cards { state: Mutex<Vec<One>>, changed: Condvar, begun: AtomicBool, /** Photos that wait for a card now. */ waiting: AtomicUsize }
 struct One { name: String, shared: bool, /** It is not known yet if it works. */ opening: bool, free: Vec<Gpu>, /** Places for photos, also those in use. */ all: usize, shares: Arc<AtomicUsize>,
-    /** What it needs for a million pixels when it has work all the time, in seconds: packing, restoring. */ pace: [f64; 2], /** Photos it has done. */ done: usize }
+    /** What it needs for a million pixels when it has work all the time, in seconds: packing, restoring, packing videos. */ pace: [f64; 3], /** Photos it has done. */ done: usize }
 
 /// Photos on one card at the same time.
 const MOST: usize = 3;
@@ -332,7 +335,7 @@ impl Cards {
 /// The cards. The first one that asks also gets them ready, all at the same time; the others can use what is ready.
 fn cards() -> &'static Cards {
     let c = CARDS.get_or_init(|| Cards { changed: Condvar::new(), begun: AtomicBool::new(false), waiting: AtomicUsize::new(0),
-        state: Mutex::new(chosen().into_iter().map(|c| One { shared: c.shared(), name: c.name, opening: true, free: Vec::new(), all: 0, shares: Default::default(), pace: [0.0; 2], done: 0 }).collect()) });
+        state: Mutex::new(chosen().into_iter().map(|c| One { shared: c.shared(), name: c.name, opening: true, free: Vec::new(), all: 0, shares: Default::default(), pace: [0.0; 3], done: 0 }).collect()) });
     if !c.begun.swap(true, Relaxed) {
         let all: Vec<_> = c.lock().iter().map(|o| (o.name.clone(), o.shares.clone())).collect();
         std::thread::scope(|s| for (k, (name, shares)) in all.iter().enumerate() {
@@ -378,6 +381,9 @@ pub fn warm(files: usize) -> Option<std::thread::JoinHandle<()>> {
     USE.load(Relaxed).then(|| std::thread::spawn(move || { more(files.min(MOST)) }))
 }
 
+/// How many can be at work on all cards at once?
+pub fn places() -> usize { CARDS.get().map_or(0, |c| c.lock().iter().map(|o| if o.opening { 1 } else { o.all }).sum()) }
+
 /// As `with`, but only if a card is ready. Restoring one photo takes no longer with the processor than getting a card ready.
 pub fn with_ready<T>(pixels: usize, f: impl Fn(&mut Gpu) -> Option<T>) -> Option<T> {
     if !CARDS.get()?.lock().iter().any(|o| o.all > 0) { return None }
@@ -385,7 +391,7 @@ pub fn with_ready<T>(pixels: usize, f: impl Fn(&mut Gpu) -> Option<T>) -> Option
 }
 
 /// Lets a card work, as soon as one has a place. None if there is no card, if none may be used, or if all of them failed.
-/// A card that fails is not used any more. `what`: 0 is packing, 1 is restoring.
+/// A card that fails is not used any more. `what`: 0 is packing, 1 is restoring, 2 is packing videos.
 pub fn with<T>(what: usize, pixels: usize, f: impl Fn(&mut Gpu) -> Option<T>) -> Option<T> {
     if !USE.load(Relaxed) { return None }
     let c = cards();
@@ -411,6 +417,7 @@ pub fn with<T>(what: usize, pixels: usize, f: impl Fn(&mut Gpu) -> Option<T>) ->
             c.waiting.fetch_sub(1, Relaxed);
         };
         let several = all[k].all as f64;
+        g.place = k;
         drop(all);
         let t = std::time::Instant::now();
         // For tests: this card fails.
@@ -422,13 +429,23 @@ pub fn with<T>(what: usize, pixels: usize, f: impl Fn(&mut Gpu) -> Option<T>) ->
         // Other programs may need the memory of the card: then there is one photo less on it, and this one tries again.
         let again = g.full && o.all > 1 && !g.lost();
         if g.lost() { o.all = 0; o.free.clear() } else if again { g.close(); o.all -= 1; o.shares.store(o.all, Relaxed) } else if o.all > 0 { o.free.push(g) }
-        if r.is_some() { o.done += 1; o.pace[what] = if o.pace[what] == 0.0 { took } else { (o.pace[what] * 3.0 + took) / 4.0 } }
+        if r.is_some() { o.done += (what != 2) as usize; o.pace[what] = if o.pace[what] == 0.0 { took } else { (o.pace[what] * 3.0 + took) / 4.0 } }
         drop(all);
         c.changed.notify_all();
         if r.is_some() { return r }
         if !again { tried.push(k) } // another card may have more memory, or still work
     }
 }
+
+/// Videos of which a card did at least a part.
+static VIDEOS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+/// This video counts for the card that did most of its groups.
+pub fn did_video(name: &str, groups: &[usize]) {
+    let Some(k) = (0..groups.len()).rev().max_by_key(|k| groups[*k]).filter(|k| groups[*k] > 0) else { return };
+    VIDEOS.lock().unwrap_or_else(|e| e.into_inner()).push(name.to_string());
+    if let Some(c) = CARDS.get() { if let Some(o) = c.lock().get_mut(k) { o.done += 1 } }
+}
+pub fn has_done(name: &str) -> bool { VIDEOS.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|n| n == name) }
 
 /// What every card has done so far.
 pub fn done() -> Vec<(String, usize)> { CARDS.get().map_or(Vec::new(), |c| c.lock().iter().map(|o| (o.name.clone(), o.done)).collect()) }
@@ -453,6 +470,7 @@ pub fn every() -> Vec<(String, bool)> {
 impl Gpu {
     /// The processor and the card must restore a small picture that is made here.
     fn test(&mut self) -> bool {
+        self.videos = catch_unwind(AssertUnwindSafe(|| self.test_tides())).unwrap_or(false) || self.card.lost;
         let (w, h) = (322, 290);
         let mut r = 1u32;
         let mut px: Vec<u16> = (0..w * h).map(|i| {

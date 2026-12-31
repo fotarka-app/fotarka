@@ -86,6 +86,23 @@ pub fn work<T>(f: impl FnOnce() -> T) -> T {
     f()
 }
 
+/// For work that only waits, for a graphics card for example: meanwhile this thread's place is free for others.
+pub fn away<T>(f: impl FnOnce() -> T) -> T {
+    if !inside() { return f() }
+    struct Back;
+    impl Drop for Back {
+        fn drop(&mut self) {
+            let mut s = STATE.lock().unwrap_or_else(|e| e.into_inner());
+            while s.1 >= s.0 || paused() { s = FREE.wait(s).unwrap_or_else(|e| e.into_inner()) }
+            s.1 += 1;
+            INSIDE.set(true);
+        }
+    }
+    drop(Turn);
+    let _back = Back;
+    f()
+}
+
 type Job = Box<dyn FnOnce() + Send>;
 /// Threads that stay for the next work: Windows takes long to make one, above all when the driver of a graphics card is loaded.
 struct Crew { jobs: VecDeque<Job>, threads: usize, idle: usize }

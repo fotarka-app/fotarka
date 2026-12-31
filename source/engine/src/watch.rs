@@ -139,6 +139,8 @@ pub static EARLY: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsiz
 /// From now on, recordings go there. `once`: the program ends after the first one.
 pub fn aim(to: Option<PathBuf>, once: bool) { let mut s = SLOT.lock().unwrap(); WANTED.store(to.is_some(), SeqCst); ONCE.store(once, SeqCst); *s = to }
 pub fn once() -> bool { ONCE.load(SeqCst) }
+/// Is the window waiting for a recording?
+pub fn wanted() -> bool { WANTED.load(SeqCst) && SLOT.lock().unwrap().as_ref().is_some_and(|p| !p.exists()) }
 
 thread_local! {
     static NAME: RefCell<String> = const { RefCell::new(String::new()) };

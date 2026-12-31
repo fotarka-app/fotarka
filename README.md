@@ -53,11 +53,11 @@ Fotarka is made to keep an archive that you still open every day. For JPEG there
 
 Fotarka's times for packing include testing every file before it is saved; the other programs were not asked to test theirs. ZIP and 7-Zip restore JPEG photos much faster, because they stored them almost unchanged. [How this was measured](docs/savings.md#speed-compared-with-other-programs)
 
-A graphics card makes RAW photos much faster still. This is [off until you switch it on](docs/guide.md#graphics-card):
+A graphics card makes RAW photos, R3D and ProRes videos much faster still. This is [off until you switch it on](docs/guide.md#graphics-card):
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/card-dark.svg">
-  <img src="docs/card-light.svg" width="820" alt="Packing 27 Hasselblad photos of 100 MP: processor only 78 seconds, Radeon 780M 49, RTX 5070 Laptop 10.8. Restoring them: 45 seconds, or 13.2 and 5.4 for files that the card packed. Packing 62 Sony photos of 24 MP: 41.5, 22 and 7.0 seconds. Restoring them: 23.4, 9.0 and 3.7 seconds">
+  <img src="docs/card-light.svg" width="820" alt="Packing 27 Hasselblad photos of 100 MP: processor only 78 seconds, Radeon 780M 49, RTX 5070 Laptop 10.8. Restoring them: 45 seconds, or 13.2 and 5.4 for files that the card packed. Packing 62 Sony photos of 24 MP: 41.5, 22 and 7.0 seconds. Restoring them: 23.4, 9.0 and 3.7 seconds. Packing a R3D video of 3.5 GB: 28.9 seconds instead of 200, restoring it 18.3 instead of 101. Packing a ProRes 4444 video of 3.1 GB: 37.3 seconds instead of 233, restoring it 22.9 instead of 121">
 </picture>
 
 ### Good to know
@@ -72,7 +72,7 @@ restored and compared before it is saved, but how much smaller they get isn't me
 
 - 📦 **Lossless:** every file is tested before it is saved, and originals are never changed or overwritten.
 - 🗂️ **Whole folders in one file:** keeps everything together that must stay together, such as the `.dra` archive of a DaVinci Resolve project, and gives back the same folder. You can see the photos and how large everything is, drag files out, add files later, or delete parts. [More](docs/guide.md#whole-folders-in-one-file)
-- ⚡ **Can use the graphics card:** RAW photos are then packed up to 7 times as fast, and checked and restored faster too. Several cards can work together. Off by default. [More](docs/guide.md#graphics-card)
+- ⚡ **Can use the graphics card:** RAW photos are then packed up to 7 times as fast, R3D and ProRes videos about 6 times, and checked and restored faster too. Several cards can work together. Off by default. [More](docs/guide.md#graphics-card)
 - 🔎 **Search all archives:** finds a file by its name or date, also when the drive with the archive is not connected. [More](docs/guide.md#search-all-archives)
 - 🖼️ **Opens like a photo:** double-click a `.fka` to view it, with thumbnails in Explorer and the arrow keys for the whole folder.
 - 🎞️ **Works with other programs:** drag packed files onto Lightroom, Photoshop and others. There is a plug-in for Lightroom Classic, tested with JPEG, TIFF and PNG but not yet with RAW photos.
@@ -87,7 +87,7 @@ restored and compared before it is saved, but how much smaller they get isn't me
 
 You need 64-bit Windows 10 or 11.
 
-1. Download `Fotarka-Setup-1.14.0.exe` from the [latest release](https://github.com/fotarka-app/fotarka/releases/latest).
+1. Download `Fotarka-Setup-1.15.0.exe` from the [latest release](https://github.com/fotarka-app/fotarka/releases/latest).
 2. Run it. The setup is not signed, so Windows may warn about an unknown publisher: choose "More info", then "Run anyway".
 3. Choose what you want: opening `.fka` files with a double-click, dragging them into other programs, a desktop icon, and `fka` on the command line.
 4. The first time you open Fotarka, a short setup asks where packed files should go, what to pack, and what to set up in Windows.
@@ -165,8 +165,8 @@ Only Fotarka can open `.fka` files. Keep a copy of the setup with your archive: 
 <details>
 <summary><b>Can it use my graphics card?</b></summary>
 
-Yes, for RAW photos of most cameras, if they are uncompressed or losslessly compressed. Switch it on in **Options > Processor and disk**. It needs a card with a normal driver (Vulkan 1.1), also one that is part of the processor.
-Photos that are packed this way need Fotarka 1.12 or newer, but no graphics card, to open them. JPEG photos, videos and other files are still packed by the processor. [Measurements](docs/savings.md#with-the-graphics-card)
+Yes, for RAW photos of most cameras, if they are uncompressed or losslessly compressed, and for R3D and ProRes videos. Switch it on in **Options > Processor and disk**. It needs a card with a normal driver (Vulkan 1.1), also one that is part of the processor.
+Photos that are packed this way need Fotarka 1.12 or newer to open them, and videos 1.15 or newer, but no graphics card. JPEG photos, other videos and other files are still packed by the processor. [Measurements](docs/savings.md#with-the-graphics-card)
 </details>
 
 <details>

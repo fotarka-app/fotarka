@@ -1,7 +1,7 @@
 //! Frames of RED cameras, the kind of KOMODO and V-RAPTOR: blocks of 16 x 16 values with code tables in every frame.
 //! Reads the values, predicts them from their neighbours and from the frame before, and writes the same frame again.
 //! Worked out from real files; frames that are different in any way are left to the other methods.
-use crate::{watch, coder::*, mix::*};
+use crate::{tides, watch, coder::*, mix::*};
 
 const HEAD: usize = 0x1260;   // everything before the first tile
 const PLACE: usize = 0x1010;  // size of the picture
@@ -42,6 +42,14 @@ impl Bits<'_> {
     /// At least 32 bits are ready after this.
     #[inline(always)]
     fn fill(&mut self) {
+        // (Bits that are there already come a second time: they are the same.)
+        if let Some(b) = self.d.get(self.at..self.at + 8) {
+            self.bits |= u64::from_be_bytes(b.try_into().unwrap()) >> self.n;
+            let more = (63 - self.n) >> 3;
+            self.at += more as usize;
+            self.n += more * 8;
+            return;
+        }
         while self.n <= 56 {
             self.bits |= (self.d.get(self.at).copied().unwrap_or(0) as u64) << (56 - self.n);
             self.at += 1;
@@ -83,7 +91,11 @@ impl Out<'_> {
         self.bits = self.bits << size | v as u64;
         self.n += size;
         self.all += size as usize;
-        while self.n >= 8 { self.n -= 8; self.v.push((self.bits >> self.n) as u8) }
+        if self.n >= 32 { self.n -= 32; self.v.extend_from_slice(&((self.bits >> self.n) as u32).to_be_bytes()) }
+    }
+    fn end(&mut self) {
+        self.put(0, (8 - self.n % 8) % 8);
+        while self.n > 0 { self.n -= 8; self.v.push((self.bits >> self.n) as u8) }
     }
     /// `g` zeros, a one, then `k` bits of `v`.
     #[inline(always)]
@@ -181,8 +193,7 @@ fn write_part(v: &[i16; VALUES], count: usize, run: bool, codes: &Codes, out: &m
         }
     }
     let all = o.all;
-    let k = (8 - o.n % 8) % 8;
-    o.put(0, k);
+    o.end();
     all
 }
 
@@ -208,12 +219,13 @@ pub fn packet(d: &[u8]) -> Option<(usize, bool)> {
     (d.get(4..6)? == b"RD" && n >= 8).then_some((n, d.get(4..8)? == b"RDI\x01"))
 }
 
-/// Reads a frame, and adds to `side` what the values don't explain. None if anything is unusual.
-pub fn read(d: &[u8], side: &mut Vec<u8>) -> Option<Frame> {
+/// Reads a frame, and adds to `side` what the values don't explain. None if anything is unusual. `again`: writes every
+/// part again, to see if that gives the same. Without it, somebody else must compare the whole frame.
+pub fn read(d: &[u8], side: &mut Vec<u8>, again: bool) -> Option<Frame> {
     let (across, tiles) = shape(d)?;
     let codes = Codes::new(d)?;
     let mut f = Frame { across, quality: Vec::with_capacity(tiles), known: Vec::with_capacity(tiles * 4), v: vec![[0; VALUES]; tiles * 4], around: Vec::new() };
-    let (mut at, mut ends, mut plain, mut again) = (HEAD, Vec::with_capacity(tiles * 8), Vec::new(), Vec::new());
+    let (mut at, mut ends, mut plain, mut copy) = (HEAD, Vec::with_capacity(tiles * 8), Vec::new(), Vec::new());
     let mut v = [0i16; VALUES];
     let mut odd = 0;
     for tile in 0..tiles {
@@ -224,8 +236,8 @@ pub fn read(d: &[u8], side: &mut Vec<u8>) -> Option<Frame> {
             let b = d.get(at..at + bits.div_ceil(8))?;
             at += b.len();
             v.fill(0);
-            again.clear();
-            let end = read_part(b, bits, &codes, &mut v).filter(|e| write_part(&v, e.0, e.1, &codes, &mut again) == bits && again == b);
+            copy.clear();
+            let end = read_part(b, bits, &codes, &mut v).filter(|e| !again || write_part(&v, e.0, e.1, &codes, &mut copy) == bits && copy == b);
             f.known.push(end.is_some());
             let note = match end { Some((n, run)) => n << 1 | run as usize, None => { odd += 1; plain.extend_from_slice(&(bits as u16).to_le_bytes()); plain.extend_from_slice(b); 0 } };
             ends.push(note as u16);
@@ -253,6 +265,43 @@ pub fn empty(side: &[u8]) -> Option<Frame> {
     let (a, b) = (side.get(HEAD + tiles..HEAD + tiles * 5)?, side.get(HEAD + tiles * 5..HEAD + tiles * 9)?);
     Some(Frame { across, quality, known: a.iter().zip(b).map(|(a, b)| *a > 0 || *b > 0).collect(), v: vec![[0; VALUES]; tiles * 4], around: Vec::new() })
 }
+
+/// How tides.rs keeps such a frame: one plane for each part. None if it is too small for that.
+pub fn tides(f: &Frame) -> Option<tides::Layout> { let (w, h) = f.area(); tides::Layout::new(tides::Shape { side: 16, wide: vec![w; 4], high: h }, &ORDER) }
+
+/// Gives the values to a frame of tides.rs, or takes them back from there. The averages are whole there, not differences.
+fn swap(t: &tides::Layout, f: &mut Frame, o: &mut tides::Frame, back: bool) {
+    for (k, v) in f.v.iter_mut().enumerate() {
+        let (tile, p) = (k / 4, k % 4);
+        let (x, y, s) = (tile % f.across * 8, tile / f.across, t.stride[p]);
+        let at = [t.place(p, y, y & 1) + x / 2, t.place(p, y, 1 - (y & 1)) + x / 2]; // blocks 0, 2, 4, 6 and 1, 3, 5, 7
+        let mut last = 0i32;
+        for (b, mean) in o.mean[t.mean[p] + y * t.shape.wide[p] + x..][..8].iter_mut().enumerate() {
+            if back { v[b] = mean.wrapping_sub(last) as i16 } else { *mean = last + v[b] as i32 }
+            last = *mean;
+        }
+        for j in 1..256 {
+            let own: &mut [i16; 8] = (&mut v[j * 8..j * 8 + 8]).try_into().unwrap();
+            for (h, at) in at.iter().enumerate() {
+                let to: &mut [i16; 4] = (&mut o.v[at + j * s..at + j * s + 4]).try_into().unwrap();
+                if back { for i in 0..4 { own[2 * i + h] = to[i] } } else { for i in 0..4 { to[i] = own[2 * i + h] } }
+            }
+        }
+    }
+}
+/// A frame for tides.rs with the quality of every block.
+pub fn start_tides(t: &tides::Layout, f: &Frame) -> tides::Frame {
+    let mut o = t.empty();
+    for (tile, q) in f.quality.iter().enumerate() { for p in 0..4 { o.quality[t.mean[p] + tile / f.across * f.across * 8 + tile % f.across * 8..][..8].fill(*q) } }
+    o
+}
+pub fn to_tides(t: &tides::Layout, mut f: Frame) -> tides::Frame {
+    let mut o = start_tides(t, &f);
+    swap(t, &mut f, &mut o, false);
+    t.all_edges(&mut o);
+    o
+}
+pub fn from_tides(t: &tides::Layout, o: &mut tides::Frame, f: &mut Frame) { swap(t, f, o, true) }
 
 /// Writes the frame of `size` bytes. Returns how much of `side` was used.
 pub fn write(f: &Frame, side: &[u8], size: usize, out: &mut Vec<u8>) -> Option<usize> {
@@ -478,4 +527,41 @@ impl Model {
             for k in 0..8 { to[k] = me[k] * 2 + a[k] + b[k] + c[k] + d[k] }
         }
     }
+}
+
+/// A frame for the tests: made-up numbers, with code tables that are made here too.
+#[cfg(test)]
+pub fn sample(across: usize, rows: usize, seed: u32) -> Vec<u8> {
+    let tiles = across * rows;
+    let mut side = vec![0u8; HEAD];
+    let mut two = |at: usize, v: usize| side[at..at + 2].copy_from_slice(&(v as u16).to_be_bytes());
+    for (k, v) in [(2, across * 128), (4, rows * 16), (6, VALUES), (8, tiles)] { two(PLACE + k, v) }
+    let mut at = CODES;
+    for n in [7, 18, 9] { let bits = usize::BITS as usize - (n as usize - 1).leading_zeros() as usize; for i in 0..n { two(at, bits << 12 | i); at += 2 } }
+    side[PLACE] = 1;
+    side[PLACE + 1] = 3;
+    let (mut r, mut same) = (seed.wrapping_mul(977) + 1, 5u32);
+    let mut next = |fixed: bool, n: u32| { let r = if fixed { &mut same } else { &mut r }; *r = r.wrapping_mul(1664525).wrapping_add(1013904223); (*r >> 8) % n };
+    let quality: Vec<u8> = (0..tiles).map(|k| 20 + (k % 5 == 0) as u8 * 3 + (seed == 2) as u8).collect();
+    let (mut v, mut ends) = (vec![[0i16; VALUES]; tiles * 4], Vec::new());
+    for p in &mut v {
+        for x in &mut p[..8] { *x = next(true, 900) as i16 - 450 + next(false, 9) as i16 }
+        let count = VALUES - next(true, 1500) as usize;
+        for j in 8..count { let (n, m) = (2 + 3000 / j as u32, 1 + (next(true, 90) == 0) as i16 * 40); p[j] = (next(true, n) as i16 * m - (n / 2) as i16) * (next(false, 9) > 0) as i16 }
+        let last = p.iter().rposition(|x| *x != 0).unwrap() + 1;
+        ends.push((last.max(8) << 1) as u16);
+    }
+    side.extend_from_slice(&quality);
+    side.extend(ends.iter().map(|e| *e as u8));
+    side.extend(ends.iter().map(|e| (e >> 8) as u8));
+    let known: Vec<bool> = (0..tiles * 4).map(|k| k != 5).collect();
+    side.extend_from_slice(&[9, 0, 77, 33]); // (one part is something else)
+    let f = Frame { across, quality, known, v, around: Vec::new() };
+    let mut out = Vec::new();
+    // The size is known when it was written once.
+    let codes = Codes::new(&side).unwrap();
+    let mut size = HEAD + tiles * 9 + 2;
+    for (k, p) in f.v.iter().enumerate() { let mut o = Vec::new(); if k != 5 { write_part(p, ends[k] as usize >> 1, false, &codes, &mut o); } size += o.len() }
+    write(&f, &side, size, &mut out).unwrap();
+    out
 }

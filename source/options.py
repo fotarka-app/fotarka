@@ -290,8 +290,8 @@ class Options(tk.Toplevel):
             Threads(page, text, self.values[name], self.var(name).set, width=32).pack(anchor="w", padx=20, pady=2)
         self.check(page, "low", "Give way to other programs when opening photos")
         self.check(page, "pack_low", "Give way to other programs when compressing")
-        self.check(page, "gpu", "Use the graphics card for RAW photos", "Many photos are compressed, checked and restored several times faster. They get about as small, at most a few percent larger. "
-                   "The processor still checks every file before it is saved. Versions before 1.12 can't open these files; this one also opens them without a graphics card.")
+        self.check(page, "gpu", "Use the graphics card for RAW photos, R3D and ProRes", "They are compressed, checked and restored several times faster. They get about as small, at most a few percent larger. "
+                   "The processor still checks every file before it is saved. Versions before 1.12 can't open these photos, and before 1.15 not these videos; this one opens them without a graphics card too.")
         self.card = ttk.Label(page, text="Looking for a graphics card...", style="Grey.TLabel", wraplength=525, justify="left")
         self.card.pack(anchor="w", padx=20)
         self.card_row, self.cards = ttk.Frame(page), {}  # a box for every card, if there are several

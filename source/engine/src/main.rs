@@ -11,7 +11,7 @@ use std::time::Instant;
 /// A line for whoever listens. If the window is gone, the work must end properly, not with a crash that leaves half a file.
 macro_rules! say { ($($a:tt)*) => {{ let _ = writeln!(std::io::stdout(), $($a)*); }} }
 
-const HELP: &str = "Fotarka 1.14.0 - packs photos and videos without losing anything
+const HELP: &str = "Fotarka 1.15.0 - packs photos and videos without losing anything
 
   fka pack    [-o folder] photos or folders...   makes photo.arw.fka files
   fka unpack  [-o folder] files or folders...    restores the exact files
@@ -38,8 +38,9 @@ Options:  --threads N  processor threads to use in all (0 = all of this computer
           --no-repair  pack without repair data (it takes about 1.6% of the packed size)
           --smallest   H.264 and H.265 videos: 0.1 to 0.3% smaller, but about 1.4 times slower; versions before 1.4 can open them
           --smallest-jpeg   JPEG photos: 5 to 7% smaller, but about 10 times slower; versions before 1.6 can't open them
-          --gpu        RAW photos: packs and restores them with the graphics card, many times faster and about as small. The
-                       processor checks every file. Versions before 1.12 can't open them; without a card it is done as usual
+          --gpu        RAW photos, R3D and ProRes videos: packs them with the graphics card, many times faster and about as small.
+                       The processor checks every file. Versions before 1.12 (for videos: 1.15) can't open them; without a card
+                       it is done as usual
           --card NAME  the same with this graphics card, or a part of its name (can be given more than once, to use several
                        at the same time; fka cards shows them all)
           --copy       pack, with -o: files that would not get at least 3% smaller are copied to that folder as they are
@@ -866,6 +867,9 @@ fn watch_one(t: &Tables, source: &Path, to: &Path) -> Result<(), String> {
 #[global_allocator]
 static MEMORY: reuse::Reuse = reuse::Reuse::new();
 
+/// Can this be a video of which the graphics card does several parts at once?
+fn has_groups(p: &Path) -> bool { p.extension().is_some_and(|e| ["r3d", "mov", "mxf"].iter().any(|n| e.eq_ignore_ascii_case(n))) && fs::metadata(p).is_ok_and(|m| m.len() > 100 << 20) }
+
 fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let mode = args.first().and_then(|a| a.to_str()).unwrap_or("").to_string();
@@ -1057,13 +1061,13 @@ fn main() {
         if is_raw(p) || (mode != "pack" && size > 8 << 20) { 16 } else if !jpeg_name(p) { size.div_ceil(blocks::BLOCK as u64).clamp(4, 1000) as usize } else { (size as usize / 600_000).clamp(1, 16) }
     };
     // With a graphics card there is more waiting. A photo of 100 MP (16) needs about 1 GB then: at most half of what is free is used.
-    let most = if card { (std::env::var("FOTARKA_FREE").ok().and_then(|v| v.parse().ok()).unwrap_or_else(blocks::free) >> 27) as usize } else { usize::MAX };
+    let most = if card { (blocks::free() >> 27) as usize } else { usize::MAX };
     let room = |threads: usize| if threads < 3 { 1 } else { (threads + if card { 64 } else { 32 }).min(most) };
     let busy = std::sync::Mutex::new(0usize);
     let workers = (pool::processors() + 2).min(64).min(list.len().max(1));
     let (next, bad, sum_in, sum_out) = (AtomicUsize::new(0), AtomicUsize::new(failed), AtomicUsize::new(0), AtomicUsize::new(0));
     let start = Instant::now();
-    let warm = if list.is_empty() { None } else { fotarka::gpu::warm(list.len()) };
+    let warm = if list.is_empty() { None } else { fotarka::gpu::warm(if card && list.iter().any(|p| has_groups(&p.0)) { 3 } else { list.len() }) };
     say!("start\t{}", list.len());
     std::thread::scope(|s| {
         for _ in 0..workers {
@@ -1118,7 +1122,7 @@ fn main() {
                         if mode == "cache" { settings::note("cached.tsv", &format!("{}\t{}", full(&out), full(p))) }
                         sum_in.fetch_add(a, SeqCst);
                         sum_out.fetch_add(b, SeqCst);
-                        let by = if card && mode == "pack" && by_card(&out) { "\tcard" } else { "" }; // the window tells
+                        let by = if card && mode == "pack" && (by_card(&out) || fotarka::gpu::has_done(&p.to_string_lossy())) { "\tcard" } else { "" }; // the window tells
                         say!("ok\t{}\t{a}\t{b}\t{:.2}\t{}{by}", p.display(), began.elapsed().as_secs_f32(), out.display());
                     }
                     Err(e) if skip && e.starts_with(EXISTS) => say!("skip\t{}\t{}", p.display(), &e[1..]),

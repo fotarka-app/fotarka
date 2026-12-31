@@ -24,7 +24,7 @@ Drop photos, videos or whole folders on the window and click **Compress**. Every
 - Click a heading to sort. Right-click a file for everything you can do with it.
 - "Processor threads" can be changed while it works.
 
-**Graphics card.** With many RAW photos, [the graphics card](#graphics-card) can do most of the work.
+**Graphics card.** With many RAW photos, or with R3D and ProRes videos, [the graphics card](#graphics-card) can do most of the work.
 
 **Damaged originals.** Files that are empty, cut off or broken in a visible way are named when they are packed, so you can copy them again while the camera card still has them.
 This looks at how the file is built, not at every pixel: no message is no proof that a photo is fine.
@@ -211,7 +211,7 @@ fka remove "E:\Archive\My film.dra.fka" "MediaFiles\old.mov"     # deletes a par
 fka estimate D:\Photos               # packs a few files to see how much would be saved
 ```
 
-`--gpu` lets [the graphics card](#graphics-card) pack and restore RAW photos, and `--card NAME` a certain one; `fka cards` shows them all. `--copy` copies files that would not get smaller to the folder of `-o` as they are. `--threads N` sets the processor threads (0 = all), `--low` gives way to other programs, `--skip` leaves out files that are done, `--no-repair` packs without repair data,
+`--gpu` lets [the graphics card](#graphics-card) pack RAW photos, R3D and ProRes videos, and restore the photos, and `--card NAME` a certain one; `fka cards` shows them all. `--copy` copies files that would not get smaller to the folder of `-o` as they are. `--threads N` sets the processor threads (0 = all), `--low` gives way to other programs, `--skip` leaves out files that are done, `--no-repair` packs without repair data,
 `--smallest` packs H.264 and H.265 videos with the slower method, `--smallest-jpeg` does the same for JPEG photos,
 and `--types arw,jpg` takes only these kinds from folders. Run `fka` without arguments for all of it.
 
@@ -257,7 +257,8 @@ RAW and JPEG photos, compared with other programs: see [What it saves](savings.m
 | Files | Pack | Restore |
 |---|---|---|
 | RED R3D, 500 MB | about 1 minute | about 30 seconds |
-| RED R3D, 3.5 GB | about 5 minutes | about 2 minutes |
+| RED R3D, 3.5 GB | about 3.5 minutes | about 2 minutes |
+| RED R3D, 3.5 GB, with [the graphics card](#graphics-card) | about 30 seconds | about 20 seconds |
 | HAP and ProRes, 1 GB | about 80 seconds | about 40 seconds |
 | ProRes RAW 8K, 5.6 GB | about 15 minutes | about 7 minutes |
 | H.264 and H.265, 200 MB | about 1 minute | about 25 seconds |
@@ -277,12 +278,13 @@ RAW and JPEG photos, compared with other programs: see [What it saves](savings.m
 
 <img src="options-dark.png" width="612" alt="The options for the processor and the graphics card">
 
-**Options > Processor and disk > Use the graphics card for RAW photos** is off until you switch it on. Below it you see which card was found, or a box for every card if there are several.
+**Options > Processor and disk > Use the graphics card for RAW photos, R3D and ProRes** is off until you switch it on. Below it you see which card was found, or a box for every card if there are several.
 
 - It works for RAW photos with the usual colour pattern (Bayer) and at least 4 megapixels: Sony ARW, Hasselblad 3FR, Nikon NEF, Canon CR2 and CR3, Pentax PEF, Olympus ORF, Fujifilm RAF, Panasonic RW2, DNG and others, if they are uncompressed or losslessly compressed.
-  All other files are packed by the processor, as before: JPEG, videos and other pictures, Sony ARW and Nikon NEF with lossy compression, Canon CR3 with C-RAW, Fujifilm X-Trans, and some RW2 files of Panasonic. Only Hasselblad, Sony and DNG were tested with real photos, the others with generated files.
+- Since version 1.15 it also works for **R3D videos** of cameras such as the RED KOMODO and V-RAPTOR, and for **ProRes videos** from Proxy to 4444 XQ. It does not for ProRes RAW, for interlaced ProRes, and for the R3D of the Nikon ZR.
+- All other files are packed by the processor, as before: JPEG, other videos and pictures, Sony ARW and Nikon NEF with lossy compression, Canon CR3 with C-RAW, Fujifilm X-Trans, and some RW2 files of Panasonic. Only Hasselblad, Sony and DNG were tested with real photos, the others with generated files.
 - A batch of such photos is packed about 6 to 7 times as fast on the computer that was tested, and checked and restored faster too. For a single photo the difference is small. [Measurements](savings.md#with-the-graphics-card)
-- **To see whether it is used:** the list says "Compressed by the graphics card", and the line at the end how many photos it packed. In the Task Manager the card is about half busy (choose "Compute" above one of its graphs, or it may show only a few percent), and the processor stays at or near 100%: it reads, checks and saves every photo, packs the previews, and the card waits for that.
+- **To see whether it is used:** the list says "Compressed by the graphics card", and the line at the end how many files it packed. In the Task Manager the card is about half busy (choose "Compute" above one of its graphs, or it may show only a few percent), and the processor stays at or near 100%: it reads, checks and saves every photo, packs the previews, and the card waits for that.
 - Since version 1.13 the card works on up to three photos at once, and the processor needs about a third less time for its part. The files are the same as before.
 - Photos of more than 134 MP are packed by the card since version 1.13.
 - Version 1.12.0 did not use the card for photos of 14 or 12 bits in two bytes, such as those of the Sony A7 III. Version 1.12.1 does. The files that 1.12.0 made of them are fine.
@@ -291,12 +293,15 @@ RAW and JPEG photos, compared with other programs: see [What it saves](savings.m
 - **It is just as safe:** the processor checks every file against your original before it is saved, and the repair data is the same. If the card can't do it, or makes a mistake, the processor does the work.
 - These files are of a new kind. **Versions before 1.12 can't open them**, and say that they need a newer version. Version 1.12 and later open them on every computer, also without a graphics card.
 - Files that were packed before stay as they are. Without the option, new ones are the same as those of version 1.11, except that DNG and similar photos with 12 or 14 bits in two bytes may get smaller.
+- A long R3D or ProRes video is packed about 6 to 7 times as fast on that computer, and restored 5 to 6 times as fast. Clips of less than 100 MB gain less, about 4 times. The size left is one or two points more for R3D and ProRes 422, and less for ProRes 4444. [Measurements](savings.md#r3d-and-prores-videos)
+- **Versions before 1.15 can't open R3D and ProRes videos that were packed this way**, and say so. If you had switched the card on for your photos before, it now does these videos too.
 - It was tested with an NVIDIA GeForce RTX 5070 Laptop and with the AMD Radeon 780M that is part of a Ryzen processor. Intel graphics were not tested.
 - **Several cards:** at first only the best one is ticked, which is a separate card before one that is part of the processor. Tick more to use them at the same time.
   - Each photo is done by one card. A slower card only gets a photo when the faster ones have too many waiting. The line at the end says how many each of them did. If a card fails, another one does its photos.
   - This helps most with two cards that are about equally fast. On the computer that was tested it did **not** help: 62 photos took 7.1 to 7.4 seconds with the GeForce and the Radeon together, and 6.9 to 7.9, mostly 7.0, with the GeForce alone. The processor has to check every photo, and a card that is part of it takes some of its power and memory. Two separate cards were not tested.
   - The files can differ by a few hundredths of a percent in size depending on which card made them. They all restore exactly.
   - On the command line, `fka cards` shows all cards, and `--card NAME` uses one of them. Give it more than once for several.
+- For videos the card has a part in packing only. Restoring them is faster too, on every computer, because their new method suits the processor better.
 - The prediction view shows the method of the processor for these files, because the card's method has nothing to show.
 
 ## Where things are kept

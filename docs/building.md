@@ -43,7 +43,7 @@ The program is then in `dist\Fotarka` (start `Fotarka.exe`), and the setup in `s
 | `setup` | The script for Inno Setup |
 | `tests` | The tests |
 
-The program for the graphics card is `source/engine/src/gpu/waves.comp`. The finished one (`waves_*.spv`) is part of the source, so you only need this after a change:
+The programs for the graphics card are `waves.comp` (photos) and `tides.comp` (videos) in `source/engine/src/gpu`. The finished ones (`waves*.spv`, `tides*.spv`) are part of the source, so you only need this after a change:
 
 ```powershell
 python source\engine\src\gpu\build.py C:\path\to\glslang.exe

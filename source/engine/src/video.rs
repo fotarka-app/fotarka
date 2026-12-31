@@ -1,6 +1,6 @@
 //! Videos whose frames we understand: HAP, Apple ProRes, ProRes RAW, RED, Motion JPEG, H.264, H.265 and video without compression. The file is cut into pieces that stand on their
 //! own: groups of frames for the models, and everything else for LZMS.
-use crate::{watch, containers, mix, stream::Stream, flat, jpeg, red, blocks::{self, expand, full, squeeze, window, DAMAGED}, coder::*, hap, pool::{ahead, begin, first, limit, stop_with, stopped, tick, work, STOPPED}, praw, prores, sha256::Sha256};
+use crate::{watch, containers, mix, stream::Stream, flat, jpeg, red, blocks::{self, expand, full, squeeze, window, DAMAGED}, coder::*, hap, pool::{ahead, begin, first, limit, stop_with, stopped, tick, work, STOPPED}, praw, prores, sha256::Sha256, tides};
 use std::collections::VecDeque;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::sync::{atomic::{AtomicBool, AtomicU32, Ordering::Relaxed}, Arc, Mutex};
@@ -23,6 +23,9 @@ pub const AVC_FAST: u8 = 9;
 pub const HEVC_FAST: u8 = 10;
 /// Since v1.5.
 pub const PRORES_RAW: u8 = 11;
+/// The same formats with the method for graphics cards (tides.rs). Since v1.15.
+pub const PRORES_QUICK: u8 = 12;
+pub const RED_QUICK: u8 = 13;
 /// Is this one of the methods for H.264 and H.265?
 fn stream(m: u8) -> bool { (AVC..=HEVC_FAST).contains(&m) }
 /// Pack H.264 and H.265 with all predictions, as before v1.4.
@@ -160,7 +163,8 @@ pub fn index(from: &mut (impl Read + Seek), size: u64) -> Option<Index> { movie(
 /// A part of the file, and the frames in it (their places count from its start).
 pub struct Piece { pub size: usize, pub frames: Vec<(usize, usize)> }
 
-pub fn cut(i: &Index, size: u64) -> Vec<Piece> {
+/// `most`: how many frames a group can have.
+pub fn cut(i: &Index, size: u64, most: usize) -> Vec<Piece> {
     let mut all = Vec::new();
     let mut at = 0;
     let other = |to: u64, at: &mut u64, all: &mut Vec<Piece>| while *at < to {
@@ -176,7 +180,7 @@ pub fn cut(i: &Index, size: u64) -> Vec<Piece> {
         let (from, mut frames) = (at, Vec::new());
         while let Some(&(a, n)) = i.frames.get(k) {
             let end = a + n as u64;
-            if !frames.is_empty() && (end - from > i.group() as u64 || a - at > GAP) { break }
+            if !frames.is_empty() && (end - from > i.group() as u64 || a - at > GAP || frames.len() >= most) { break }
             if n as usize > GROUP * 4 { break }
             frames.push(((a - from) as usize, n as usize));
             at = end;
@@ -202,9 +206,9 @@ pub fn fits(i: &Index, from: &mut (impl Read + Seek)) -> bool {
         let (mut a, mut b) = (Vec::new(), Vec::new());
         match method {
             HAP => hap_read(&d, &mut a, &mut b, &mut 0).is_some(),
-            PRORES => prores::read(&d, &mut a, &mut b).is_some(),
+            PRORES => prores::read(&d, &mut a, &mut b, true).is_some(),
             PRORES_RAW => praw::read(&d, &mut a, &mut b).is_some_and(|_| b[1] < 16), // some tiles may be odd, but not many
-            RED => red::read(&d, &mut a).is_some(),
+            RED => red::read(&d, &mut a, true).is_some(),
             MJPEG => d.starts_with(&[0xFF, 0xD8]),
             AVC | HEVC => true, // the parts that are not as expected are kept as they are
             _ => size as usize == flat::size(&i.planes),
@@ -486,7 +490,7 @@ pub fn pack_group(t: &Tables, method: u8, across: usize, planes: &[flat::Plane],
         let done = if method == HAP {
             hap_read(f, &mut side, &mut notes, &mut last).map(|mut b| { let w = show(seen.len(), method, across, planes, b.len() / across); m.hap().code(&mut c, t, &mut b, across); shown(w, method) })
         } else if method == RED {
-            red::read(f, &mut side).map(|r| { notes.push(n as u32); let (a, b) = r.area(); let w = show(seen.len(), method, a, planes, b); m.red().code(&mut c, t, r); shown(w, method) })
+            red::read(f, &mut side, true).map(|r| { notes.push(n as u32); let (a, b) = r.area(); let w = show(seen.len(), method, a, planes, b); m.red().code(&mut c, t, r); shown(w, method) })
         } else if method == MJPEG {
             jpeg_pack(t, f, seen.len() > 1).map(|(z, own)| { notes.extend([own as u32, n as u32, z.len() as u32]); data.extend_from_slice(&z) })
         } else if method == FLAT {
@@ -504,7 +508,7 @@ pub fn pack_group(t: &Tables, method: u8, across: usize, planes: &[flat::Plane],
                 Some(())
             })
         } else {
-            prores::read(f, &mut side, &mut notes).and_then(|f| {
+            prores::read(f, &mut side, &mut notes, true).and_then(|f| {
                 let (_, plan) = prores::plan(&side[s..], &mut notes[k + 1..].iter())?;
                 let (a, b) = plan.area();
                 let w = show(seen.len(), method, a, planes, b);
@@ -521,6 +525,13 @@ pub fn pack_group(t: &Tables, method: u8, across: usize, planes: &[flat::Plane],
     }
     if !any { return None }
     side.extend_from_slice(&d[at..]);
+    let mut out = parts(&notes, side);
+    out.extend_from_slice(&if method == MJPEG { data } else { c.finish() });
+    Some(out)
+}
+
+/// The numbers and bytes that belong to a group, packed.
+fn parts(notes: &[u32], side: Vec<u8>) -> Vec<u8> {
     let mut text = Vec::new();
     notes.iter().for_each(|&v| put(&mut text, v));
     let mut out = Vec::new();
@@ -530,8 +541,120 @@ pub fn pack_group(t: &Tables, method: u8, across: usize, planes: &[flat::Plane],
         out.extend_from_slice(&(z.as_ref().map_or(0, |z| z.len()) as u32).to_le_bytes());
         out.extend_from_slice(z.as_ref().unwrap_or(&part));
     }
-    out.extend_from_slice(&if method == MJPEG { data } else { c.finish() });
-    Some(out)
+    out
+}
+fn read_parts(z: &mut &[u8], size: usize) -> Option<(Vec<u32>, Vec<u8>)> {
+    let mut part = || {
+        let word = |k: usize| Some(u32::from_le_bytes(z.get(k..k + 4)?.try_into().ok()?) as usize);
+        let (n, packed) = (word(0)?, word(4)?);
+        if n > 2 * size + (1 << 20) { return None }
+        let used = if packed > 0 { packed } else { n };
+        let b = z.get(8..8 + used)?;
+        *z = &z[8 + used..];
+        if packed > 0 { expand(b, n) } else { Some(b.to_vec()) }
+    };
+    let (text, side) = (part()?, part()?);
+    let (mut text, mut notes) = (&text[..], Vec::new());
+    while !text.is_empty() { notes.push(get(&mut text)?) }
+    Some((notes, side))
+}
+fn take<'a>(side: &mut &'a [u8], n: usize) -> Option<&'a [u8]> { let b = side.get(..n)?; *side = &side[n..]; Some(b) }
+
+/// A group of frames with the method for graphics cards. All frames are read first: it learns from them together.
+/// Without `sure` it trusts that the frames were written in the usual way: that must be compared then.
+fn pack_quick(method: u8, d: &[u8], frames: &[(usize, usize)], sure: bool) -> Option<(Vec<u8>, Option<usize>)> {
+    let (mut side, mut notes) = (Vec::new(), vec![frames.len() as u32]);
+    let (mut at, mut seen, mut layout): (_, Vec<&[u8]>, Option<tides::Layout>) = (0, Vec::new(), None);
+    let mut all: Vec<tides::Frame> = Vec::new();
+    let mut clock = std::time::Instant::now();
+    for &(a, n) in frames {
+        if stopped() { return None }
+        notes.push((a - at) as u32);
+        side.extend_from_slice(&d[at..a]);
+        tick((a + n - at) / 2);
+        at = a + n;
+        let f = &d[a..at];
+        if let Some(ago) = seen.iter().rev().position(|s| *s == f) { notes.extend([SAME, ago as u32]); continue }
+        seen.push(f);
+        let (s, k) = (side.len(), notes.len());
+        notes.push(MODEL);
+        // All frames that share a model must have the same size.
+        let fits = |layout: &mut Option<tides::Layout>, new: Option<tides::Layout>| -> bool { match (&*layout, new) { (Some(l), Some(n)) => l.shape == n.shape, (None, Some(n)) => { *layout = Some(n); true } _ => false } };
+        let done = if method == RED_QUICK {
+            red::read(f, &mut side, sure).filter(|r| fits(&mut layout, red::tides(r))).map(|r| { notes.push(n as u32); red::to_tides(layout.as_ref().unwrap(), r) })
+        } else {
+            prores::read(f, &mut side, &mut notes, sure).and_then(|f| {
+                let (_, plan) = prores::plan(&side[s..], &mut notes[k + 1..].iter())?;
+                fits(&mut layout, prores::tides(&plan)).then(|| prores::to_tides(&plan, layout.as_ref().unwrap(), f, &mut side))
+            })
+        };
+        if let Some(f) = done { all.push(f); continue }
+        side.truncate(s);
+        notes.truncate(k);
+        notes.extend([PLAIN, n as u32]);
+        side.extend_from_slice(f);
+    }
+    side.extend_from_slice(&d[at..]);
+    crate::gpu::time("video: read", &mut clock);
+    let l = layout?;
+    let (done, card) = tides::pack(&l, &mut all, &|k| { tick(d.len() / 2 / k.max(1)); stopped() })?;
+    let mut out = parts(&notes, side);
+    out.extend_from_slice(&(all.len() as u32).to_le_bytes());
+    out.extend_from_slice(&done);
+    Some((out, card))
+}
+
+/// Also says where the frames are.
+fn unpack_quick(method: u8, mut z: &[u8], size: usize) -> Option<(Vec<u8>, Vec<(usize, usize)>)> {
+    let (notes, side) = read_parts(&mut z, size)?;
+    let (mut notes, mut side) = (notes.iter(), &side[..]);
+    let frames = u32::from_le_bytes(take(&mut z, 4)?.try_into().ok()?);
+    let mut out: Vec<u8> = Vec::with_capacity(size);
+    let mut seen: Vec<std::ops::Range<usize>> = Vec::new();
+    let (mut told, mut reader): (_, Option<tides::Reader>) = (0, None);
+    for _ in 0..*notes.next()? {
+        if stopped() { return None }
+        tick(out.len() - told);
+        told = out.len();
+        out.extend_from_slice(take(&mut side, *notes.next()? as usize)?);
+        let start = out.len();
+        match *notes.next()? {
+            SAME => {
+                let r = seen.iter().rev().nth(*notes.next()? as usize)?.clone();
+                if start + r.len() > size { return None }
+                out.extend_from_within(r);
+                continue;
+            }
+            PLAIN => out.extend_from_slice(take(&mut side, *notes.next()? as usize)?),
+            _ if method == RED_QUICK => {
+                let n = *notes.next()? as usize;
+                if n > size - start.min(size) { return None }
+                let mut f = red::empty(side)?;
+                let r = tides::Reader::of(&mut reader, || red::tides(&f), &mut z, frames)?;
+                let new = red::start_tides(&r.l, &f);
+                let (l, o) = r.next(new, &mut z)?;
+                red::from_tides(l, o, &mut f);
+                side = side.get(red::write(&f, side, n, &mut out)?..)?;
+            }
+            _ => {
+                let (_, plan) = prores::plan(side, &mut notes)?;
+                let r = tides::Reader::of(&mut reader, || prores::tides(&plan), &mut z, frames)?;
+                // The quality of the slices is after everything else of this frame.
+                let used = prores::used(&plan, side)?;
+                let quality = side.get(used..used + prores::slices(&plan))?;
+                let mut new = r.l.empty();
+                prores::spread(&plan, &r.l, quality, &mut new);
+                let (l, o) = r.next(new, &mut z)?;
+                let f = prores::from_tides(&plan, l, o, quality);
+                if prores::write(&plan, &f, side, &mut out)? != used { return None }
+                side = &side[used + quality.len()..];
+            }
+        }
+        if out.len() > size { return None }
+        seen.push(start..out.len());
+    }
+    out.extend_from_slice(side);
+    (out.len() == size && notes.next().is_none() && z.is_empty()).then(|| (out, seen.iter().map(|r| (r.start, r.len())).collect()))
 }
 
 pub fn unpack_group(t: &Tables, method: u8, mut z: &[u8], size: usize) -> Option<Vec<u8>> {
@@ -542,21 +665,9 @@ pub fn unpack_group(t: &Tables, method: u8, mut z: &[u8], size: usize) -> Option
             (true, false) => unpack_stream::<true, 2>(hevc, z, size), (false, false) => unpack_stream::<false, 2>(hevc, z, size),
         }
     }
-    let mut part = || {
-        let word = |k: usize| Some(u32::from_le_bytes(z.get(k..k + 4)?.try_into().ok()?) as usize);
-        let (n, packed) = (word(0)?, word(4)?);
-        if n > 2 * size + (1 << 20) { return None }
-        let used = if packed > 0 { packed } else { n };
-        let b = z.get(8..8 + used)?;
-        z = &z[8 + used..];
-        if packed > 0 { expand(b, n) } else { Some(b.to_vec()) }
-    };
-    let (text, side) = (part()?, part()?);
-    let (mut text, mut notes) = (&text[..], Vec::new());
-    while !text.is_empty() { notes.push(get(&mut text)?) }
+    let (notes, side) = read_parts(&mut z, size)?;
     let mut notes = notes.iter();
     let mut side = &side[..];
-    fn take<'a>(side: &mut &'a [u8], n: usize) -> Option<&'a [u8]> { let b = side.get(..n)?; *side = &side[n..]; Some(b) }
     let mut c = Decoder::new(z);
     let mut m = Models::new(method);
     let mut out: Vec<u8> = Vec::with_capacity(size);
@@ -636,7 +747,45 @@ pub fn unpack_group(t: &Tables, method: u8, mut z: &[u8], size: usize) -> Option
     (out.len() == size && notes.next().is_none()).then_some(out)
 }
 
-fn smaller(t: &Tables, i: &Index, method: u8, d: &[u8], p: &Piece) -> Option<(u8, Vec<u8>)> {
+/// Is somebody making a picture for the window already?
+static SHOWING: AtomicBool = AtomicBool::new(false);
+
+/// Groups with fewer bytes stay with the usual method: the model of the other one alone would be a good part of them.
+const SMALL: usize = 1 << 20;
+
+/// If the window wants to see how frames are predicted: the usual method shows it with two frames, because the one for graphics cards has nothing to show.
+fn picture(t: &Tables, method: u8, across: usize, d: &[u8], frames: &[(usize, usize)]) {
+    let Some(first) = frames.first() else { return };
+    if !watch::wanted() || SHOWING.swap(true, Relaxed) { return }
+    let of = |f: &(usize, usize)| &d[f.0..f.0 + f.1];
+    let two: Vec<_> = std::iter::once(*first).chain(frames.iter().find(|f| of(f) != of(first)).copied()).collect();
+    watch::EARLY.store(two.len(), std::sync::atomic::Ordering::SeqCst);
+    let _ = pack_group(t, method, across, &[], &Default::default(), d, &two);
+    SHOWING.store(false, Relaxed);
+}
+
+/// How the method for graphics cards does this group. None if it can't, or if it doesn't save anything.
+fn quicker(t: &Tables, i: &Index, method: u8, d: &[u8], p: &Piece, cards: &Mutex<Vec<usize>>) -> Option<(u8, Vec<u8>)> {
+    let kind = match method { PRORES => PRORES_QUICK, RED => RED_QUICK, _ => return None };
+    if d.len() < SMALL { return None }
+    picture(t, method, i.across, d, &p.frames);
+    for sure in [false, true] {
+        let (z, card) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| pack_quick(kind, d, &p.frames, sure))).ok().flatten()?;
+        if larger(t, kind, &z, d.len()).is_some_and(|b| b == d) {
+            if z.len() + z.len() / 64 >= d.len() { return None }
+            if let Some(k) = card { let mut c = cards.lock().unwrap(); if c.len() <= k { c.resize(k + 1, 0) } c[k] += 1 }
+            return Some((kind, z));
+        }
+        if stopped() { return None }
+    }
+    None
+}
+
+fn smaller(t: &Tables, i: &Index, method: u8, d: &[u8], p: &Piece, quick: Option<&Mutex<Vec<usize>>>) -> Option<(u8, Vec<u8>)> {
+    if let Some(cards) = quick.filter(|_| !p.frames.is_empty()) {
+        if let Some(r) = quicker(t, i, method, d, p, cards) { return Some(r) }
+        if stopped() { return None }
+    }
     if !p.frames.is_empty() {
         if let Some(z) = pack_group(t, method, i.across, &i.planes, &i.setup, d, &p.frames) {
             if z.len() + z.len() / 64 < d.len() && larger(t, method, &z, d.len()).is_some_and(|b| b == d) {
@@ -654,6 +803,11 @@ fn smaller(t: &Tables, i: &Index, method: u8, d: &[u8], p: &Piece) -> Option<(u8
 fn larger(t: &Tables, method: u8, z: &[u8], size: usize) -> Option<Vec<u8>> {
     match method {
         LZMS => expand(z, size),
+        PRORES_QUICK | RED_QUICK => std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let (d, frames) = unpack_quick(method, z, size)?;
+            picture(t, if method == RED_QUICK { RED } else { PRORES }, 1, &d, &frames);
+            Some(d)
+        })).ok().flatten(),
         HAP..=PRORES_RAW => std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unpack_group(t, method, z, size))).ok().flatten(),
         _ => None,
     }
@@ -664,7 +818,7 @@ fn samples(i: &Index, from: &mut (impl Read + Seek), size: u64) -> std::io::Resu
     const PART: usize = 1 << 20;
     const COUNT: usize = 5;
     let (mut all, mut at) = (Vec::new(), 0u64);
-    for p in cut(i, size) { let n = p.size as u64; if !p.frames.is_empty() { all.push((at, p.frames)) } at += n }
+    for p in cut(i, size, usize::MAX) { let n = p.size as u64; if !p.frames.is_empty() { all.push((at, p.frames)) } at += n }
     if all.len() < COUNT + 1 { return Ok(Vec::new()) }
     let mut parts = Vec::new();
     for k in 0..COUNT {
@@ -682,20 +836,34 @@ const MARGIN: f64 = 0.01;
 struct Over<'a>(&'a AtomicBool);
 impl Drop for Over<'_> { fn drop(&mut self) { self.0.store(true, Relaxed) } }
 
-/// Writes all pieces. Returns the checksum of the original and the bytes written. Every piece was restored and compared before.
-pub fn pack(t: &Tables, i: &Index, from: &mut (impl Read + Seek), size: u64, to: &mut impl Write, step: &dyn Fn(u64) -> bool) -> Result<([u8; 32], u64), String> {
+/// The bytes that all numbers of a frame take, if there is a method for graphics cards.
+fn heavy(i: &Index, from: &mut (impl Read + Seek)) -> Option<usize> {
+    let method = i.method()?;
+    let (at, size) = i.frames[i.frames.len() / 2];
+    let d = from.seek(SeekFrom::Start(at)).and_then(|_| full(from, size as usize)).ok()?;
+    let (mut side, mut notes) = (Vec::new(), Vec::new());
+    let l = if method == RED { red::tides(&red::read(&d, &mut side, false)?) } else { prores::read(&d, &mut side, &mut notes, false)?; prores::tides(&prores::plan(&side, &mut notes.iter())?.1) };
+    l.map(|l| l.whole * 2)
+}
+/// The numbers of a group may take this much memory.
+const HEAVY: usize = 512 << 20;
+
+/// Writes all pieces. Returns the checksum of the original, the bytes written, and what the header must say (`note`). Every piece was restored and compared before.
+pub fn pack(t: &Tables, i: &Index, from: &mut (impl Read + Seek), size: u64, to: &mut impl Write, step: &dyn Fn(u64) -> bool) -> Result<([u8; 32], u64, usize), String> {
     let mut method = i.method().ok_or(DAMAGED)?;
+    let heavy = if crate::gpu::USE.load(Relaxed) && !watch::once() && i.method().is_some_and(|m| [PRORES, RED].contains(&m)) && !crate::gpu::names().is_empty() { heavy(i, from) } else { None };
     let mut parts = Vec::new();
     if stream(method) {
         if !watch::once() { parts = samples(i, from, size).map_err(|e| format!("Can't read this file: {e}"))? }
         if !SMALLEST.load(Relaxed) { method += AVC_FAST - AVC }
     }
     from.seek(SeekFrom::Start(0)).map_err(|e| format!("Can't read this file: {e}"))?;
-    let (mut hash, mut written, mut done) = (Sha256::new(), 0u64, 0u64);
+    let (mut hash, mut written, mut done, mut quick) = (Sha256::new(), 0u64, 0u64, false);
     let name = &watch::name();
     // Set when the samples say that it isn't worth it, and when they aren't needed any more.
     let (hopeless, over) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
     let (left, count) = (&Mutex::new((0, 0, 0)), parts.len());
+    let cards = &Mutex::new(Vec::new()); // groups that each of them did
     let r = std::thread::scope(|s| {
         for (d, frames) in parts {
             let (hopeless, over) = (&hopeless, &over);
@@ -713,8 +881,11 @@ pub fn pack(t: &Tables, i: &Index, from: &mut (impl Read + Seek), size: u64, to:
         }
         let _over = Over(&over);
         let mut busy = VecDeque::new();
-        let mut pieces = cut(i, size);
-        let most = window(pieces.iter().map(|p| p.size).max().unwrap_or(GROUP));
+        let mut pieces = cut(i, size, heavy.map_or(usize::MAX, |n| (HEAVY / n).max(2)));
+        let mut most = window(pieces.iter().map(|p| p.size.max(p.frames.len() * heavy.unwrap_or(0) / 8)).max().unwrap_or(GROUP));
+        // Some groups are at the graphics card, while the processor works on others.
+        let more = if heavy.is_some() { crate::gpu::places() } else { 0 };
+        if most > limit() { most += more }
         if watch::once() {
             // Only for the window: a part from the middle, not the start that is often black.
             let enough = pieces.iter().map(|p| p.frames.len()).max().unwrap_or(0).min(4);
@@ -726,7 +897,7 @@ pub fn pack(t: &Tables, i: &Index, from: &mut (impl Read + Seek), size: u64, to:
         }
         let mut pieces = pieces.into_iter().peekable();
         while pieces.peek().is_some() || !busy.is_empty() {
-            if busy.len() < most.min(limit() + 2) {
+            if busy.len() < most.min(limit() + 2 + more) {
                 if let Some(p) = pieces.next() {
                     let d = full(from, p.size).map_err(|e| format!("Can't read this file: {e}"))?;
                     hash.update(&d);
@@ -734,7 +905,7 @@ pub fn pack(t: &Tables, i: &Index, from: &mut (impl Read + Seek), size: u64, to:
                     busy.push_back(begin(s, d.len(), 2, move || {
                         stop_with(hopeless);
                         watch::set_name(name);
-                        let r = smaller(t, i, method, &d, &p);
+                        let r = smaller(t, i, method, &d, &p, heavy.map(|_| cards));
                         if stopped() { return None }
                         let n = d.len();
                         Some((n, r.unwrap_or((STORED, d))))
@@ -743,6 +914,7 @@ pub fn pack(t: &Tables, i: &Index, from: &mut (impl Read + Seek), size: u64, to:
                 }
             }
             let (n, (kind, z)) = first(&mut busy, done, step).flatten().ok_or(if stopped() { STOPPED } else { "The check failed, so nothing was saved." })?;
+            quick |= kind > PRORES_RAW;
             let mut head = vec![kind];
             head.extend_from_slice(&(n as u32).to_le_bytes());
             head.extend_from_slice(&(z.len() as u32).to_le_bytes());
@@ -756,7 +928,8 @@ pub fn pack(t: &Tables, i: &Index, from: &mut (impl Read + Seek), size: u64, to:
     });
     if r.is_err() && hopeless.load(Relaxed) && !stopped() { return Err(blocks::NO_GAIN.into()) }
     r?;
-    Ok((hash.finish(), written))
+    crate::gpu::did_video(name, &cards.lock().unwrap());
+    Ok((hash.finish(), written, if quick { 7 } else { note(i) }))
 }
 
 pub fn unpack(t: &Tables, from: &mut impl Read, size: u64, to: &mut impl Write, step: &dyn Fn(u64) -> bool) -> Result<[u8; 32], String> {
@@ -771,7 +944,7 @@ pub fn unpack(t: &Tables, from: &mut impl Read, size: u64, to: &mut impl Write, 
                 let h = full(from, HEAD).map_err(|_| DAMAGED)?;
                 let word = |k: usize| u32::from_le_bytes([h[k], h[k + 1], h[k + 2], h[k + 3]]) as usize;
                 let (kind, n, bytes) = (h[0], word(1), word(5));
-                if n == 0 || n as u64 > left || n > GROUP * 4 + GAP as usize || bytes > n || kind > PRORES_RAW || kind == STORED && bytes != n { return Err(DAMAGED.to_string()) }
+                if n == 0 || n as u64 > left || n > GROUP * 4 + GAP as usize || bytes > n || kind > RED_QUICK || kind == STORED && bytes != n { return Err(DAMAGED.to_string()) }
                 let z = full(from, bytes).map_err(|_| DAMAGED)?;
                 if n > largest { (most, largest) = (window(n), n) }
                 left -= n as u64;
@@ -787,4 +960,31 @@ pub fn unpack(t: &Tables, from: &mut impl Read, size: u64, to: &mut impl Write, 
         Ok(())
     })?;
     Ok(hash.finish())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// Groups with frames that are not all alike, for both formats. The card is only used if there is one that works.
+    #[test]
+    fn quick_groups() {
+        let red: Vec<Vec<u8>> = (0..4).map(|k| red::sample(3, 4, k)).collect();
+        let pro: Vec<Vec<u8>> = (0..4).map(|k| prores::sample(70, 50, k, false)).collect();
+        let deep: Vec<Vec<u8>> = (0..4).map(|k| prores::sample(48, 40, k, true)).collect();
+        for (kind, all, other) in [(RED_QUICK, &red, red::sample(2, 4, 9)), (PRORES_QUICK, &pro, prores::sample(90, 50, 9, false)), (PRORES_QUICK, &deep, prores::sample(48, 40, 9, false))] {
+            for sure in [false, true] {
+                let (mut d, mut frames) = (vec![7u8; 100], Vec::new());
+                for f in [&all[0], &all[1], &all[1], &other, &all[2], &vec![3u8; 5000], &all[3], &all[0]] { frames.push((d.len(), f.len())); d.extend_from_slice(f); d.extend_from_slice(b"sound") }
+                let (z, _) = pack_quick(kind, &d, &frames, sure).unwrap();
+                assert!(unpack_quick(kind, &z, d.len()).unwrap().0 == d);
+                assert!(unpack_quick(kind, &z, d.len() + 1).is_none() && unpack_quick(kind, &z[..z.len() - 1], d.len()).is_none());
+                // One wrong bit anywhere is an error or other bytes, and never anything worse.
+                for k in (0..z.len() * 8).step_by(z.len() * 8 / 150 | 1) {
+                    let mut bad = z.clone();
+                    bad[k / 8] ^= 1 << (k % 8);
+                    assert!(larger(&Tables::new(), kind, &bad, d.len()).is_none_or(|b| b != d) || k / 8 < 16);
+                }
+            }
+        }
+    }
 }

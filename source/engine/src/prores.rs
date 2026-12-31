@@ -1,6 +1,6 @@
 //! Apple ProRes: undoes the last step of the format (its own number codes) and predicts the same numbers from their
 //! neighbours and the frame before. The frames are rebuilt to the last bit.
-use crate::{watch, coder::*, mix::*};
+use crate::{tides, watch, coder::*, mix::*};
 
 pub type Block = [i16; 64]; // rows of 8
 
@@ -47,7 +47,7 @@ impl Out<'_> {
     fn put(&mut self, v: u32, n: u32) {
         self.bits = self.bits << n | v as u64;
         self.n += n;
-        while self.n >= 8 { self.n -= 8; self.o.push((self.bits >> self.n) as u8) }
+        if self.n >= 32 { self.n -= 32; self.o.extend_from_slice(&((self.bits >> self.n) as u32).to_be_bytes()) }
     }
     #[inline(always)]
     fn code(&mut self, book: u32, v: u32) {
@@ -59,7 +59,10 @@ impl Out<'_> {
         self.put(0, l - exp + switch);
         self.put(v, l);
     }
-    fn end(self) { if self.n > 0 { self.o.push((self.bits << (8 - self.n)) as u8) } }
+    fn end(mut self) {
+        while self.n >= 8 { self.n -= 8; self.o.push((self.bits >> self.n) as u8) }
+        if self.n > 0 { self.o.push((self.bits << (8 - self.n)) as u8) }
+    }
 }
 
 /// The numbers of one plane of a slice.
@@ -164,7 +167,8 @@ impl Layout {
 pub struct Frame { planes: [Vec<Block>; 3], quality: Vec<u8> }
 
 /// Reads a frame. `side` gets all bytes that are not numbers, and `notes` how many of them.
-pub fn read(d: &[u8], side: &mut Vec<u8>, notes: &mut Vec<u32>) -> Option<Frame> {
+/// `sure`: writes every slice again, to see if that gives the same. Without it, somebody else must compare the whole frame.
+pub fn read(d: &[u8], side: &mut Vec<u8>, notes: &mut Vec<u32>, sure: bool) -> Option<Frame> {
     let l = layout(d)?;
     let start = l.table + 2 * l.slices.len();
     side.extend_from_slice(d.get(..l.table)?);
@@ -190,9 +194,11 @@ pub fn read(d: &[u8], side: &mut Vec<u8>, notes: &mut Vec<u32>) -> Option<Frame>
             for (p, n) in [y, u, v].into_iter().enumerate() {
                 let mut o = vec![[0; 64]; s.2 * l.per(p)];
                 read_plane(b.get(from..from + n)?, &mut o)?;
-                again.clear();
-                write_plane(&o, &mut again);
-                if again != b[from..from + n] { return None }
+                if sure {
+                    again.clear();
+                    write_plane(&o, &mut again);
+                    if again != b[from..from + n] { return None }
+                }
                 from += n;
                 blocks.push(o);
             }
@@ -219,6 +225,53 @@ pub fn read(d: &[u8], side: &mut Vec<u8>, notes: &mut Vec<u32>) -> Option<Frame>
     notes.extend(odd);
     notes.push((d.len() - at) as u32);
     Some(f)
+}
+
+/// How tides.rs keeps the frames of this kind. None if they are too small for it.
+pub fn tides(p: &Plan) -> Option<tides::Layout> {
+    tides::Layout::new(tides::Shape { side: 8, wide: (0..3).map(|k| p.l.wide(k)).collect(), high: p.l.down * 2 }, &SCAN.map(|k| ((k % 8) as u8, (k / 8) as u8)))
+}
+
+/// Gives the blocks a frame of tides.rs, or takes them back from there.
+fn swap(t: &tides::Layout, f: &mut Frame, o: &mut tides::Frame, back: bool) {
+    for (p, blocks) in f.planes.iter_mut().enumerate() {
+        let (w, s) = (t.shape.wide[p], t.stride[p]);
+        for (b, block) in blocks.iter_mut().enumerate() {
+            let (x, y) = (b % w, b / w);
+            let at = t.place(p, y, (x + y) & 1) + x / 2;
+            let mean = &mut o.mean[t.mean[p] + b];
+            let v = &mut o.v[at..at + 63 * s + 1];
+            if back { block[0] = *mean as i16; for j in 1..64 { block[SCAN[j]] = v[j * s] } } else { *mean = block[0] as i32; for j in 1..64 { v[j * s] = block[SCAN[j]] } }
+        }
+    }
+}
+
+/// The quality of every block, from that of the slices.
+pub fn spread(p: &Plan, t: &tides::Layout, quality: &[u8], o: &mut tides::Frame) {
+    let l = &p.l;
+    for (s, q) in l.slices.iter().zip(quality) {
+        for k in 0..3 {
+            let n = l.wide(k) / l.across;
+            for y in s.1 * 2..s.1 * 2 + 2 { o.quality[t.mean[k] + y * l.wide(k) + s.0 * n..][..s.2 * n].fill(*q) }
+        }
+    }
+}
+pub fn slices(p: &Plan) -> usize { p.l.slices.len() }
+
+/// A frame for tides.rs. `side` gets the quality of the slices.
+pub fn to_tides(p: &Plan, t: &tides::Layout, mut f: Frame, side: &mut Vec<u8>) -> tides::Frame {
+    let mut o = t.empty();
+    swap(t, &mut f, &mut o, false);
+    spread(p, t, &f.quality, &mut o);
+    side.extend_from_slice(&f.quality);
+    t.all_edges(&mut o);
+    o
+}
+pub fn from_tides(p: &Plan, t: &tides::Layout, o: &mut tides::Frame, quality: &[u8]) -> Frame {
+    let mut f = empty(p);
+    f.quality.copy_from_slice(quality);
+    swap(t, &mut f, o, true);
+    f
 }
 
 /// What is needed to put a frame together: its headers, the bytes after the numbers (alpha), and the slices that are kept as they are.
@@ -274,6 +327,13 @@ pub fn write(p: &Plan, f: &Frame, side: &[u8], out: &mut Vec<u8>) -> Option<usiz
         out[table + 2 * k..table + 2 * k + 2].copy_from_slice(&n);
     }
     out.extend_from_slice(side.get(used..used + p.tail)?);
+    Some(used + p.tail)
+}
+
+/// How many bytes of `side` will `write` use?
+pub fn used(p: &Plan, side: &[u8]) -> Option<usize> {
+    let mut used = p.l.table;
+    if p.l.alpha { used += p.sizes.iter().map(|n| *n as usize).sum::<usize>() } else { for _ in &p.odd { let b = side.get(used..used + 2)?; used += 2 + (b[0] as usize | (b[1] as usize) << 8) } }
     Some(used + p.tail)
 }
 
@@ -443,4 +503,39 @@ fn plane<C: Coder>(m: &mut Mix<5>, c: &mut C, t: &Tables, p: &mut [Block], befor
             }
         }
     }
+}
+
+/// A frame for the tests, with made-up numbers. `deep`: 4:4:4 with some bytes of alpha.
+#[cfg(test)]
+pub fn sample(w: usize, h: usize, seed: u32, deep: bool) -> Vec<u8> {
+    let mut d = vec![0u8; 8 + 20 + 8];
+    d[4..8].copy_from_slice(b"icpf");
+    let mut two = |at: usize, v: usize| d[at..at + 2].copy_from_slice(&(v as u16).to_be_bytes());
+    let (across, down) = (w.div_ceil(16), h.div_ceil(16));
+    let slices: usize = (0..down).map(|_| (across / 4) + (across % 4).count_ones() as usize).sum();
+    two(8, 20);
+    two(16, w);
+    two(18, h);
+    two(28 + 5, slices);
+    d[20] = if deep { 0xC0 } else { 0x80 };
+    d[25] = deep as u8;
+    d[28] = 8 << 3;
+    d[28 + 7] = 2 << 4;
+    let extra = if deep { 11 } else { 0 };
+    let mut notes = vec![36u32, 8];
+    if deep { notes.extend(vec![extra as u32; slices]) }
+    notes.extend([0, 3]);
+    let (_, p) = plan(&d, &mut notes.iter()).unwrap();
+    d.extend(vec![0x5A; extra * slices + 3]);
+    let mut f = empty(&p);
+    let (mut r, mut same) = (seed.wrapping_mul(977) + 1, 5u32);
+    let mut next = |fixed: bool, n: u32| { let r = if fixed { &mut same } else { &mut r }; *r = r.wrapping_mul(1664525).wrapping_add(1013904223); (*r >> 8) % n };
+    for (k, q) in f.quality.iter_mut().enumerate() { *q = 4 + (k % 3) as u8 + (seed == 2) as u8 }
+    for b in f.planes.iter_mut().flatten() {
+        b[0] = next(true, 4000) as i16 - 2000 + next(false, 9) as i16;
+        for j in 1..64 { let n = 2 + 90 / j as u32; b[j] = (next(true, n) as i16 - (n / 2) as i16) * (1 + (next(true, 200) == 0) as i16 * 90) * (next(false, 9) > 0) as i16 }
+    }
+    let mut out = Vec::new();
+    write(&p, &f, &d, &mut out).unwrap();
+    out
 }

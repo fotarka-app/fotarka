@@ -8,6 +8,7 @@ pub mod settings;
 pub mod pool;
 pub mod watch;
 pub mod waves;
+pub mod tides;
 pub mod gpu;
 pub mod fast;
 pub mod lanes;
