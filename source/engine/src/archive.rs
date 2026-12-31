@@ -82,6 +82,20 @@ impl Entry {
     }
 }
 
+/// What happens to single files, for the window: main.rs takes it whenever it says how far the archive is.
+pub enum News {
+    /// Files of the same size are read, to find those that are there twice: how many of how many.
+    Twice(usize, usize),
+    Begin(PathBuf),
+    /// It is packed, and takes up this much.
+    End(PathBuf, u64),
+}
+static NEWS: Mutex<Option<Vec<News>>> = Mutex::new(None);
+/// From now on they are kept until they are taken.
+pub fn listen() { *NEWS.lock().unwrap_or_else(|e| e.into_inner()) = Some(Vec::new()) }
+pub fn news() -> Vec<News> { NEWS.lock().unwrap_or_else(|e| e.into_inner()).as_mut().map(std::mem::take).unwrap_or_default() }
+fn note(n: News) { if let Some(l) = NEWS.lock().unwrap_or_else(|e| e.into_inner()).as_mut() { l.push(n) } }
+
 /// Names that end with a space or a dot can come from other systems. Without the first characters added here, Windows leaves that end out, and
 /// would silently open "a.txt" instead of "a.txt ". A file with the name of a device, such as nul, needs them too.
 pub fn exact(p: &Path) -> PathBuf {
@@ -238,11 +252,14 @@ fn take_large(t: &Tables, p: &Path, e: &Entry, pen: &mut Pen, step: &dyn Fn(u64)
 }
 
 pub fn checksum(p: &Path) -> std::io::Result<[u8; 32]> { sum_of(&mut File::open(p)?, u64::MAX) }
-fn sum_of(f: &mut impl Read, most: u64) -> std::io::Result<[u8; 32]> {
+fn sum_of(f: &mut impl Read, most: u64) -> std::io::Result<[u8; 32]> { sum_with(f, most, &mut |_| true) }
+/// `on` hears how many bytes were read, and says whether to go on.
+fn sum_with(f: &mut impl Read, most: u64, on: &mut dyn FnMut(u64) -> bool) -> std::io::Result<[u8; 32]> {
+    let mut read = 0;
     let (mut h, mut part, mut f) = (Sha256::new(), vec![0u8; 4 << 20], f.take(most));
     loop {
         if stopped() { return Err(std::io::Error::other(STOPPED)) }
-        match f.read(&mut part)? { 0 => return Ok(h.finish()), n => h.update(&part[..n]) }
+        match f.read(&mut part)? { 0 => return Ok(h.finish()), n => { h.update(&part[..n]); read += n as u64; if !on(read) { return Err(std::io::Error::other(STOPPED)) } } }
     }
 }
 
@@ -369,9 +386,14 @@ fn build(t: &Tables, mut all: Look, mut old: Option<&mut Healed>, again: &dyn Fn
     let next = AtomicUsize::new(0);
     let sums: Mutex<HashMap<usize, [u8; 32]>> = Mutex::new(known.into_iter().map(|k| (k, all[k].1.hash)).collect());
     let trouble = Mutex::new(None);
-    std::thread::scope(|s| for _ in 0..4.min(twice.len()) { s.spawn(|| while let Some(&k) = twice.get(next.fetch_add(1, SeqCst)) {
+    let seen = AtomicUsize::new(0);
+    std::thread::scope(|s| {
+        let all_of: Vec<_> = (0..4.min(twice.len())).map(|_| s.spawn(|| while let Some(&k) = twice.get(next.fetch_add(1, SeqCst)) {
         match checksum(&all[k].0) { Ok(h) => { sums.lock().unwrap().insert(k, h); } Err(e) => { *trouble.lock().unwrap() = Some(format!("Can't read {}: {e}", all[k].0.display())); break } }
-    }); });
+            seen.fetch_add(1, SeqCst);
+        })).collect();
+        while all_of.iter().any(|h| !h.is_finished()) { note(News::Twice(seen.load(SeqCst), twice.len())); step(0, 0, 0); std::thread::sleep(Duration::from_millis(20)) }
+    });
     if stopped() { return Err(STOPPED.into()) }
     if let Some(e) = trouble.into_inner().unwrap() { return Err(e) }
     let sums = sums.into_inner().unwrap();
@@ -404,6 +426,7 @@ fn build(t: &Tables, mut all: Look, mut old: Option<&mut Healed>, again: &dyn Fn
     }
     // Nothing to pack for these: folders, copies, and what is there now.
     let there: Vec<bool> = (0..all.len()).map(|k| all[k].1.kind == FOLDER || all[k].1.at > 0 || copy_of.contains_key(&k)).collect();
+    for &k in copy_of.keys().filter(|k| all[**k].1.at == 0) { done.fetch_add(all[k].1.size, SeqCst); note(News::End(all[k].0.clone(), 0)) }
     let mut k = 0;
     while k < all.len() {
         if stopped() || !tell() { return Err(STOPPED.into()) }
@@ -431,6 +454,7 @@ fn build(t: &Tables, mut all: Look, mut old: Option<&mut Healed>, again: &dyn Fn
                         let (p, e) = &list[i];
                         crate::watch::set_name(&p.to_string_lossy());
                         if there[i] { continue }
+                        note(News::Begin(p.clone()));
                         let r = if e.kind == TAKEN { if still(p, e) { take(t, p, e).map(|z| (Some(z), Vec::new(), e.hash)) } else { Err(changed(p)) } } else { fs::read(p).map_err(|e| format!("Can't read {}: {e}", p.display())).and_then(|d| {
                             if d.len() as u64 != e.size || !same_as(p, e) { return Err(changed(p)) }
                             let hash = pool::work(|| sha256(&d));
@@ -440,8 +464,10 @@ fn build(t: &Tables, mut all: Look, mut old: Option<&mut Healed>, again: &dyn Fn
                             if let Some(z) = &z { if !format::info(z, z.len() as u64).is_ok_and(|i| i.hash == hash && i.size == e.size) || format::unpack(t, z).as_ref() != Ok(&d) { return Err("The check failed, so nothing was saved.".into()) } }
                             Ok(match z { Some(z) => (Some(z), Vec::new(), hash), None => (None, d, hash) })
                         }) };
-                        made.fetch_add(r.as_ref().map_or(0, |(z, plain, _)| z.as_ref().unwrap_or(plain).len() as u64), SeqCst);
+                        let len = r.as_ref().map_or(0, |(z, plain, _)| z.as_ref().unwrap_or(plain).len() as u64);
+                        made.fetch_add(len, SeqCst);
                         done.fetch_add(e.size, SeqCst);
+                        note(News::End(p.clone(), len));
                         ready.lock().unwrap().insert(i, r);
                     }
                     left.fetch_sub(1, SeqCst);
@@ -470,10 +496,12 @@ fn build(t: &Tables, mut all: Look, mut old: Option<&mut Healed>, again: &dyn Fn
             if !there[k] && slow(p, e) {
                 let (before, was) = (done.load(SeqCst), made.load(SeqCst));
                 pool::set_made(0, 0);
+                note(News::Begin(p.clone()));
                 let e = if e.kind == TAKEN { if !still(p, e) { return Err(changed(p)) } take_large(t, p, e, &mut pen, &|n| step(before + n, before + n, was + (n as u128 * e.len as u128 / e.size.max(1) as u128) as u64))? }
                     else { large(t, p, e, &mut pen, &|n| { let (a, b) = pool::made(); step(before + n, before + a, was + b) })? };
                 made.fetch_add(e.len, SeqCst);
                 done.fetch_add(e.size, SeqCst);
+                note(News::End(p.clone(), e.len));
                 all[k].1 = e;
                 k += 1;
             }
@@ -693,7 +721,7 @@ pub fn list(t: &Tables, z: &mut (impl Read + Seek), total: u64) -> Result<Vec<En
     Ok(all)
 }
 
-/// Reads all from the disk again and compares it with what was meant to be written.
+/// Reads all from the disk again and compares it with what was meant to be written. `step` hears how many bytes of the archive were read.
 pub fn verify(t: &Tables, path: &Path, wanted: &[Entry], step: &dyn Fn(u64) -> bool) -> Result<bool, String> {
     let no = |e: std::io::Error| format!("Can't read {}: {e}", path.display());
     let mut f = File::open(path).map_err(no)?;
@@ -710,8 +738,8 @@ pub fn verify(t: &Tables, path: &Path, wanted: &[Entry], step: &dyn Fn(u64) -> b
             if !format::info(&h, e.len).is_ok_and(|i| i.hash == e.hash && i.size == e.size) { return Ok(false) }
             f.seek(SeekFrom::Start(e.at + e.skip as u64)).map_err(no)?;
         }
-        if sum_of(&mut f, e.len - e.skip as u64).map_err(no)? != e.sum { return Ok(false) }
-        done += e.size;
+        match sum_with(&mut f, e.len - e.skip as u64, &mut |n| step(done + n)) { Ok(h) => if h != e.sum { return Ok(false) }, Err(_) if stopped() => return Err(STOPPED.into()), Err(x) => return Err(no(x)) }
+        done += e.len;
         if !step(done) { return Err(STOPPED.into()) }
     }
     Ok(true)

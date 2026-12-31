@@ -10,13 +10,16 @@ REPORTS = os.path.join(options.FOLDER, "reports")
 KEPT = os.path.join(options.FOLDER, "kept.tsv")  # files that can't be made smaller: not tried again every time
 
 
-AGAIN = (".mov", ".png", ".cr3", ".raf", ".rw2", ".orf", ".ori", ".pef")
+AGAIN = (".mov", ".mxf", ".png", ".cr3", ".raf", ".rw2", ".orf", ".ori", ".pef")
 
 
 def kept_line(p, s):
     """How such a file is remembered. Version 1.6 learned more about these kinds, so what older versions left gets another try: theirs have no 6 at the end."""
     return f"{p}\t{s.st_size}\t{s.st_mtime_ns}" + ("\t6" if p.lower().endswith(AGAIN) else "")
 
+# Switched off since 1.18.0: Microsoft Defender quarantines an unsigned program that makes scheduled tasks. What is saved is started by the user instead.
+# To bring it back, set this to True, and schedule again what has the mark "off".
+SCHEDULE = False
 GROUP = os.environ.get("FOTARKA_TASKS") or "Fotarka"
 OLD_GROUP = os.environ.get("FOTARKA_TASKS_OLD") or "ARW Packer"
 KINDS = {"check": "Check the integrity of .fka files", "pack": "Compress new photos and videos"}
@@ -92,17 +95,45 @@ def missing(job):
     """What is gone of planned work, for the user. Nothing if all is there."""
     if not os.path.exists(command()[0]):
         return f"{command()[0]} is no longer there. Check the history of your antivirus program."
-    if schtasks("/Query", "/TN", f"{GROUP}\\{job['id']}"):
+    if SCHEDULE and schtasks("/Query", "/TN", f"{GROUP}\\{job['id']}"):
         return "Windows no longer has this task. Your antivirus program may have removed it. To schedule it again, change it and save it."
     return ""
 
 
 def unschedule(job):
+    if job.get("home") != "Fotarka":  # not taken over from ARW Packer yet
+        return schtasks("/Delete", "/F", "/TN", f"{OLD_GROUP}\\{job['id']}")
     return schtasks("/Delete", "/F", "/TN", f"{GROUP}\\{job['id']}")
+
+
+def ours(job):
+    """Does Windows have this task, and does it start this copy of the program?"""
+    r = subprocess.run(["schtasks", "/Query", "/TN", f"{GROUP}\\{job['id']}", "/XML"], capture_output=True, encoding="oem", errors="replace", creationflags=HIDE)
+    return r.returncode == 0 and escape(command()[0].lower()) in r.stdout.lower()
+
+
+def switch_off():
+    """Tasks that an older version made in Windows for this copy of the program are removed there. They stay in the list. Returns those that were removed."""
+    if SCHEDULE:
+        return []
+    done, gone = set(), []
+    for j in load():
+        if j["home"] == "Fotarka" and not j.get("off"):
+            if ours(j):
+                if unschedule(j):
+                    continue  # tried again the next time
+                gone.append(j)
+            done.add(j["id"])
+    if done:
+        with options.alone("jobs"):
+            save([{**j, "off": 1} if j["id"] in done else j for j in load()])
+    return gone
 
 
 def take_over():
     """Planned work of ARW Packer, which came with its settings, is done by this program from now on."""
+    if not SCHEDULE:
+        return
     all = load()
     old = [j for j in all if j.get("home") != "Fotarka"]
     for j in old:
@@ -115,14 +146,14 @@ def take_over():
 
 def remove_tasks():
     """For the uninstaller: only tasks that start this copy of the program."""
-    exe = command()[0].lower()
     for job in load():
-        r = subprocess.run(["schtasks", "/Query", "/TN", f"{GROUP}\\{job['id']}", "/XML"], capture_output=True, encoding="oem", errors="replace", creationflags=HIDE)
-        if r.returncode == 0 and escape(exe) in r.stdout.lower():
-            unschedule(job)
+        if ours(job):
+            schtasks("/Delete", "/F", "/TN", f"{GROUP}\\{job['id']}")
 
 
 def text(job):
+    if not SCHEDULE:
+        return KINDS[job["kind"]]
     where = f" at {job['time']}" + {"week": f", {DAYS[(int(job['day']) - 1) % 7]}", "month": f", day {job['day']}"}.get(job["every"], "")
     return f"{KINDS[job['kind']]}, {EVERY[job['every']]}" + ("" if job["every"] == "hour" else where)
 

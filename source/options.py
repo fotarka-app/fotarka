@@ -1,7 +1,7 @@
 """The options: saved as name=value lines, which fotarka-open.exe reads too."""
 import contextlib, ctypes, os, queue, random, re, shutil, subprocess, tempfile, threading, time, tkinter as tk, winreg
 from tkinter import filedialog, messagebox, ttk
-import style
+import progress, style
 
 PACKED = (".fka", ".arwz")  # ours, and that of versions before 1.0 (ARW Packer). Only the name is different.
 
@@ -389,6 +389,7 @@ class Options(tk.Toplevel):
                    "The processor still checks every file before it is saved. Versions before 1.12 can't open these photos, and versions before 1.15 can't open these videos. No graphics card is needed to open them.")
         self.card = ttk.Label(page, text="Looking for a graphics card...", style="Grey.TLabel", wraplength=525, justify="left")
         self.card.pack(anchor="w", padx=20)
+        progress.turn(self.card, lambda: self.card["text"].endswith("..."))
         self.card_row, self.cards = ttk.Frame(page), {}  # a box for every card, if there are several
         self.found = queue.Queue()
         threading.Thread(target=lambda: self.found.put(cards(os.path.join(os.path.dirname(opener), "fka.exe"))), daemon=True).start()

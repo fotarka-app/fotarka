@@ -49,6 +49,7 @@ Canon CR3, Fujifilm RAF, Panasonic RW2, OM System ORF and Pentax PEF. So far, th
 | GIF | 47 to 88%; some small files are left as they are | 64% | 34 |
 | HEIC, WebP, AVIF, JPEG 2000 | mostly left as they are | 100% | 124 |
 | H.264 videos from phones and other devices (MOV, MP4) | 86 to 96% | 93% | 62 |
+| H.264 videos from a Sony camera (XAVC, MXF), measured with version 1.18.0 | 91 to 95% | 94% | 7 clips from one person |
 | H.265 videos from phones (MOV, MP4) | 92 to 95% | 93% | 22 |
 | H.264 and H.265 with very high quality settings | left as they are | 100% | 8 (made with ffmpeg) |
 | Apple ProRes: Proxy, LT, 422, HQ, 4444 | 56 to 84% | 68, 75, 78, 82, 82% | 4 clips each (made with ffmpeg) |

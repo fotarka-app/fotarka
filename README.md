@@ -89,7 +89,7 @@ See [all measurements](docs/savings.md), made with about 1,300 files, including 
 
 You need 64-bit Windows 10 or 11.
 
-1. Download `Fotarka-Setup-1.17.2.exe` from the [latest release](https://github.com/fotarka-app/fotarka/releases/latest).
+1. Download `Fotarka-Setup-1.18.0.exe` from the [latest release](https://github.com/fotarka-app/fotarka/releases/latest).
 2. Run it. The installer is not signed, so Windows may warn you about an unknown publisher. If it does, choose "More info", then "Run anyway".
 3. Choose what you want: opening `.fka` files with a double-click, dragging them into other programs, a desktop icon, or `fka` on the command line.
 4. The first time you open Fotarka, a short setup asks where packed files should go, what to pack, and what to set up in Windows.
@@ -97,9 +97,8 @@ You need 64-bit Windows 10 or 11.
 The SHA-256 checksum of the installer is in the release notes. If Fotarka is already installed, the installer asks whether to update it or to install the new version separately. An update keeps your options.
 If you have two versions, you can choose [which one Windows uses](docs/guide.md#several-versions).
 
-> [!WARNING]
-> **Scheduled tasks can set off your antivirus program.** On one computer, Microsoft Defender quarantined `Fotarka.exe` right after a scheduled task was created.
-> Photos and `.fka` files were not touched. This problem has not been solved yet, but everything else works without scheduled tasks. [More about it](docs/guide.md#scheduled-work)
+> [!NOTE]
+> **Fotarka no longer uses scheduled tasks.** Microsoft Defender blocked versions before 1.18.0 when they were used for scheduled tasks. You can still save tasks and start them yourself. [More about it](docs/guide.md#scheduled-work)
 
 ## Quick start
 

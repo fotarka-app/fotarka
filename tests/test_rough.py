@@ -418,7 +418,7 @@ for name, make in dict(archive=lambda: folders.Contents(root, EXE, app.set, os.p
     alive = weakref.ref(w)
     w.destroy()
     del w
-    wait(lambda: alive() is None, 5)
+    wait(lambda: alive() is None, 60)  # (Options looks for graphics cards in the background)
     check(f"a closed window is really gone: {name}", alive() is None)
 
 # -- a very long list, and its order

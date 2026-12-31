@@ -1,7 +1,7 @@
 """Windows over all archives: search in them, choose one, and find files that are in one already."""
 import os, subprocess, time, tkinter as tk
 from tkinter import filedialog, messagebox, ttk
-import backup, catalogue, folders, options, style, tools
+import backup, catalogue, folders, options, progress, style, tools
 from survey import Stopped, Worker
 
 size = style.size
@@ -31,6 +31,7 @@ class Known(Worker):
         self.tip = tools.Tip(self.tree, lambda row, column: self.known[row].place() if column == "#0" else "")
         self.status = tk.StringVar(self, "Looking...")
         l = ttk.Label(self.body, textvariable=self.status)
+        progress.turn(l, lambda: self.busy or self.waits)
         l.live = True
         l.pack(anchor="w")
         r = self.row()
@@ -148,6 +149,7 @@ class Search(tools.Window):
         self.tip = tools.Tip(self.tree, lambda row, column: self.known[row][1][0] if column == "#0" else self.known[row][0].place() if column == "#3" else "")
         self.status = tk.StringVar(self, "Reading the lists...")
         l = ttk.Label(self.body, textvariable=self.status, justify="left", wraplength=940)
+        progress.turn(l, lambda: self.waits)
         l.live = True
         l.pack(anchor="w", fill="x")
         r = self.row()

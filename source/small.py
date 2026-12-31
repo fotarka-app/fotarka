@@ -1,7 +1,7 @@
 """The small window for work that was started with a right-click in Explorer. The large window works behind it, unseen."""
 import os, time, tkinter as tk
 from tkinter import ttk
-import style
+import progress, style
 
 size = style.size
 DOING = {"pack": "Compressing", "check": "Checking", "repair": "Repairing", "compare": "Comparing with the originals", "unpack": "Restoring", "protect": "Adding repair data"}
@@ -24,18 +24,19 @@ class Facts(ttk.Frame):
     def __init__(self, parent):
         super().__init__(parent)
         self.values = {}
-        for k, name in enumerate(("Files", "Elapsed", "Done", "Time left", "Size left so far", "Expected size")):
+        for k, name in enumerate(("Files", "Elapsed", "Done", "Time left", "Size left so far", "Expected size", "Speed")):
             ttk.Label(self, text=name + ":", style="Grey.TLabel").grid(row=k // 2, column=k % 2 * 2, sticky="w", padx=(0 if k % 2 == 0 else 16, 8), pady=1)
             v = self.values[name] = tk.StringVar(self)
             ttk.Label(self, textvariable=v).grid(row=k // 2, column=k % 2 * 2 + 1, sticky="w")
+        self.speed = progress.Speed()
         self.columnconfigure(1, weight=3, minsize=230)
         self.columnconfigure(3, weight=2, minsize=110)
 
-    def show(self, files, spent, done, total, read=None, made=0, whole=None):
-        """`read` and `made`: bytes that were packed, and what became of them. None: this work makes nothing smaller."""
+    def show(self, files, spent, done, total, read=None, made=0, whole=None, moved=None):
+        """`read` and `made`: bytes that were packed, and what became of them. None: this work makes nothing smaller. `moved`: what the speed is about, if it isn't `done`."""
         left = f"about {clock(spent * (total - done) / done)}" if done and spent > 2 and done < total else ""
         a, b = ratio(read, made, total if whole is None else whole)
-        for name, text in zip(self.values, (files, clock(spent), f"{size(done)} of {size(total)}", left or "...", "-" if read is None else a or "...", "-" if read is None else b or "...")):
+        for name, text in zip(self.values, (files, clock(spent), f"{size(done)} of {size(total)}", left or "...", "-" if read is None else a or "...", "-" if read is None else b or "...", self.speed.text(spent, done if moved is None else moved) or "...")):
             self.values[name].set(text)
 
 
@@ -49,7 +50,9 @@ class Small(tk.Toplevel):
         body = ttk.Frame(self, padding=14)
         body.pack(fill="both", expand=True)
         self.name = tk.StringVar(self, "Reading the files...")
-        ttk.Label(body, textvariable=self.name, width=74).pack(anchor="w")
+        l = ttk.Label(body, textvariable=self.name, width=74)
+        l.pack(anchor="w")
+        progress.turn(l, lambda: not self.finished and not app.paused)
         self.bar = ttk.Progressbar(body, length=500)
         self.bar.pack(fill="x", pady=(8, 8))
         self.facts = Facts(body)

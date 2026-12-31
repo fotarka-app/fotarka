@@ -9,8 +9,8 @@ On December 31, 2026, Fotarka was tested for a day with one goal: to make it cra
 
 ## In short
 
-- The tests found **about 30 problems**, and 5 of them were serious. They are corrected in version 1.17.2, except the last one, a window that stays in memory. Its correction is in the source code and will be part of the next version.
-- **One problem is not solved:** Microsoft Defender blocks the program when it is used for scheduled tasks. See [below](#scheduled-tasks-and-microsoft-defender).
+- The tests found **about 30 problems**, and 5 of them were serious. They are corrected in version 1.17.2, except the last one, a window that stays in memory. It is corrected in version 1.18.0.
+- **Microsoft Defender blocks version 1.17.2 when it is used for scheduled tasks.** Version 1.18.0 no longer uses them. See [below](#scheduled-tasks-and-microsoft-defender).
 - After the corrections, no test with the final version lost or damaged a file.
 - In these tests, packing, restoring, archives and backups never changed an original. There was one exception, on the command line only: see the first serious problem below.
 
@@ -65,7 +65,7 @@ A program clicked, typed and dropped files at random in every window, and someti
 | Lists with 100,000 photos, and statistics of 1,000,000 files | | Three places where the window stood still for seconds or minutes, corrected |
 | Starting under bad conditions: settings that are missing, damaged or locked, no temporary folder, a server that doesn't exist | 28 cases | The program starts, or says what is wrong |
 | 10,000 photos in one go, packed as an archive, compared and restored | 10,000 files | All identical, and the memory stayed at about 115 MB |
-| One window that packs, restores and opens other windows again and again | 301 rounds in 25 minutes | In 1.17.2, every closed archive window stays in memory until the program is ended, about 2 MB each. With the correction for the next version, the memory stays at 41 MB |
+| One window that packs, restores and opens other windows again and again | 301 rounds in 25 minutes | In 1.17.2, every closed archive window stays in memory until the program is ended, about 2 MB each. With the correction in 1.18.0, the memory stays at 41 MB |
 | Three real network drives that never answer | 5 cases | The window opens in about a second and doesn't freeze |
 
 ### Installer
@@ -94,7 +94,7 @@ The [test suites](../tests) of the project were run on the finished program. 29 
 
 This was the last test. A copy of the program created four real scheduled tasks. When Windows started one of them, Microsoft Defender blocked the program (`Behavior:Win32/Persistence.A!ml`), and quarantined that copy and the four tasks. Afterwards it also marked other copies of exactly the same file. Photos and `.fka` files were not touched, and nothing was restored from quarantine.
 
-The same had happened with version 1.1.1. Malware uses scheduled tasks too, and Fotarka is not signed, so Defender can't know that this one is wanted. **Until this is solved, it is better not to use scheduled tasks.** Everything else works without them.
+The same had happened with version 1.1.1. Malware uses scheduled tasks too, and Fotarka is not signed, so Defender can't know that this one is wanted. **Since version 1.18.0, Fotarka therefore doesn't use scheduled tasks any more.** Tasks can still be saved and started by hand. If you have an older version, don't use its scheduled tasks.
 
 ## What was not tested
 

@@ -35,6 +35,7 @@ w.archive()
 check("Lightroom: a damaged original stays", moved == [q("good.png")] and "damaged" in w.result[q("cut.png")], (moved, w.result))
 
 # -- planned work that is gone
+jobs.SCHEDULE = True  # it is switched off, but must still work when it comes back
 job = dict(jobs.new("check"), folders=[p])
 real = jobs.schtasks
 jobs.schtasks = lambda *a: ""
@@ -73,6 +74,57 @@ asked.clear(), s.after(1, b.invoke), wait(lambda: asked, 5)
 check("an error is shown in the window where it happened", asked and "division" in asked[0], asked)
 s.destroy()
 jobs.schtasks = real
+
+# -- scheduling is switched off: nothing is made in Windows, and what older versions made is removed there
+import types
+windows = {}
+
+
+def tasks(args, **_):
+    name = args[args.index("/TN") + 1]
+    if "/Create" in args:
+        windows[name] = open(args[args.index("/XML") + 1], encoding="utf-16").read()
+    elif name not in windows:
+        return types.SimpleNamespace(returncode=1, stdout="", stderr="ERROR: not found")
+    elif "/Delete" in args:
+        del windows[name]
+    return types.SimpleNamespace(returncode=0, stdout=windows.get(name, ""), stderr="")
+
+
+real, jobs.subprocess = jobs.subprocess, types.SimpleNamespace(run=tasks, SubprocessError=jobs.subprocess.SubprocessError)
+mine, other, arw, gone = (dict(jobs.new("check"), id=k, folders=[p]) for k in ("mine", "other", "arw", "gone"))
+arw["home"] = "ARW Packer"
+jobs.schedule(mine)
+jobs.command = lambda: (q("another & version.exe"), "")
+jobs.schedule(other)
+jobs.command = command
+windows[f"{jobs.OLD_GROUP}\\arw"] = "<Task/>"
+jobs.save([mine, other, arw, gone])
+jobs.SCHEDULE = False
+jobs.take_over()
+names = lambda: sorted(n.split("\\")[-1] for n in windows)
+check("tasks of ARW Packer are left alone", names() == ["arw", "mine", "other"], names())
+check("only the task that starts this copy is removed in Windows", [j["id"] for j in jobs.switch_off()] == ["mine"] and names() == ["arw", "other"], names())
+check("all of them stay in the list", [j["id"] for j in jobs.load()] == ["mine", "other", "arw", "gone"], jobs.load())
+check("and this is said only once", jobs.switch_off() == [])
+s = tools.Schedule(root, app.set)
+check("the window has no times", s.title() == "Saved tasks" and s.tree.item("mine", "text") == jobs.KINDS["check"], s.tree.item("mine", "text"))
+e = tools.Edit(s, dict(jobs.new("pack"), id="fresh", folders=[p]), True)
+asked.clear(), e.apply()
+check("a new task is only saved", not asked and "fresh" in [j["id"] for j in jobs.load()] and names() == ["arw", "other"], (asked, names()))
+started = []
+real_popen, tools.subprocess.Popen = tools.subprocess.Popen, lambda a, **_: started.append(a)
+s.tree.selection_set("mine"), asked.clear(), s.now()
+tools.subprocess.Popen = real_popen
+check("Run now starts it", len(started) == 1 and started[0].endswith("--job mine") and "has started" in asked[0], (started, asked))
+for n in ("arw", "other"):
+    s.show(), s.tree.selection_set(n)
+    answers[:] = [True]
+    s.remove()
+check("Remove also removes tasks of other copies in Windows", not windows and sorted(j["id"] for j in jobs.load()) == ["fresh", "gone", "mine"], (names(), jobs.load()))
+s.destroy()
+jobs.subprocess = real
+jobs.save([])
 
 # -- a pause in a large picture
 def used(r):

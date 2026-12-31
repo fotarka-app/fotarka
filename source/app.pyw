@@ -2,14 +2,14 @@
 import ctypes, glob, json, os, queue, re, subprocess, sys, tempfile, threading, time, tkinter as tk, traceback
 from tkinter import filedialog, messagebox, ttk
 from PIL import Image, ImageTk
-import access, backup, dnd, first, folders, jobs, options, pictures, plugin, search, sizes, small, style, survey, tools, versions, watch
+import access, backup, dnd, first, folders, jobs, options, pictures, plugin, progress, search, sizes, small, style, survey, tools, versions, watch
 
 HERE = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
 EXE = os.path.join(HERE, "fka.exe")
 DRAGGER = os.path.join(HERE, "fotarka-drag.exe")
 OPENER = os.path.join(HERE, "fotarka-open.exe")
 HIDE = subprocess.CREATE_NO_WINDOW
-TITLE = "Fotarka 1.17.3"
+TITLE = "Fotarka 1.18.0"
 PHOTOS = (*options.RAWS, *options.KINDS["take_jpeg"], *options.KINDS["take_other"])
 VIDEOS = options.KINDS["take_video"]
 DOWNLOADS = "https://github.com/fotarka-app/fotarka/releases/latest"
@@ -111,7 +111,7 @@ def inside(path, folder):
 class App:
     def __init__(self, root, hidden=False):
         """`hidden`: only small windows are shown, until someone asks for the list."""
-        self.hidden, self.small, self.zoom, self.following = hidden, None, False, False
+        self.hidden, self.small, self.zoom, self.following, self.speed = hidden, None, False, False, progress.Speed()
         self.root, self.proc, self.closing = root, None, False
         self.tops, self.places = {}, set()  # imported folders by their name in the output, and all output paths
         self.items = {}   # path -> (row, path inside the output folder, size)
@@ -152,7 +152,7 @@ class App:
                              ("What isn't packed yet...", self.overview),
                              ("Estimate the savings...", self.estimate), ("Statistics...", lambda: tools.Statistics(root)), ("Test with your own photos...", self.trial), None,
                              ("Repair damaged .fka files", lambda: self.begin("repair")), ("Add repair data to older files", lambda: self.begin("protect")), ("Rename .arwz files to .fka...", self.rename), None,
-                             ("Schedule and watched folders...", lambda: tools.Schedule(root, self.set)), ("Lightroom plug-in...", lambda: tools.Lightroom(root, HERE, jobs.command()[0])), None,
+                             ("Schedule and watched folders..." if jobs.SCHEDULE else "Saved tasks...", lambda: tools.Schedule(root, self.set)), ("Lightroom plug-in...", lambda: tools.Lightroom(root, HERE, jobs.command()[0])), None,
                              ("First setup...", self.first_setup), ("Tip: the right-click menu...", lambda: first.Tip(root, HERE)), ("Versions and Windows...", lambda: versions.Versions(root, HERE, self.set, self.options_changed)),
                              ("Look for a new version...", self.new_version)):
             menu.add_separator() if item is None else menu.add_command(label=item[0], command=item[1])
@@ -241,6 +241,7 @@ class App:
         self.only_box = ttk.Checkbutton(bottom, text="Show only problems", variable=self.only, onvalue="1", offvalue="0", command=self.filter, state="disabled")
         self.only_box.pack(side="right", pady=(4, 0), padx=(12, 0))
         line = ttk.Label(bottom, textvariable=self.status)
+        progress.turn(line, lambda: not self.paused and bool(self.proc or self.adding or self.finding or self.following))
         line.live = True  # screen readers say what changes here
         line.pack(anchor="w", pady=(4, 0))
         self.options_changed()
@@ -963,6 +964,7 @@ class App:
         for p, i in todo.items():
             self.tree.item(i[0], values=(size(i[2]), "", "", "waiting"), tags=())
             self.results.pop(i[0], None)
+        self.speed = progress.Speed()
         self.mode, self.began, self.total = mode, time.time(), sum(i[2] for i in todo.values())
         self.done = self.before = self.after = self.bad = self.good = self.skipped = self.kept = self.by_card = self.copied = 0
         self.cards = []  # what each of several graphics cards did
@@ -1181,8 +1183,9 @@ class App:
 
     def progress(self):
         spent = time.time() - self.began - self.rest
-        text = f"{self.good + self.bad + self.skipped + self.kept} of {self.count} files   elapsed {clock(spent)}"
         done = self.done + sum(self.parts.values())
+        speed = self.speed.text(spent, done)
+        text = f"{self.good + self.bad + self.skipped + self.kept} of {self.count} files   elapsed {clock(spent)}" + (f"   {speed}" if speed else "")
         self.bar.configure(value=done)
         if done:
             text += f"   about {clock(spent * (self.total - done) / done)} left"
@@ -1565,7 +1568,7 @@ class Viewer(tk.Toplevel):
 
 
 def job(ident):
-    """Work that Windows started. A window opens only when something is wrong."""
+    """Work that Windows or "Run now" started. A window opens only when something is wrong."""
     r = jobs.run(EXE, ident)
     if r and r[1] and not os.environ.get("FOTARKA_SETTINGS"):
         root = tk.Tk()
@@ -1573,8 +1576,23 @@ def job(ident):
         root.iconbitmap(default=os.path.join(HERE, "app.ico"))
         root.attributes("-topmost", True)
         more = f"\n... and {len(r[1]) - 6} more" if len(r[1]) > 6 else ""
-        if messagebox.askyesno("Fotarka: scheduled task", f"Result: {r[0]}\n\n" + "\n".join(r[1][:6]) + more + "\n\nOpen the full report?", icon="warning", parent=root):
+        if messagebox.askyesno("Fotarka: result of a task", f"Result: {r[0]}\n\n" + "\n".join(r[1][:6]) + more + "\n\nOpen the full report?", icon="warning", parent=root):
             os.startfile(r[2])
+
+
+def no_schedule(root):
+    """Tells the user that tasks of an older version no longer start by themselves."""
+    box = []
+    threading.Thread(target=lambda: box.append(jobs.switch_off()), daemon=True).start()
+
+    def look():
+        if not box:
+            root.after(500, look)
+        elif box[0]:
+            names = "\n".join(f"{jobs.text(j)}: {', '.join(j['folders'])}" for j in box[0][:5]) + (f"\n... and {len(box[0]) - 5} more" if len(box[0]) > 5 else "")
+            messagebox.showwarning(TITLE, "These tasks no longer start by themselves:\n\n" + names + "\n\nMicrosoft Defender blocks unsigned programs that use scheduled tasks, so this version of Fotarka doesn't use them. "
+                                   "To run a task, open Tools > Saved tasks, select it, and click \"Run now\".", parent=root)
+    root.after(1500, look)
 
 
 def begin(args):
@@ -1624,7 +1642,7 @@ def begin(args):
     elif first.needed():
         root.after(200, app.first_setup)
     else:
-        root.after(300, lambda: (app.unfinished_work(), app.tip_once()))
+        root.after(300, lambda: (app.unfinished_work(), app.tip_once(), no_schedule(root)))
     root.mainloop()
 
 

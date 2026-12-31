@@ -23,6 +23,7 @@ Drop photos, videos or whole folders onto the window and click **Compress**. Eve
 - Files with a problem are counted until the problem is solved. "Show only problems" lists just those files. Point at a result to read the full text.
 - Click a column heading to sort. Right-click a file to see everything you can do with it.
 - You can change "Processor threads" while Fotarka is working.
+- While Fotarka is working, reading or estimating, a small wheel turns next to the text. The speed is what was processed in the last ten seconds, in megabytes (MB) of the original files per second.
 
 **Graphics card.** If you have many RAW photos, or R3D or ProRes videos, [the graphics card](#graphics-card) can do most of the work.
 
@@ -30,7 +31,7 @@ Drop photos, videos or whole folders onto the window and click **Compress**. Eve
 It looks at the structure of the file, not at every pixel. If there is no message, that does not prove that a photo is fine.
 
 **Right-click menu.** In Explorer, right-click photos, videos or folders and choose **Fotarka**. You can compress photos and videos one by one, or put the selected ones in one archive. For a folder, you can compress the photos and videos in it, archive it in one file, or check its `.fka` files. `.fka` files have a similar menu. In Windows 11, you find all of this under "Show more options".
-Only a small window opens, and each right-click opens its own. It shows the time left, how much smaller the files are so far, and roughly how large everything will be in the end.
+Only a small window opens, and each right-click opens its own. It shows the time left, the speed, how much smaller the files are so far, and roughly how large everything will be in the end.
 
 <img src="small-dark.png" width="547" alt="The small window at work">
 
@@ -67,6 +68,10 @@ Some folders are only useful as a whole. A project archive from DaVinci Resolve,
 
 - **Everything is included:** files of any kind, hidden files, subfolders and empty folders, with their names, dates and attributes. Nothing is left out without telling you. If a file can't be read, no archive is made, and Fotarka tells you which file it was.
 - Photos and videos in the folder are compressed with their usual methods, and everything else with a general one. Identical files take up space only once.
+- **You can see how far it is:** each square in the map stands for an equal part of the folder. Orange parts are being packed, blue ones are packed, and green ones have been checked in the finished archive. The line above the map names the file in progress.
+
+  <img src="progress-dark.png" width="760" alt="The window while a folder is being archived">
+
 - **It is checked twice:** every compressed file is restored and compared while the archive is being made, and the finished archive is read back from the disk. The original folder is never changed or deleted.
 - Nothing in the folder may change while the archive is being made. If a file does change, Fotarka stops and tells you. Close Resolve first.
 - To see what is in an archive, double-click it or use **Tools > Open an archive of a folder**. You can restore everything, or only some of the files and folders.
@@ -182,15 +187,17 @@ The backup does not start by itself. One backup is not enough for things you can
 
 ## Scheduled work
 
-**Tools > Schedule and watched folders** checks archives or packs new photos every day, week or month. Watched folders can also be checked every hour.
+In **Tools > Saved tasks**, you can save the folders that you check or pack again and again. To run a task, select it and click **Run now**.
 
-> [!WARNING]
-> Fotarka is not signed yet, and malware creates scheduled tasks too. On one computer, Microsoft Defender quarantined `Fotarka.exe` right after
-> the first task was created (`Behavior:Win32/Persistence.A!ml`). Photos and `.fka` files were not touched, but the program was gone. The same happened again in a [test](testing.md#scheduled-tasks-and-microsoft-defender) on December 31, 2026. This problem has not been solved, so it is better not to use scheduled tasks for now. Everything else works without them.
+> [!IMPORTANT]
+> Since version 1.18.0, tasks no longer start by themselves. Older versions used scheduled tasks in Windows, but malware does that too, and Fotarka is not signed yet.
+> Microsoft Defender therefore quarantined `Fotarka.exe` twice when scheduled tasks were used (`Behavior:Win32/Persistence.A!ml`, see the [test report](testing.md#scheduled-tasks-and-microsoft-defender)). Photos and `.fka` files were not touched.
+> Scheduling may come back when Fotarka is signed.
 
-- You need to be signed in to Windows. On a laptop, scheduled tasks wait until it is plugged in, unless you allow them to run on battery.
-- You only see a message when something is wrong. Every run saves a report in `%APPDATA%\Fotarka\reports`.
-- For watched folders, the packed files can also be copied to a second location. Every copy is read again and compared.
+- After an update, Fotarka removes the scheduled tasks that would start it, and tells you which ones. They stay in the list, so you can still run them yourself.
+- Tasks that start an older version in another folder are not changed. If you remove them from the list, they are removed from Windows too.
+- Tasks run in the background. You only see a message when something is wrong. Every run saves a report in `%APPDATA%\Fotarka\reports`.
+- When you pack new photos, the packed files can also be copied to a second location. Every copy is read again and compared.
 
 ## See what you save
 
@@ -273,7 +280,7 @@ Good to know:
 
 - If a version was added to the PATH for all users, Windows asks for administrator rights to change that.
 - Make this choice in version 1.3.0 or later. If you open an older version while a newer one is installed, it takes over dragging until you sign in again. When it closes, it can also switch off the viewer in the shared options.
-- Scheduled tasks and the Lightroom plug-in keep using the version in which you set them up.
+- The Lightroom plug-in keeps using the version in which you set it up. So do scheduled tasks of versions before 1.18.0.
 - If you remove the version that Windows uses, choose another one there.
 - Later installers update the normal installation, not one that was installed separately. Remove a separate version yourself when you no longer need it.
 - For scripts: `/VERYSILENT` updates the installed version, and `/VERYSILENT /SEPARATE` installs the new one separately.
@@ -295,6 +302,7 @@ For RAW and JPEG photos compared with other programs, see [What it saves](saving
 
 - Fotarka first tries five short parts of a long H.264 or H.265 video. If the video would not get 3% smaller, it is left as it is after a few seconds.
 - **Smallest files for H.264 and H.265 videos** (Options > Compressing) uses the method of versions before 1.4. The files are 0.1 to 0.3% smaller, but packing takes about 1.4 times as long.
+- H.264 and H.265 videos in MXF files, such as those from Sony XAVC cameras, are packed since version 1.18.0. Earlier versions left them as they are, but versions since 1.4 can open the packed files.
 - Versions before 1.4 can't open H.264 and H.265 videos that were packed with the current, faster method. They say that a newer version is needed. Photos and other videos are not affected.
 - **Smallest files for JPEG photos** (Options > Compressing) makes JPEG photos another 5 to 7% smaller. Packing takes about 10 times as long, and opening them is slow too: about one second per MB. Use it for photos that you want to keep but rarely look at.
 - Versions before 1.5 can't open packed ProRes RAW videos, and they say so. Versions before 1.6 can't open files that use the methods introduced in 1.6:
@@ -362,7 +370,7 @@ For RAW and JPEG photos compared with other programs, see [What it saves](saving
 | What | Where |
 |---|---|
 | Options | `%APPDATA%\Fotarka\settings.txt` |
-| Reports of scheduled tasks | `%APPDATA%\Fotarka\reports` |
+| Reports of saved tasks | `%APPDATA%\Fotarka\reports` |
 | Error log of the program window | `%APPDATA%\Fotarka\errors.txt` |
 | Photos you opened | `%TEMP%\Fotarka View` |
 | Files restored for other programs | `Fotarka cache` next to the packed files, or the location you chose |
@@ -373,5 +381,5 @@ Before version 1.0, Fotarka was called ARW Packer (v0.1 to v0.13).
 
 - Files that end in `.arwz` still work as before. **Tools > Rename .arwz files to .fka** gives them the new ending if you like. Only the name changes.
 - ARW Packer v0.13 can open new files if you rename them from `.fka` to `.arwz`. So can v0.11 and v0.12, if the files were packed without repair data. This does not apply to files that use a newer method.
-- The first time you start Fotarka, it takes over the options, statistics and scheduled tasks. ARW Packer itself stays installed until you remove it.
+- The first time you start Fotarka, it takes over the options, statistics and the list of tasks. Scheduled tasks of ARW Packer keep starting ARW Packer. ARW Packer itself stays installed until you remove it.
 - An existing `ARWZ cache` folder stays in use, because the Lightroom catalog refers to the photos in it.

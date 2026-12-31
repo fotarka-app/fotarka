@@ -2,7 +2,7 @@
 import bisect, math, os, struct, subprocess, tempfile, threading, time, tkinter as tk
 from tkinter import ttk
 from PIL import Image, ImageDraw, ImageTk
-import style
+import progress, style
 
 GROUND, PANEL, TEXT, SOFT = "#16181c", "#0e0f12", "#ffffff", "#b4b9c2"
 BYTES, WAVELET = 9, 10
@@ -188,6 +188,7 @@ class Watch(tk.Toplevel):
         self.parts_head = label(side, "Size left of each part, in %", 12, TEXT, "bold")
         self.parts = tk.Canvas(side, width=300, height=64, background=PANEL, highlightthickness=0)
         self.screen = tk.Label(self, background=GROUND, foreground=SOFT, font=("Segoe UI", 12))
+        progress.turn(self.screen, lambda: not self.rec and self.screen["text"].endswith("..."))
         self.screen.pack(fill="both", expand=True, padx=(12, 10), pady=(4, 8))
         self.screen.bind("<Motion>", lambda e: self.point((e.x, e.y)))
         self.screen.bind("<Leave>", lambda e: self.point(None))

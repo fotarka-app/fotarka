@@ -2,7 +2,7 @@
 import collections, os, queue, shutil, subprocess, tempfile, time, tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 from PIL import ImageTk
-import backup, catalogue, dnd, options, pictures, sizes, small, style, tools
+import backup, catalogue, dnd, options, pictures, progress, sizes, small, style, tools
 from survey import HIDE, Stopped, Worker
 
 size = style.size
@@ -61,11 +61,14 @@ def write(paths):
 
 class Work(Worker):
     """Both windows: a bar, a line of text, and one run of fka.exe."""
+    kind = "finished"
+
     def foot(self, *buttons):
         self.bar = ttk.Progressbar(self.body)
         self.bar.pack(fill="x", pady=(8, 2))
         self.status = tk.StringVar(self)
         l = ttk.Label(self.body, textvariable=self.status, justify="left", wraplength=700)
+        progress.turn(l, lambda: self.busy)
         l.live = True
         l.pack(anchor="w", fill="x")
         l.bind("<Configure>", lambda e: l.configure(wraplength=max(200, e.width - 4)))
@@ -100,6 +103,12 @@ class Work(Worker):
         for e in self.engine(mode, "--threads", str(options.count(self.values["threads"])), *(["--low"] if self.values["pack_low"] == "1" else []), "--skip", *args, files=[(path, os.path.basename(path))]):
             if e[0] == "part":
                 self.say("part", *map(int, e[2:5]))
+            elif e[0] == "file" or e[0] == "packed":
+                self.say("file", *e[:2])
+            elif e[0] == "twice" or e[0] == "check":
+                self.say(e[0], int(e[1]), int(e[2]))
+            elif e[0] == "repair" and len(e) == 1:
+                self.say("repair")
             elif e[0] in ("ok", "skip", "fail", "mend"):
                 last = e
         return last
@@ -108,6 +117,19 @@ class Work(Worker):
         self.bar.configure(value=n)
         whole = float(self.bar["maximum"])
         self.status.set(f"{self.doing}: {min(99, int(100 * n / whole))}%" if whole > 1 and n else f"{self.doing}...")  # some files say nothing until they are done
+
+    def on_file(self, what, path):
+        """A file in an archive that is being made is begun ("file"), or packed."""
+
+    def on_twice(self, k, n):
+        self.status.set(f"Looking for identical files: {k} of {n}")
+
+    def on_repair(self):
+        self.status.set("Everything is packed. Adding repair data...")
+
+    def on_check(self, n, whole):
+        self.bar.configure(value=float(self.bar["maximum"]) * n / whole)
+        self.status.set(f"Checking the {self.kind} archive: {min(99, 100 * n // whole)}%")
 
     def on_stopped(self):
         self.working(False)
@@ -158,7 +180,7 @@ class Make(Work):
         ttk.Checkbutton(self.body, text="When done, offer to move the originals to the Recycle Bin (everything is compared first)", variable=self.free, onvalue="1", offvalue="0").pack(anchor="w", pady=(6, 0))
         self.foot(("Make the archive", self.start), ("Show in Explorer", self.show), ("Free up space...", self.free_up))
         self.keys[0].configure(style="Main.TButton")
-        self.facts = small.Facts(self.body)
+        self.facts, self.map, self.checking = small.Facts(self.body), progress.Folder(self.body), None
         self.bind("<Return>", lambda e: e.widget.winfo_class() not in ("TButton", "TCheckbutton") and self.start())
         for b in self.keys[1:]:
             b.configure(state="disabled")
@@ -350,26 +372,35 @@ class Make(Work):
 
     def work(self, top, out, convert):
         files = whole = single = 0
+        all, last = [], time.time()
         for folder, _, names in os.walk(long(top)):
+            if time.time() - last > .3:
+                last = time.time()
+                self.say("found", files, whole)
             for f in names:
                 if self.halt.is_set():
                     raise Stopped
                 try:
                     n = origin(os.path.join(folder, f)) if convert is not False else None
-                    whole, files, single = whole + (os.path.getsize(os.path.join(folder, f)) if n is None else n), files + 1, single + (n is not None)
+                    all.append((os.path.join(folder, f), os.path.getsize(os.path.join(folder, f)) if n is None else n))
+                    whole, files, single = whole + all[-1][1], files + 1, single + (n is not None)
                 except OSError:
                     pass  # fka.exe says what is wrong with it
         if single and convert is None:
             return "ask", single
-        self.say("whole", files, whole)
+        self.say("whole", files, whole, top, all)
         self.began, self.files, self.whole = time.time(), files, whole
         e = self.run("archive", top, *(["--convert"] if convert else []), *options.pack_choices(self.values), *(["-o", out] if out else []))
         if e[0] == "ok":
             catalogue.note(self.exe, e[5])
         return e
 
-    def on_whole(self, files, whole):
+    def on_found(self, files, whole):
+        self.status.set(f"Looking at what is in the folder: {files} file(s), {size(whole)} so far...")
+
+    def on_whole(self, files, whole, top="", all=()):
         self.doing = f"{files} file(s), {size(whole)}"
+        self.map.begin(top, all)
         self.bar.configure(maximum=max(1, whole))
         self.status.set(self.doing)
 
@@ -381,18 +412,47 @@ class Make(Work):
             self.status.set(f"{self.comparing}: {percent}%")
             return
         self.title(f"{percent}% {self.called}")
-        self.facts.show(str(self.files), time.time() - self.began, min(n, self.whole), self.whole, read, made)
-        self.status.set(f"Working: {percent}%" if n < self.whole else "Everything is packed. Checking the finished archive...")
+        self.facts.show(f"{len(self.map.ended)} of {self.files}", time.time() - self.began, min(n, self.whole), self.whole, read, made)
+        self.map.part = n
+        if n or self.map.active:  # before that, it looks for identical files
+            self.status.set(f"Working: {percent}%" if n < self.whole else "Everything is packed. Finishing the archive...")
+
+    def on_file(self, what, path):
+        self.map.told(what, path)
+
+    def on_repair(self):
+        super().on_repair()
+        self.map.check(0)
+
+    def on_check(self, n, whole):
+        super().on_check(n, whole)
+        self.checking = self.checking or time.time()
+        self.title(f"Checking: {min(99, 100 * n // whole)}% {self.called}")
+        spent = time.time() - self.checking
+        self.facts.values["Files"].set(f"{self.files} of {self.files}")
+        self.facts.values["Elapsed"].set(small.clock(time.time() - self.began))
+        self.facts.values["Time left"].set(f"about {small.clock(spent * (whole - n) / n)}" if n and spent > 2 else "...")
+        self.facts.values["Speed"].set(self.facts.speed.text(spent, n) or "...")
+        self.map.check(n / whole)
+
+    def poll(self):
+        super().poll()
+        if self.winfo_exists() and self.busy and not self.comparing and self.map.winfo_ismapped():
+            self.map.draw()
 
     def working(self, on):
         super().working(on)
         if on and not self.comparing:
+            self.checking = None
+            self.map.begin("", [])
+            self.map.pack(fill="x", before=self.stopper.master, pady=(4, 0))
             self.facts.pack(fill="x", before=self.stopper.master, pady=(4, 0))
         elif on:
             pass
         else:
             self.title(self.called)
             self.facts.pack_forget()
+            self.map.pack_forget()
         self.after_idle(self.fit)
         if not on and not self.made:
             for b in self.keys[1:]:
@@ -516,11 +576,12 @@ class Join(Make):
         self.begin(self.work, out)
 
     def work(self, out):
-        whole = 0
+        whole, all = 0, []
         for p in self.paths:
             n = origin(p)
-            whole += n if n is not None else os.path.getsize(p) if os.path.exists(p) else 0
-        self.say("whole", len(self.paths), whole)
+            all.append((p, n if n is not None else os.path.getsize(p) if os.path.exists(p) else 0))
+            whole += all[-1][1]
+        self.say("whole", len(self.paths), whole, "", all)
         self.began, self.files, self.whole = time.time(), len(self.paths), whole
         name = write(self.paths)
         try:
@@ -1153,7 +1214,7 @@ class Contents(Work):
     def change(self, mode, doing, names, option, more):
         self.reader.stop()
         self.ready(doing)
-        self.changing, self.began, self.whole = mode, time.time(), 1
+        self.changing, self.began, self.whole, self.now, self.kind = mode, time.time(), 1, {}, "changed"
         self.facts.pack(fill="x", pady=(4, 0), after=self.bar)
         self.begin(self.changed, mode, names, option, more)
 
@@ -1190,8 +1251,15 @@ class Contents(Work):
             super().on_part(n)
             return
         self.bar.configure(value=n)
-        self.facts.show(f"{self.count} new" if self.count else "-", time.time() - self.began, min(n, self.whole), self.whole)
-        self.status.set(f"{self.doing}: {min(99, 100 * n // self.whole)}%" if n < self.whole * .995 else "Everything is written. Checking the changed archive...")
+        self.facts.show(f"{self.count} new" if self.count else "-", time.time() - self.began, min(n, self.whole), self.whole, moved=made)
+        self.status.set(f"{self.doing}: {min(99, 100 * n // self.whole)}%" + (f"   {next(iter(self.now))}" if self.now else "") if n < self.whole * .995 else "Everything is written. Finishing the changed archive...")
+
+    def on_file(self, what, path):
+        """What is being added."""
+        if what == "file":
+            self.now[os.path.basename(path)] = True
+        else:
+            self.now.pop(os.path.basename(path), None)
 
     def working(self, on):
         super().working(on)

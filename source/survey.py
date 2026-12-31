@@ -1,7 +1,7 @@
 """Two windows of the Tools menu: a test with the user's own photos, and what in a folder is not packed yet."""
 import collections, hashlib, os, shutil, subprocess, tempfile, threading, time, tkinter as tk
 from tkinter import filedialog, messagebox, ttk
-import jobs, options, style
+import jobs, options, progress, style
 from tools import HISTORY, Estimate, Tip, Window, clock, lines
 
 HIDE = subprocess.CREATE_NO_WINDOW
@@ -144,6 +144,7 @@ class Trial(Worker):
         self.bar.pack(fill="x", pady=(6, 2))
         self.status = tk.StringVar(self, "Choose a folder with photos or videos from your camera.")
         l = ttk.Label(self.body, textvariable=self.status, justify="left", wraplength=900)
+        progress.turn(l, lambda: self.busy)
         l.live = True
         l.pack(anchor="w")
         r = self.row()
@@ -344,6 +345,7 @@ class Overview(Worker):
         self.tip = Tip(self.tree, lambda row, column: self.tree.item(row, "text") if column == "#0" and not self.tip.fits(row, column, 40) else "")
         self.status = tk.StringVar(self, "Choose a folder, for example the one with all your photos.")
         l = ttk.Label(self.body, textvariable=self.status, justify="left", wraplength=920)
+        progress.turn(l, lambda: self.busy)
         l.live = True
         l.pack(anchor="w")
         r = self.row()

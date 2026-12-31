@@ -13,6 +13,10 @@ line = lambda: (app.place_line["text"], str(app.place_line["style"]))
 real_choose = app_module.filedialog.askdirectory
 
 
+def begun():  # "place" is only the look at the folder in the background; an answer about the last one can come late
+    return [e for e in seen if e[0] != "place"]
+
+
 def work(word, choice=None, answer=False):
     CHOICE["value"], ANSWER["value"] = choice, answer
     offered.clear(), press(word)
@@ -75,11 +79,11 @@ wait(lambda: "can't be reached" in line()[0], 5)
 check("the window says that the folder can't be reached", "can't be reached" in line()[0] and line()[1] == "Warn.TLabel", line())
 work("Compress")
 check("Compress asks before the work", len(asked) == 1 and gone in asked[0] and "Nothing has been done" in asked[0] and offered == [["Choose another folder...", "Save next to each file"]], (asked, offered))
-check("Cancel does nothing", not seen and all(state(p) == "" for p in app.items) and app.folder.get() == gone and not os.path.exists(one + ".fka"), seen)
+check("Cancel does nothing", not begun() and all(state(p) == "" for p in app.items) and app.folder.get() == gone and not os.path.exists(one + ".fka"), seen)
 check("and all buttons work again", str(button("Compress")["state"]) == "normal" and str(app.stop_button["state"]) == "disabled")
 app_module.filedialog.askdirectory = lambda **k: ""
 work("Compress", 0)
-check("no other folder chosen: nothing is done", not seen and app.folder.get() == gone, seen)
+check("no other folder chosen: nothing is done", not begun() and app.folder.get() == gone, seen)
 other = q("Other")
 os.makedirs(other)
 app_module.filedialog.askdirectory = lambda **k: other
@@ -101,29 +105,29 @@ app.folder.set(new)
 wait(lambda: "isn't there yet" in line()[0], 5)
 check("a folder that isn't there yet is said", "doesn't exist yet" in line()[0], line())
 work("Compress")
-check("No doesn't make it", len(asked) == 1 and new in asked[0] and not os.path.exists(q("New")) and not seen, (asked, seen))
+check("No doesn't make it", len(asked) == 1 and new in asked[0] and not os.path.exists(q("New")) and not begun(), (asked, seen))
 work("Compress", answer=True)
 check("Yes makes it, and the work goes on", os.path.exists(os.path.join(new, "Photos", "a0.jpg.fka")), app.status.get())
 wait(lambda: line()[1] == "Grey.TLabel", 5)
 check("then the line is quiet", line()[1] == "Grey.TLabel" and "this folder" in line()[0], line())
 work("Compress")
-check("a folder that is there needs no question", not asked and seen, asked)
+check("a folder that is there needs no question", not asked and begun(), asked)
 
 # -- a folder that can't be written in, and a file
 subprocess.run(["icacls", other, "/deny", f"{os.environ['USERNAME']}:(WD,AD)"], capture_output=True, check=True)
 app.folder.set(other)
 work("Compress")
 subprocess.run(["icacls", other, "/remove:d", os.environ["USERNAME"]], capture_output=True, check=True)
-check("no permission is said before the work", len(asked) == 1 and "ermission" in asked[0] and not seen, (asked, seen))
+check("no permission is said before the work", len(asked) == 1 and "ermission" in asked[0] and not begun(), (asked, seen))
 app.folder.set(one)
 work("Compress")
-check("so is a file", len(asked) == 1 and "not a folder" in asked[0] and not seen, asked)
+check("so is a file", len(asked) == 1 and "not a folder" in asked[0] and not begun(), asked)
 
 # -- restoring
 app.clear(), app.add([one + ".fka"]), wait(lambda: not app.adding)
 app.folder.set(gone)
 work("Restore")
-check("Restore asks too", len(asked) == 1 and gone in asked[0] and not seen, (asked, seen))
+check("Restore asks too", len(asked) == 1 and gone in asked[0] and not begun(), (asked, seen))
 back = q("Back")
 work_folder = app.folder.set(back)
 work("Restore", answer=True)
@@ -138,7 +142,7 @@ check("the window doesn't wait for a slow server", app.finding and not app.proc 
 late = q("late.jpg")
 shutil.copy(one, late)
 app.add([late]), app.begin("pack")
-wait(lambda: seen and not app.finding and not app.proc)
+wait(lambda: begun() and not app.finding and not app.proc)
 check("then the work is done, once, with what was added meanwhile", len([e for e in seen if e[0] == "start"]) == 1 and late in worked() and not asked, (seen, asked))
 app_module.look_at = slow
 app.folder.set("")

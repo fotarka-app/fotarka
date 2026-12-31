@@ -2,7 +2,7 @@
 It works in one direction, from this computer to the backup, and never deletes or overwrites a file: one that has to go is moved aside."""
 import collections, ctypes, datetime, hashlib, json, os, re, shutil, threading, time, tkinter as tk, uuid
 from tkinter import filedialog, messagebox, ttk
-import jobs, options, style
+import jobs, options, progress, style
 from tools import Tip, Window, clock
 
 FILE = os.path.join(options.FOLDER, "backups.json")
@@ -455,7 +455,7 @@ class Work(threading.Thread):
 
 class Meter:
     def __init__(self, say, word, total):
-        self.say, self.word, self.total, self.done, self.began, self.last, self.name, self.lock = say, word, total, 0, time.time(), 0, "", threading.Lock()
+        self.say, self.word, self.total, self.done, self.began, self.last, self.name, self.lock, self.speed = say, word, total, 0, time.time(), 0, "", threading.Lock(), progress.Speed()
 
     def add(self, n):
         with self.lock:
@@ -465,7 +465,8 @@ class Meter:
             self.last = time.time()
         spent = self.last - self.began
         left = f", about {clock(spent * (self.total - self.done) / self.done)} left" if spent > 2 and self.done < self.total else ""
-        self.say("part", self.done, self.total, f"{self.word}: {size(self.done)} of {size(self.total)}{left}" + (f"   {self.name}" if self.name else ""))
+        speed = self.speed.text(spent, self.done)
+        self.say("part", self.done, self.total, f"{self.word}: {size(self.done)} of {size(self.total)}{speed and ', ' + speed}{left}" + (f"   {self.name}" if self.name else ""))
 
 
 # -- the window
@@ -518,6 +519,7 @@ class Backups(Window):
         self.line = ttk.Label(self.body, textvariable=self.status, wraplength=940, justify="left")
         self.line.live = True
         self.line.pack(anchor="w")
+        progress.turn(self.line, lambda: self.work)
         self.show()
         self.poll()
 

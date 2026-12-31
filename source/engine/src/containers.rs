@@ -1,4 +1,4 @@
-//! Finds the frames in video files that are no MOV or MP4: RED R3D, AVI, Y4M, SER, MKV, transport streams, plain H.264 and H.265, and Apple ProRes in MXF or MKV.
+//! Finds the frames in video files that are no MOV or MP4: RED R3D, AVI, Y4M, SER, MKV, transport streams, plain H.264 and H.265, and H.264, H.265 or Apple ProRes in MXF.
 use crate::{flat, red, video::{number, Index, Setup}};
 use std::io::{Read, Seek, SeekFrom};
 
@@ -18,8 +18,8 @@ pub fn index(from: &mut (impl Read + Seek), size: u64) -> Option<Index> {
         b"YUV4" => y4m(from, size),
         b"LUCA" => ser(from, size),
         b"\x1A\x45\xDF\xA3" => mkv(from, size).or_else(|| prores(from, size)),
-        b"\x06\x0E\x2B\x34" => prores(from, size),
-        [0, 0, 1, _] | [0, 0, 0, 1] => plain(from, size),
+        b"\x06\x0E\x2B\x34" => mxf(from, size).or_else(|| prores(from, size)),
+        [0, 0, 1, _] | [0, 0, 0, 1] => plain(from, 0, size),
         _ => packets(from, size),
     }
 }
@@ -175,7 +175,7 @@ fn mkv(from: &mut (impl Read + Seek), size: u64) -> Option<Index> {
         let start = at + (a + b) as u64;
         // Segment, Cluster, Tracks and BlockGroup: go inside.
         if [0x18538067, 0x1F43B675, 0x1654AE6B, 0xA0].contains(&id) { at = start; continue }
-        if n > size - start { break }
+        if n > size.saturating_sub(start) { break }
         if id == 0xAE && track.is_none() && n < 1 << 20 {
             let d = read(from, start, n as usize)?;
             let (mut k, mut who, mut hevc, mut setup, mut wide) = (0, 0, None, None, 0);
@@ -208,14 +208,46 @@ fn mkv(from: &mut (impl Read + Seek), size: u64) -> Option<Index> {
     (!frames.is_empty()).then_some(Index { codec: if hevc { *b"HEVC" } else { *b"H264" }, across: wide.div_ceil(4).max(1), frames, planes: Vec::new(), setup })
 }
 
+/// H.264 or H.265 in the files of professional cameras, such as Sony XAVC. Everything in there has a name of 16 bytes and a length.
+/// Most often every picture is a part of its own. Some programs put the whole video in one part.
+fn mxf(from: &mut (impl Read + Seek), size: u64) -> Option<Index> {
+    let (mut at, mut frames, mut track) = (0u64, Vec::new(), None::<[u8; 4]>);
+    let mut buffer = (0u64, Vec::new());
+    while at + 17 <= size && frames.len() < 1 << 24 {
+        if at < buffer.0 || at + 32 > buffer.0 + buffer.1.len() as u64 { let n = (size - at).min(1 << 16); buffer = (at, read(from, at, n as usize)?) }
+        let h = &buffer.1[(at - buffer.0) as usize..];
+        if h.len() < 17 || h[..4] != [6, 14, 43, 52] { break }
+        let (n, a) = if h[16] < 128 { (h[16] as u64, 1) } else { let k = (h[16] & 127) as usize; if k == 0 || k > 8 || h.len() < 17 + k { break } (number(h, 17, k)?, 1 + k) };
+        let start = at + 16 + a as u64;
+        if n > size.saturating_sub(start) { break }
+        // A picture of a video. The last four bytes tell which video, if there are several.
+        if h[4..7] == [1, 2, 1] && h[8..13] == [13, 1, 3, 1, 0x15] && n > 4 {
+            let who: [u8; 4] = h[12..16].try_into().ok()?;
+            if track.is_none() {
+                let d = read(from, start, 4)?;
+                if d[..3] != [0, 0, 1] && d[..] != [0, 0, 0, 1] { return None } // another kind of video
+                track = Some(who);
+            }
+            if track == Some(who) { frames.push((start, n)) }
+        }
+        at = start + n;
+    }
+    let first = *frames.first()?;
+    if frames.iter().any(|f| f.1 >= 1 << 28) || frames.len() == 1 { return if frames.len() == 1 { plain(from, first.0, first.0 + first.1) } else { None } }
+    // What kind it is, and its descriptions, are at the start of the first picture.
+    let mut all = plain(from, first.0, first.0 + first.1)?;
+    all.frames = frames.into_iter().map(|f| (f.0, f.1 as u32)).collect();
+    Some(all)
+}
+
 /// Only the parts of one picture after another, with markers. It is cut in front of the descriptions and pictures.
-fn plain(from: &mut (impl Read + Seek), size: u64) -> Option<Index> {
+fn plain(from: &mut (impl Read + Seek), begin: u64, size: u64) -> Option<Index> {
     const PART: usize = 8 << 20;
-    let start = read(from, 0, size.min(1 << 16) as usize)?;
+    let start = read(from, begin, (size - begin).min(1 << 16) as usize)?;
     // The first description tells what it is. Notes may come before it; other videos use the highest bit.
     let mut kinds = start.windows(5).filter(|w| w[..3] == [0, 0, 1]).map(|w| (w[3], w[4])).take_while(|w| w.0 < 128);
     let hevc = kinds.find_map(|w| if [0x40, 0x42].contains(&w.0) && w.1 == 1 { Some(true) } else if w.0 & 31 == 7 && w.0 > 32 { Some(false) } else { None })?;
-    let (mut at, mut frames, mut last) = (0u64, Vec::new(), 0u64);
+    let (mut at, mut frames, mut last) = (begin, Vec::new(), begin);
     while at < size {
         let d = read(from, at, PART.min((size - at) as usize))?;
         for k in 0..d.len().saturating_sub(5) {

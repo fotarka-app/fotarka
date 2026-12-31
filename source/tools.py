@@ -1,8 +1,8 @@
-"""The windows of the Tools menu: free up space, cache, statistics, estimate, schedule and Lightroom."""
+"""The windows of the Tools menu: free up space, cache, statistics, estimate, saved tasks and Lightroom."""
 import collections, ctypes, datetime, os, shutil, struct, subprocess, tempfile, threading, time, tkinter as tk
 from ctypes import wintypes as w
 from tkinter import filedialog, font, messagebox, ttk
-import jobs, options, style
+import jobs, options, progress, style
 
 HIDE = subprocess.CREATE_NO_WINDOW
 HISTORY = os.path.join(options.FOLDER, "history.tsv")
@@ -105,6 +105,7 @@ class Window(tk.Toplevel):
             self.transient(root)
         self.body = ttk.Frame(self, padding=12)
         self.body.pack(fill="both", expand=True)
+        self.waits = 0  # work of self.later that isn't done
         style.near(self, root)
 
     def note(self, text, **how):
@@ -139,6 +140,7 @@ class Window(tk.Toplevel):
     def later(self, work, then):
         """Works in the background, then calls `then` with the result in this window."""
         box, wrong = [], []
+        self.waits += 1
 
         def run():
             try:
@@ -153,6 +155,8 @@ class Window(tk.Toplevel):
         def look():
             if not self.winfo_exists():
                 return
+            if box or wrong:
+                self.waits -= 1
             if box:
                 then(box[0])
             elif wrong:
@@ -243,6 +247,7 @@ class Cache(Window):
                   "If you drag a packed file again, a deleted copy is restored to the same place.")
         self.tree = self.table(self.body, (("Files", 70), ("Size", 100), ("Changed", 90)), ("Folder", 500))
         self.total = ttk.Label(self.body)
+        progress.turn(self.total, lambda: self.waits)
         self.total.pack(anchor="w")
         r = self.row()
         self.delete = ttk.Button(r, text="Delete the selected copies", command=self.remove)
@@ -376,6 +381,7 @@ class Statistics(Window):
         self.big = ttk.Label(self.body, font=("Segoe UI", 22))
         self.big.pack(anchor="w")
         self.small = ttk.Label(self.body, style="Grey.TLabel")
+        progress.turn(self.small, lambda: self.waits)
         self.small.pack(anchor="w", pady=(0, 8))
         ttk.Label(self.body, text="Space saved per month").pack(anchor="w")
         self.chart = tk.Canvas(self.body, height=170, background=style.C["field"], highlightthickness=0)
@@ -507,6 +513,8 @@ class Estimate(Window):
         super().__init__(root, "Estimate", "780x440")
         self.head = ttk.Label(self.body, text="Packing a few files of each type to measure the savings...", font=("Segoe UI", 13))
         self.head.pack(anchor="w")
+        self.ended = False
+        progress.turn(self.head, lambda: not self.ended)
         self.tree = self.table(self.body, (("Files", 60), ("Before", 95), ("After", 95), ("Saved", 95), ("Size left", 75), ("Time", 95)), ("File type", 220))
         self.note("This is measured with up to three files per file type and camera. Nothing is saved. Videos differ a lot, so their numbers are only rough estimates. "
                   "Files that are already packed are not included. Packing several files at once is faster than the times shown.")
@@ -545,6 +553,7 @@ class Estimate(Window):
                 else:
                     self.tree.insert("", "end", text=name, values=(n, size(all), "", "not measured", "", ""))
             elif e[0] == "end":
+                self.ended = True
                 n, all, then, time = self.sums
                 self.head.configure(text=f"You would save about {size(all - then)}: {size(all)} becomes {size(then)}, in {clock(time)} at most." if n else "There is nothing new to pack in the list.")
                 return
@@ -559,9 +568,11 @@ class Estimate(Window):
 # -- schedule
 class Schedule(Window):
     def __init__(self, root, values):
-        super().__init__(root, "Schedule and watched folders", "980x470")
+        super().__init__(root, "Schedule and watched folders" if jobs.SCHEDULE else "Saved tasks", "980x470")
         self.values = values
-        self.note("Windows starts these tasks by itself, even when this window is closed, as long as you are signed in. If the computer was off, a task runs as soon as possible afterwards. "
+        self.note("Save checks and folders here that you need again and again, and start them with \"Run now\". They run in the background, and you only see a message when something is wrong. "
+                  "Windows can't start them automatically for now, because Microsoft Defender blocks unsigned programs that use scheduled tasks." if not jobs.SCHEDULE else
+                  "Windows starts these tasks by itself, even when this window is closed, as long as you are signed in. If the computer was off, a task runs as soon as possible afterwards. "
                   "You only see a message when something is wrong. A laptop on battery power waits, unless you allow the task to run on battery.")
         self.tree = self.table(self.body, (("Folders", 320), ("Last time", 290)), ("Task", 330), 8, "browse")
         for c in ("Folders", "Last time"):  # words, not numbers
@@ -570,13 +581,14 @@ class Schedule(Window):
         self.tip = Tip(self.tree, self.tip_text)
         self.tree.bind("<Double-1>", lambda e: self.edit())
         r = self.row()
-        for text, do in (("New integrity check...", lambda: self.edit("check")), ("New watched folder...", lambda: self.edit("pack")), ("Change...", self.edit), ("Run now", self.now),
+        for text, do in (("New integrity check...", lambda: self.edit("check")), ("New watched folder..." if jobs.SCHEDULE else "New folders to compress...", lambda: self.edit("pack")), ("Change...", self.edit), ("Run now", self.now),
                          ("Last report", self.report), ("Remove", self.remove)):
             ttk.Button(r, text=text, command=do).pack(side="left", padx=(0, 6))
         ttk.Button(r, text="Close", command=self.destroy).pack(side="right")
         self.jobs = []
         self.show()
-        self.look_after()
+        if jobs.SCHEDULE:
+            self.look_after()
 
     def look_after(self, wait=300):
         """Is all planned work really there? An antivirus program may take it away some time after it was planned."""
@@ -584,7 +596,7 @@ class Schedule(Window):
 
     def tell(self, bad):
         if bad:
-            messagebox.showwarning("Schedule", "This scheduled task can't run:\n\n" + "\n".join(f"{jobs.text(j)}: {e}" for j, e in bad[:5]), parent=self)
+            messagebox.showwarning(self.title(), "This scheduled task can't run:\n\n" + "\n".join(f"{jobs.text(j)}: {e}" for j, e in bad[:5]), parent=self)
 
     def show(self):
         if not self.winfo_exists():
@@ -606,7 +618,7 @@ class Schedule(Window):
     def chosen(self):
         j = next((j for j in self.jobs if j["id"] in self.tree.selection()), None)
         if not j:
-            messagebox.showinfo("Schedule", "Select a task first.", parent=self)
+            messagebox.showinfo(self.title(), "Select a task first.", parent=self)
         return j
 
     def edit(self, kind=None):
@@ -621,19 +633,19 @@ class Schedule(Window):
                     raise OSError(error)
                 subprocess.Popen(f'"{exe}" {script}--job {j["id"]}')
             except OSError as e:
-                messagebox.showerror("Schedule", f"This can't be started: {e}", parent=self)
+                messagebox.showerror(self.title(), f"This can't be started: {e}", parent=self)
                 return
-            messagebox.showinfo("Schedule", "The task has started and runs in the background. The result will appear here.", parent=self)
+            messagebox.showinfo(self.title(), "The task has started and runs in the background. The result will appear here.", parent=self)
 
     def report(self):
         if j := self.chosen():
             if j.get("report") and os.path.exists(j["report"]):
                 os.startfile(j["report"])
             else:
-                messagebox.showinfo("Schedule", "There is no report yet.", parent=self)
+                messagebox.showinfo(self.title(), "There is no report yet.", parent=self)
 
     def remove(self):
-        if (j := self.chosen()) and messagebox.askyesno("Schedule", f"Remove this?\n\n{jobs.text(j)}", parent=self):
+        if (j := self.chosen()) and messagebox.askyesno(self.title(), f"Remove this?\n\n{jobs.text(j)}", parent=self):
             jobs.unschedule(j)
             with options.alone("jobs"):
                 jobs.save([x for x in jobs.load() if x["id"] != j["id"]])
@@ -649,7 +661,7 @@ class Edit(tk.Toplevel):
         self.transient(parent)
         f = ttk.Frame(self, padding=12)
         f.pack()
-        ttk.Label(f, text="Folders, including everything in them:" if job["kind"] == "check" else "Watch these folders, including everything in them:").pack(anchor="w")
+        ttk.Label(f, text="Folders, including everything in them:" if job["kind"] == "check" or not jobs.SCHEDULE else "Watch these folders, including everything in them:").pack(anchor="w")
         r = ttk.Frame(f)
         r.pack(fill="x", pady=4)
         self.list = tk.Listbox(r, width=70, height=4)
@@ -660,7 +672,8 @@ class Edit(tk.Toplevel):
         ttk.Button(b, text="Add...", command=self.add).pack(fill="x")
         ttk.Button(b, text="Remove", command=lambda: [self.list.delete(i) for i in reversed(self.list.curselection())]).pack(fill="x", pady=4)
         r = ttk.Frame(f)
-        r.pack(anchor="w", pady=6)
+        if jobs.SCHEDULE:
+            r.pack(anchor="w", pady=6)
         self.every, self.time = tk.StringVar(self, jobs.EVERY[job["every"]]), tk.StringVar(self, job["time"])
         self.weekday, self.day = tk.StringVar(self, jobs.DAYS[(int(job["day"]) - 1) % 7]), tk.StringVar(self, job["day"])
         ttk.Combobox(r, textvariable=self.every, values=[v for k, v in jobs.EVERY.items() if k != "hour" or job["kind"] == "pack"], state="readonly", width=12).pack(side="left")
@@ -680,7 +693,8 @@ class Edit(tk.Toplevel):
             self.path(f, "out", "Save the .fka files in (empty = next to each photo):")
             self.path(f, "copy", "Also copy them to, for example, your server (empty = no copy):")
             ttk.Label(f, style="Grey.TLabel", wraplength=520, justify="left", text="The originals stay. Files that are less than two minutes old wait until the next run. Every copy is read again and compared.").pack(anchor="w", pady=(8, 0))
-        self.tick(f, "battery", "Also run when a laptop is on battery power", "Off: Windows waits until it is plugged in again.")
+        if jobs.SCHEDULE:
+            self.tick(f, "battery", "Also run when a laptop is on battery power", "Off: Windows waits until it is plugged in again.")
         r = ttk.Frame(f)
         r.pack(fill="x", pady=(12, 0))
         ttk.Button(r, text="Cancel", command=self.destroy).pack(side="right")
@@ -728,25 +742,28 @@ class Edit(tk.Toplevel):
             j["time"] = datetime.datetime.strptime(j["time"], "%H:%M").strftime("%H:%M")
             j["day"] = jobs.DAYS.index(self.weekday.get()) + 1 if j["every"] == "week" else min(28, max(1, int(self.day.get())))
         except ValueError:
-            messagebox.showwarning("Schedule", "The time must look like 02:00.", parent=self)
+            messagebox.showwarning(self.title(), "The time must look like 02:00.", parent=self)
             return
         if not j["folders"]:
-            messagebox.showwarning("Schedule", "Add a folder first.", parent=self)
+            messagebox.showwarning(self.title(), "Add a folder first.", parent=self)
             return
-        if not jobs.load() and not messagebox.askyesno("Schedule", "Your antivirus program may object to this.\n\nFotarka is not signed yet, and malware creates scheduled tasks too. On one computer, Microsoft Defender "
+        if jobs.SCHEDULE and not jobs.load() and not messagebox.askyesno(self.title(), "Your antivirus program may object to this.\n\nFotarka is not signed yet, and malware creates scheduled tasks too. On one computer, Microsoft Defender "
                                                        "quarantined Fotarka.exe right after this step. Photos and .fka files were not touched, but Fotarka no longer started.\n\nSchedule it anyway?", parent=self, icon="warning", default="no"):
             return
-        error = jobs.schedule(j)
-        if not error and (error := jobs.missing(j)):
+        error = ""
+        if not jobs.SCHEDULE:
+            j["off"] = 1
+        elif not (error := jobs.schedule(j)) and (error := jobs.missing(j)):
             jobs.unschedule(j)
         if error:
-            messagebox.showerror("Schedule", f"Windows can't schedule this: {error}", parent=self)
+            messagebox.showerror(self.title(), f"Windows can't schedule this: {error}", parent=self)
             return
         with options.alone("jobs"):
             jobs.save([x for x in jobs.load() if x["id"] != j["id"]] + [j])
         self.destroy()
         self.parent.show()
-        self.parent.look_after(30000)
+        if jobs.SCHEDULE:
+            self.parent.look_after(30000)
 
 
 # -- Lightroom

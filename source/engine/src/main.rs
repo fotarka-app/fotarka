@@ -11,7 +11,7 @@ use std::time::Instant;
 /// A line for whoever listens. If the window is gone, the work must end properly, not with a crash that leaves half a file.
 macro_rules! say { ($($a:tt)*) => {{ let _ = writeln!(std::io::stdout(), $($a)*); }} }
 
-const HELP: &str = "Fotarka 1.17.3 - packs photos and videos without losing anything
+const HELP: &str = "Fotarka 1.18.0 - packs photos and videos without losing anything
 
   fka pack    [-o folder] photos or folders...   makes photo.arw.fka files
   fka unpack  [-o folder] files or folders...    restores the exact files
@@ -127,22 +127,44 @@ fn is_archive(p: &Path) -> bool {
     fs::File::open(p).and_then(|f| Ok((f.metadata()?.len(), f.take(400).read_to_end(&mut b)?))).is_ok_and(|(n, _)| format::info(&b, n).is_ok_and(|i| i.kind == format::Kind::Archive))
 }
 
+/// For the window: what happened to single files of an archive.
+fn hear() {
+    use archive::News::*;
+    for n in archive::news() { match n { Twice(k, of) => say!("twice\t{k}\t{of}"), Begin(p) => say!("file\t{}", p.display()), End(p, n) => say!("packed\t{}\t{n}", p.display()) } }
+}
+/// And then how far it is. False: stop.
+fn tell(archive: &Path, done: u64, read: u64, made: u64) -> bool {
+    hear();
+    say!("part\t{}\t{done}\t{read}\t{made}", archive.display());
+    !STOP.load(SeqCst)
+}
+/// How far the check of the finished archive is, a thousand times at most.
+fn checking(tmp: &Path) -> impl Fn(u64) -> bool {
+    hear();
+    let whole = fs::metadata(tmp).map_or(0, |m| m.len()).max(1);
+    let last = std::cell::Cell::new(None);
+    move |n| { let k = (n as u128 * 1000 / whole as u128) as u64; if last.get() != Some(k) { last.set(Some(k)); say!("check\t{n}\t{whole}"); } !STOP.load(SeqCst) }
+}
+/// The archive is written, and now gets repair data.
+fn protecting() { hear(); say!("repair"); }
+
 /// A whole folder becomes one file.
 fn pack_folder(t: &Tables, source: &Path, place: &Path) -> Result<(usize, usize, PathBuf), String> {
     let full = |p: &Path| fs::canonicalize(p).unwrap_or_else(|_| std::path::absolute(p).unwrap_or_else(|_| p.into()));
     let to = place.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     if to.ancestors().find(|p| p.exists()).is_some_and(|p| full(p).starts_with(full(source))) { return Err("The archive can't be saved inside the folder that is being archived. Choose another location.".into()) }
-    let step = |done: u64, read: u64, made: u64| { say!("part\t{}\t{done}\t{read}\t{made}", source.display()); !STOP.load(SeqCst) };
+    let step = |done: u64, read: u64, made: u64| tell(source, done, read, made);
     let all = std::cell::RefCell::new((0u64, Vec::new()));
     fotarka::video::ENOUGH.store(970, SeqCst);
+    archive::listen();
     save(source, place, |f| {
         *all.borrow_mut() = archive::pack(t, source, CONVERT.load(SeqCst), f, place, &step)?;
-        if PROTECT.load(SeqCst) { repair::protect_file(f).map_err(|e| format!("Can't write {}: {e}", place.display()))?; }
+        if PROTECT.load(SeqCst) { protecting(); repair::protect_file(f).map_err(|e| format!("Can't write {}: {e}", place.display()))?; }
         Ok(())
     }, |tmp| {
         // Every file inside was restored and compared one by one already: only the disk can still be wrong.
         let whole = !PROTECT.load(SeqCst) || fs::File::open(tmp).ok().and_then(|f| repair::examine_file(&f)).is_some_and(|r| r.bad == 0 && r.more == 0);
-        Ok(whole && archive::verify(t, tmp, &all.borrow().1, &|_| !STOP.load(SeqCst))?)
+        Ok(whole && archive::verify(t, tmp, &all.borrow().1, &checking(tmp))?)
     })?;
     let n = fs::metadata(place).map_err(|e| format!("Can't read {}: {e}", place.display()))?.len();
     let total = all.borrow().0;
@@ -160,16 +182,17 @@ fn join_files(t: &Tables, place: &Path, files: &[PathBuf]) -> Result<(usize, usi
     if !to.is_dir() { return Err(format!("There is no folder {}", to.display())) }
     let to = full(to)?;
     for p in files { let f = full(p)?; if f.is_dir() && to.starts_with(f) { return Err("The archive can't be saved inside a folder that goes into it. Choose another location.".into()) } }
-    let step = |done: u64, read: u64, made: u64| { say!("part\t{}\t{done}\t{read}\t{made}", place.display()); !STOP.load(SeqCst) };
+    let step = |done: u64, read: u64, made: u64| tell(place, done, read, made);
     let all = std::cell::RefCell::new((0u64, Vec::new()));
     fotarka::video::ENOUGH.store(970, SeqCst);
+    archive::listen();
     save(place, place, |f| {
         *all.borrow_mut() = archive::join(t, files, f, place, &step)?;
-        if PROTECT.load(SeqCst) { repair::protect_file(f).map_err(|e| format!("Can't write {}: {e}", place.display()))?; }
+        if PROTECT.load(SeqCst) { protecting(); repair::protect_file(f).map_err(|e| format!("Can't write {}: {e}", place.display()))?; }
         Ok(())
     }, |tmp| {
         let whole = !PROTECT.load(SeqCst) || fs::File::open(tmp).ok().and_then(|f| repair::examine_file(&f)).is_some_and(|r| r.bad == 0 && r.more == 0);
-        Ok(whole && archive::verify(t, tmp, &all.borrow().1, &|_| !STOP.load(SeqCst))?)
+        Ok(whole && archive::verify(t, tmp, &all.borrow().1, &checking(tmp))?)
     })?;
     let n = fs::metadata(place).map_err(|e| format!("Can't read {}: {e}", place.display()))?.len();
     let total = all.borrow().0;
@@ -260,8 +283,9 @@ fn change_folder(t: &Tables, source: &Path, what: &archive::Change) -> Result<(u
         let me = fs::canonicalize(source).map_err(no)?;
         for f in files.iter() { if me.starts_with(fs::canonicalize(f).map_err(|e| format!("Can't read {}: {e}", f.display()))?) { return Err(format!("{} can't be added: this archive itself is in it.", f.display())) } }
     }
-    let step = |done: u64, read: u64, made: u64| { say!("part\t{}\t{done}\t{read}\t{made}", source.display()); !STOP.load(SeqCst) };
+    let step = |done: u64, read: u64, made: u64| tell(source, done, read, made);
     fotarka::video::ENOUGH.store(970, SeqCst);
+    archive::listen();
     let tmp = unfinished(source)?;
     let text = |e: std::io::Error| format!("Can't write {}: {e}", tmp.display());
     let clean = Unfinished(&tmp);
@@ -269,11 +293,11 @@ fn change_folder(t: &Tables, source: &Path, what: &archive::Change) -> Result<(u
     let tmp = clean.0;
     let run = move || {
         let Some((total, all)) = archive::change(t, source, what, &mut f, tmp, &step)? else { return Err(format!("{EXISTS}Nothing to add: everything is already in the archive.")) };
-        if PROTECT.load(SeqCst) { repair::protect_file(&f).map_err(text)?; }
+        if PROTECT.load(SeqCst) { protecting(); repair::protect_file(&f).map_err(text)?; }
         f.sync_all().map_err(text)?;
         drop(f);
         let whole = !PROTECT.load(SeqCst) || fs::File::open(tmp).ok().and_then(|f| repair::examine_file(&f)).is_some_and(|r| r.bad == 0 && r.more == 0);
-        if !whole || !archive::verify(t, tmp, &all, &|_| !STOP.load(SeqCst))? { return Err(format!("Can't write {}: the disk returned different data", tmp.display())) }
+        if !whole || !archive::verify(t, tmp, &all, &checking(tmp))? { return Err(format!("Can't write {}: the disk returned different data", tmp.display())) }
         let n = fs::metadata(tmp).map_err(text)?.len();
         let _alone = Alone::on(source)?;
         if state(source).ok().as_ref() != Some(&was) { return Err(format!("This archive was {OTHER}")) }
