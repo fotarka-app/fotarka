@@ -26,7 +26,7 @@
 <rect x="250" y="224" width="500" height="16" rx="4" fill="#ececec"/>
 <path d="M250 224h356a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-356z" fill="#257de0"/>
 <text x="760" y="236" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="600" fill="#191919">72%</text>
-<text x="238" y="266" text-anchor="end" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" fill="#191919">Nikon NEF, lossless compressed</text>
+<text x="238" y="266" text-anchor="end" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" fill="#191919">Nikon NEF, losslessly compressed</text>
 <rect x="250" y="254" width="500" height="16" rx="4" fill="#ececec"/>
 <path d="M250 254h376a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-376z" fill="#257de0"/>
 <text x="760" y="266" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="600" fill="#191919">76%</text>

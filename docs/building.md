@@ -1,6 +1,6 @@
 # Building Fotarka
 
-1. Install the tools, in PowerShell. Skip what you have already.
+1. Install the tools in PowerShell. Skip those that you already have.
 
    ```powershell
    winget install -e --id Git.Git
@@ -10,8 +10,8 @@
    winget install -e --id JRSoftware.InnoSetup
    ```
 
-   The Visual Studio Build Tools have the linker that Rust needs. Inno Setup 6 is only for making the setup.
-2. Open a new PowerShell window, and get the source:
+   The Visual Studio Build Tools contain the linker that Rust needs. Inno Setup 6 is only needed to make the installer.
+2. Open a new PowerShell window and download the source code:
 
    ```powershell
    git clone https://github.com/fotarka-app/fotarka.git
@@ -28,22 +28,22 @@
    powershell -ExecutionPolicy Bypass -File build.ps1
    ```
 
-   Add `-NoSetup` to leave out the setup.
+   Add `-NoSetup` if you don't need the installer.
 
-The program is then in `dist\Fotarka` (start `Fotarka.exe`), and the setup in `setup`.
+You will find the program in `dist\Fotarka` (start `Fotarka.exe`) and the installer in `setup`.
 
-## How it is built
+## How the source code is organized
 
-| Folder | What is in it |
+| Folder | What it contains |
 |---|---|
-| `source/engine` | The engine in Rust, without other packages: `fka.exe`, the Explorer helpers and the thumbnail library |
-| `source/*.py`, `app.pyw` | The window, in Python with Tkinter |
+| `source/engine` | The engine, written in Rust without any other packages: `fka.exe`, the Explorer helpers and the thumbnail library |
+| `source/*.py`, `source/app.pyw` | The program window, written in Python with Tkinter |
 | `source/lightroom` | The Lightroom Classic plug-in |
 | `source/logo` | The logo as an editable vector file |
-| `setup` | The script for Inno Setup |
+| `setup` | The Inno Setup script for the installer |
 | `tests` | The tests |
 
-The programs for the graphics card are `waves.comp` (photos) and `tides.comp` (videos) in `source/engine/src/gpu`. The finished ones (`waves*.spv`, `tides*.spv`) are part of the source, so you only need this after a change:
+The programs that run on the graphics card are `waves.comp` (photos) and `tides.comp` (videos) in `source/engine/src/gpu`. The compiled versions (`waves*.spv`, `tides*.spv`) are included, so you only need this command after changing one of them:
 
 ```powershell
 python source\engine\src\gpu\build.py C:\path\to\glslang.exe
@@ -55,7 +55,7 @@ python source\engine\src\gpu\build.py C:\path\to\glslang.exe
 Get-ChildItem tests\test_*.py | ForEach-Object { python $_.FullName }
 ```
 
-`cargo test --release` in `source\engine` tests the parts of the engine.
+To test the individual parts of the engine, run `cargo test --release` in `source\engine`.
 
-They make their own pictures, and videos if `ffmpeg` is there. They use temporary folders and their own settings, never yours.
-Set `FOTARKA_BACKUP_TO` to an empty folder on a server to run the backup tests there.
+The tests generate their own pictures. If `ffmpeg` is installed, they generate videos too. They use temporary folders and their own settings, never yours.
+To run the backup tests on a server, set `FOTARKA_BACKUP_TO` to an empty folder on that server.

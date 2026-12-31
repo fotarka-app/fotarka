@@ -3,7 +3,7 @@
 <text x="20" y="30" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="16" font-weight="600" fill="#191919">Speed, compared with other programs</text>
 <text x="20" y="51" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" fill="#666666">Megabytes of photos per second, with 16 processor threads. Longer is better. &quot;Left&quot; is the size after packing.</text>
 <text x="20" y="86" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="14" font-weight="600" fill="#191919">Pack RAW photos</text>
-<text x="20" y="104" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#666666">12 photos, Sony ARW without compression</text>
+<text x="20" y="104" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#666666">12 photos, uncompressed Sony ARW</text>
 <text x="162" y="127" text-anchor="end" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#191919">ZIP</text>
 <path d="M170 116h6.9a4 4 0 0 1 4 4v6a4 4 0 0 1 -4 4h-6.9z" fill="#c3c2b7"/>
 <text x="187.9" y="127" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#191919">26 MB/s</text>
@@ -25,7 +25,7 @@
 <text x="289.0" y="215" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#191919">269 MB/s</text>
 <text x="392" y="215" text-anchor="end" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#666666">52% left</text>
 <text x="20" y="254" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="14" font-weight="600" fill="#191919">Pack JPEG photos</text>
-<text x="20" y="272" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#666666">27 photos of phones and cameras</text>
+<text x="20" y="272" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#666666">27 photos from phones and cameras</text>
 <text x="162" y="295" text-anchor="end" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#191919">ZIP</text>
 <path d="M170 284h7.6a4 4 0 0 1 4 4v6a4 4 0 0 1 -4 4h-7.6z" fill="#c3c2b7"/>
 <text x="188.6" y="295" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#191919">28 MB/s</text>
@@ -43,7 +43,7 @@
 <text x="188.4" y="361" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#191919">27 MB/s</text>
 <text x="392" y="361" text-anchor="end" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#666666">88% left</text>
 <text x="420" y="86" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="14" font-weight="600" fill="#191919">Restore RAW photos</text>
-<text x="420" y="104" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#666666">the same 12, on another scale</text>
+<text x="420" y="104" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#666666">the same 12, on a different scale</text>
 <text x="562" y="127" text-anchor="end" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#191919">ZIP</text>
 <path d="M570 116h17.9a4 4 0 0 1 4 4v6a4 4 0 0 1 -4 4h-17.9z" fill="#c3c2b7"/>
 <text x="598.9" y="127" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#191919">142 MB/s</text>
@@ -60,7 +60,7 @@
 <path d="M570 204h47.0a4 4 0 0 1 4 4v6a4 4 0 0 1 -4 4h-47.0z" fill="#257de0"/>
 <text x="628.0" y="215" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#191919">331 MB/s</text>
 <text x="420" y="254" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="14" font-weight="600" fill="#191919">Restore JPEG photos</text>
-<text x="420" y="272" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#666666">the same 27, which the others hardly made smaller</text>
+<text x="420" y="272" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#666666">the same 27, which the others hardly shrank</text>
 <text x="562" y="295" text-anchor="end" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#191919">ZIP</text>
 <path d="M570 284h79.2a4 4 0 0 1 4 4v6a4 4 0 0 1 -4 4h-79.2z" fill="#c3c2b7"/>
 <text x="660.2" y="295" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#191919">540 MB/s</text>

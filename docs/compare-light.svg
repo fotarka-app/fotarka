@@ -1,9 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 576" width="820" height="576" role="img" aria-label="Size left after packing with Fotarka and other programs">
 <rect width="820" height="576" rx="8" fill="#ffffff"/>
 <text x="20" y="30" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="16" font-weight="600" fill="#191919">Size left, compared with other programs</text>
-<text x="20" y="51" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" fill="#666666">100% is the original file. Shorter is better. Every program at its strongest usual setting, without repair data.</text>
+<text x="20" y="51" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" fill="#666666">100% is the original file. Shorter is better. Each program at its strongest usual setting, without repair data.</text>
 <text x="20" y="86" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="14" font-weight="600" fill="#191919">JPEG photos</text>
-<text x="20" y="104" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#666666">24 photos of cameras and phones</text>
+<text x="20" y="104" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#666666">24 photos from cameras and phones</text>
 <text x="140" y="127" text-anchor="end" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#191919">ZIP</text>
 <path d="M148 116h194.0a4 4 0 0 1 4 4v6a4 4 0 0 1 -4 4h-194.0z" fill="#c3c2b7"/>
 <text x="353.0" y="127" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#191919">99%</text>
@@ -48,7 +48,7 @@
 <text x="140" y="471" text-anchor="end" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#191919">Fotarka</text>
 <path d="M148 460h178.0a4 4 0 0 1 4 4v6a4 4 0 0 1 -4 4h-178.0z" fill="#257de0"/>
 <text x="337.0" y="471" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#191919">91%</text>
-<text x="430" y="86" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="14" font-weight="600" fill="#191919">RAW photos without compression</text>
+<text x="430" y="86" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="14" font-weight="600" fill="#191919">Uncompressed RAW photos</text>
 <text x="430" y="104" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#666666">3 photos, Hasselblad 3FR</text>
 <text x="550" y="127" text-anchor="end" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#191919">ZIP</text>
 <path d="M558 116h155.7a4 4 0 0 1 4 4v6a4 4 0 0 1 -4 4h-155.7z" fill="#c3c2b7"/>
@@ -82,7 +82,7 @@
 <text x="550" y="383" text-anchor="end" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#191919">Fotarka</text>
 <path d="M558 372h109.6a4 4 0 0 1 4 4v6a4 4 0 0 1 -4 4h-109.6z" fill="#257de0"/>
 <text x="678.6" y="383" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#191919">57%</text>
-<text x="430" y="422" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="14" font-weight="600" fill="#191919">TIFF pictures without compression</text>
+<text x="430" y="422" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="14" font-weight="600" fill="#191919">Uncompressed TIFF pictures</text>
 <text x="430" y="440" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#666666">6 pictures</text>
 <text x="550" y="463" text-anchor="end" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#191919">ZIP</text>
 <path d="M558 452h89.4a4 4 0 0 1 4 4v6a4 4 0 0 1 -4 4h-89.4z" fill="#c3c2b7"/>
