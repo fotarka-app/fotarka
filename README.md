@@ -208,6 +208,7 @@ Yes, they work as before. See [Coming from ARW Packer](docs/guide.md#coming-from
 | [Guide](docs/guide.md) | Everything the program can do, how to use the command line, and where files are stored |
 | [What it saves](docs/savings.md) | Measurements by file type and camera brand |
 | [Building](docs/building.md) | How to build the program and run the tests, and how the source code is organized |
+| [Test report](docs/testing.md) | How the stability of version 1.17.2 was tested, what was found, and what was not tested |
 | [Releases](https://github.com/fotarka-app/fotarka/releases) | What is new in each version |
 
 ## Help and contributing

@@ -396,7 +396,7 @@ class Statistics(Window):
         r.pack(fill="x", pady=(6, 0))
         ttk.Label(r, text="Search:").pack(side="left")
         self.word = tk.StringVar(self)
-        self.word.trace_add("write", lambda *_: self.files())
+        style.follow(self, self.word, lambda *_: self.files())
         ttk.Entry(r, textvariable=self.word, width=30).pack(side="left", padx=6)
         self.found = ttk.Label(r, style="Grey.TLabel")
         self.found.pack(side="left", padx=6)
@@ -670,7 +670,7 @@ class Edit(tk.Toplevel):
             p = self.parts[name] = ttk.Frame(r)
             ttk.Label(p, text=text).pack(side="left", padx=6)
             make(p).pack(side="left")
-        self.every.trace_add("write", lambda *_: self.refresh())
+        style.follow(self, self.every, lambda *_: self.refresh())
         self.refresh()
         self.vars = {}
         if job["kind"] == "check":

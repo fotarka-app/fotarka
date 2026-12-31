@@ -404,6 +404,23 @@ for turn in range(25):
         lost.append((want - there, there - want))
 check("changes of one archive at the same moment: none that was reported gets lost", not lost and went >= 25, (went, lost))
 
+# -- a closed window doesn't stay in memory: with its pictures it is more than 2 MB, and Windows has a limit for such things
+import weakref
+from options import Options
+d = os.path.join(WORK, "remains")
+os.makedirs(os.path.join(d, "F"))
+for k in range(5):
+    noisy(200, 150, k=k).save(os.path.join(d, "F", f"{k}.jpg"))
+fka("archive", "-o", d, os.path.join(d, "F"))
+for name, make in dict(archive=lambda: folders.Contents(root, EXE, app.set, os.path.join(d, "F.fka")), options=lambda: Options(root, app.set, app_module.OPENER, lambda: None), backup=lambda: backup.Backups(root, EXE)).items():
+    w = make()
+    wait(lambda: False, .5)
+    alive = weakref.ref(w)
+    w.destroy()
+    del w
+    wait(lambda: alive() is None, 5)
+    check(f"a closed window is really gone: {name}", alive() is None)
+
 # -- a very long list, and its order
 app.clear(), root.update()
 for k in range(30000):

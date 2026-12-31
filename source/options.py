@@ -448,7 +448,7 @@ class Options(tk.Toplevel):
         ttk.Button(row, text="Save", command=self.apply).pack(side="right", padx=6)
         self.vars["prepare"].set("1" if int(values["ahead"]) + int(values["behind"]) else "0")
         for name in ("viewer", "prepare", "folder", "cache"):
-            self.vars[name].trace_add("write", lambda *_: self.refresh())
+            style.follow(self, self.vars[name], lambda *_: self.refresh())
         self.refresh()
         style.near(self, root)
         self.grab_set()
@@ -489,7 +489,7 @@ class Options(tk.Toplevel):
             self.cards[name] = tk.StringVar(self, "1" if name in chosen else "0")
             ttk.Checkbutton(self.card_row, text=name + (f"  ({more})" if more else ""), variable=self.cards[name], onvalue="1", offvalue="0").pack(anchor="w")
         self.card["text"] = "Several cards can work at the same time. This helps most if they are about equally fast. A much slower card only gets the photos that the others have no time for."
-        self.vars["gpu"].trace_add("write", lambda *_: self.refresh())
+        style.follow(self, self.vars["gpu"], lambda *_: self.refresh())
         self.refresh()
 
     def chosen_cards(self):

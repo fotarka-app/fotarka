@@ -153,7 +153,7 @@ class Search(tools.Window):
         r = self.row()
         ttk.Button(r, text="Show it in its archive", command=self.open, style="Main.TButton").pack(side="left")
         ttk.Button(r, text="Close", command=self.destroy).pack(side="right")
-        self.word.trace_add("write", lambda *_: self.soon())
+        style.follow(self, self.word, lambda *_: self.soon())
         self.tree.bind("<<TreeviewSelect>>", lambda e: self.told())
         self.tree.bind("<Double-1>", lambda e: self.tree.identify_row(e.y) and self.open())
         self.tree.bind("<Return>", lambda e: self.open())

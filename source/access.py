@@ -3,6 +3,7 @@ Every part of a Tk window is a window for Windows too, so names, kinds and state
 import ctypes, re, time, tkinter as tk, uuid
 from ctypes import wintypes as w
 from tkinter import ttk
+import style
 
 NAME, VALUE, HELP, ROLE, STATE, LIVE = (uuid.UUID(u).bytes_le for u in (
     "608d3df8-8128-4aa7-a428-f55e49267291", "123fe443-211a-4615-9527-c45a7e93717a", "c831e11f-44db-4a99-9768-cb8f978b7231",
@@ -244,7 +245,7 @@ def mapped(c):
                 pass
         keep = tk.StringVar(c, name=var)
         c.live_var = keep
-        keep.trace_add("write", say)
+        style.follow(c, keep, say)
 
 
 def gone(c):

@@ -85,7 +85,7 @@ class First(tk.Toplevel):
         self.ready = ttk.Button(r, text="Start" if fresh else "Save", command=self.apply)
         self.ready.pack(side="right")
         self.protocol("WM_DELETE_WINDOW", self.later)
-        self.vars["where"].trace_add("write", lambda *_: self.refresh())
+        style.follow(self, self.vars["where"], lambda *_: self.refresh())
         self.refresh()
         style.near(self, root)
         self.bind("<Escape>", lambda e: self.later())

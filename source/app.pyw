@@ -9,7 +9,7 @@ EXE = os.path.join(HERE, "fka.exe")
 DRAGGER = os.path.join(HERE, "fotarka-drag.exe")
 OPENER = os.path.join(HERE, "fotarka-open.exe")
 HIDE = subprocess.CREATE_NO_WINDOW
-TITLE = "Fotarka 1.17.2"
+TITLE = "Fotarka 1.17.3"
 PHOTOS = (*options.RAWS, *options.KINDS["take_jpeg"], *options.KINDS["take_other"])
 VIDEOS = options.KINDS["take_video"]
 DOWNLOADS = "https://github.com/fotarka-app/fotarka/releases/latest"
@@ -132,6 +132,7 @@ class App:
         self.names, self.later, self.made, self.results, self.sorting, self.before_adding, self.work = {}, [], {}, {}, None, "", None  # added during work; photo -> its .fka; row -> (after, share); (column, falling)
         style.apply(root, self.set["theme"])
         access.install(root)
+        style.clear_up(root)
         self.theme = self.set["theme"]
         bar = ttk.Frame(root, padding=8)
         bar.pack(fill="x")

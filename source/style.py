@@ -1,5 +1,5 @@
 """How the windows look and where they open: light or dark colours, and always near the window they belong to."""
-import ctypes, tkinter as tk, winreg
+import contextlib, ctypes, gc, tkinter as tk, winreg
 from ctypes import wintypes as w
 from tkinter import font, messagebox, ttk
 
@@ -261,6 +261,30 @@ def ask(parent, title, text, choices):
     return answer[0] if answer else None
 
 
+def clear_up(root):
+    """The parts of a closed window refer to each other, so Python only clears them away after a long time, perhaps in another thread, which may not touch Tk. So it is asked for soon after a window is closed, here."""
+    waiting = []
+
+    def closed(e):
+        if isinstance(e.widget, tk.Toplevel) and type(e.widget) is not tk.Toplevel:  # not for the little texts under the mouse
+            with contextlib.suppress(tk.TclError):
+                if waiting:
+                    root.after_cancel(waiting.pop())
+                waiting.append(root.after(1500, lambda: (waiting.clear(), gc.collect())))
+    root.bind_all("<Destroy>", closed, add=True)
+
+
+def follow(widget, var, do):
+    """Calls do() when the variable changes, as long as the widget is there. A link that stays would keep a closed window, with its pictures, in memory."""
+    link = var.trace_add("write", do)
+
+    def leave(e):
+        if e.widget is widget:
+            with contextlib.suppress(tk.TclError):
+                var.trace_remove("write", link)
+    widget.bind("<Destroy>", leave, add=True)
+
+
 def path_field(entry, var):
     """A path that is too long for its field shows its end, which tells folders apart. All of it appears under the mouse."""
     typing, box = [], []
@@ -302,7 +326,7 @@ def path_field(entry, var):
     entry.bind("<Enter>", over, add=True)
     for e in ("<Leave>", "<ButtonPress>", "<Key>", "<Destroy>"):
         entry.bind(e, hide, add=True)
-    var.trace_add("write", lambda *_: typing or entry.after_idle(end))
+    follow(entry, var, lambda *_: typing or entry.after_idle(end))
 
 
 # -- numbers

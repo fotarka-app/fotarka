@@ -186,7 +186,7 @@ The backup does not start by itself. One backup is not enough for things you can
 
 > [!WARNING]
 > Fotarka is not signed yet, and malware creates scheduled tasks too. On one computer, Microsoft Defender quarantined `Fotarka.exe` right after
-> the first task was created (`Behavior:Win32/Persistence.A!ml`). Photos and `.fka` files were not touched, but the program was gone. This problem has not been solved. Everything else works without scheduled tasks.
+> the first task was created (`Behavior:Win32/Persistence.A!ml`). Photos and `.fka` files were not touched, but the program was gone. The same happened again in a [test](testing.md#scheduled-tasks-and-microsoft-defender) on December 31, 2026. This problem has not been solved, so it is better not to use scheduled tasks for now. Everything else works without them.
 
 - You need to be signed in to Windows. On a laptop, scheduled tasks wait until it is plugged in, unless you allow them to run on battery.
 - You only see a message when something is wrong. Every run saves a report in `%APPDATA%\Fotarka\reports`.
