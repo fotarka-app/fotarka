@@ -176,8 +176,7 @@ t = join(WORK, "trace")
 fka("watch", place("usual.arw"), t)
 check("the prediction view has something to show", os.path.isfile(t) and os.path.getsize(t) > 1000)
 if OLDER:
-    r = subprocess.run([OLDER, "check", place("usual.arw")], stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8")
-    check("an older version says that it needs a newer one", r.returncode == 1 and "newer version" in r.stdout, r.stdout)
+    check("an older version opens it, or says that it needs a newer one", *older((1, 12), place("usual.arw")))
 
 # -- archives: photos in them are packed by the card as well
 a = join(WORK, "archives")

@@ -30,6 +30,8 @@ pub const RED_QUICK: u8 = 13;
 fn stream(m: u8) -> bool { (AVC..=HEVC_FAST).contains(&m) }
 /// Pack H.264 and H.265 with all predictions, as before v1.4.
 pub static SMALLEST: AtomicBool = AtomicBool::new(false);
+/// R3D and ProRes with the method for graphics cards (tides.rs), also if there is none.
+pub static FAST: AtomicBool = AtomicBool::new(false);
 /// How small a file must get to be worth it, in thousandths.
 pub static ENOUGH: AtomicU32 = AtomicU32::new(970);
 
@@ -851,7 +853,8 @@ const HEAVY: usize = 512 << 20;
 /// Writes all pieces. Returns the checksum of the original, the bytes written, and what the header must say (`note`). Every piece was restored and compared before.
 pub fn pack(t: &Tables, i: &Index, from: &mut (impl Read + Seek), size: u64, to: &mut impl Write, step: &dyn Fn(u64) -> bool) -> Result<([u8; 32], u64, usize), String> {
     let mut method = i.method().ok_or(DAMAGED)?;
-    let heavy = if crate::gpu::USE.load(Relaxed) && !watch::once() && i.method().is_some_and(|m| [PRORES, RED].contains(&m)) && !crate::gpu::names().is_empty() { heavy(i, from) } else { None };
+    let fast = || FAST.load(Relaxed) || crate::gpu::USE.load(Relaxed) && !crate::gpu::names().is_empty();
+    let heavy = if !watch::once() && i.method().is_some_and(|m| [PRORES, RED].contains(&m)) && fast() { heavy(i, from) } else { None };
     let mut parts = Vec::new();
     if stream(method) {
         if !watch::once() { parts = samples(i, from, size).map_err(|e| format!("Can't read this file: {e}"))? }

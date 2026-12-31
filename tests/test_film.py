@@ -1,4 +1,4 @@
-"""R3D and ProRes videos packed with the graphics card (--gpu). R3D files are made here: no camera's film may be in the tests."""
+"""R3D and ProRes videos packed with the fast method, by the processor (--fast-video) and with the graphics card (--gpu). R3D files are made here: no camera's film may be in the tests."""
 import random
 from common import *
 
@@ -162,6 +162,36 @@ os.environ["FOTARKA_GPU"] = "there is no such card"
 pack("none", "--gpu")
 check("without a card, --gpu packs them as always, byte for byte", all(sha(place(n, "none")) == sha(place(n, "plain")) for n in names))
 del os.environ["FOTARKA_GPU"]
+
+# -- the fast method without a card
+os.environ["FOTARKA_GPU"] = "there is no such card"
+lines = pack("fast", "--fast-video")
+kinds = {n: groups(place(n, "fast")) for n in names}
+new = {n for n in names if RED in kinds[n] or PRORES in kinds[n]}
+check("they are of the new kinds, only the very small ones are not", new == set(names) - {"small.R3D", "tiny.mov"}, kinds)
+check("nothing is said about a card", not any(len(l) > 6 for l in lines), lines)
+check("they come back exactly", restored("fast", "fast"))
+check("compare finds the originals", fka("compare", "-o", join(WORK, "fast"), src)[0] == 0)
+os.environ["FOTARKA_NO_AVX2"] = "1"
+pack("fast, older processor", "--fast-video")
+check("an older processor restores what a newer one packed", restored("fast", "fast by older"))
+del os.environ["FOTARKA_NO_AVX2"]
+check("a newer processor restores what an older one packed", restored("fast, older processor", "older by newer"))
+ratio = {n: os.path.getsize(place(n, "fast, older processor")) / os.path.getsize(place(n, "fast")) for n in names}
+check("both make files of the same size, nearly", all(abs(r - 1) < .015 for r in ratio.values()), ratio)  # They choose slightly other weights: the quick way to learn them leaves out what is less than 16 blocks at the end of a row, a fifth of the narrow R3D here.
+os.environ["FOTARKA_FREE"] = str(1 << 28)
+pack("fast, little memory", "--fast-video", "--threads", "1")
+del os.environ["FOTARKA_FREE"]
+pack("fast, no card", "--fast-video", "--gpu")
+for n in ("fast, little memory", "fast, no card"):
+    check(f"{n}: the same files", all(sha(place(f, n)) == sha(place(f, "fast")) for f in names))
+a = join(WORK, "fast archive")
+code, lines = fka("archive", "--fast-video", "-o", a, src)
+check("an archive takes the option too, and restores exactly", code == 0 and os.path.getsize(join(a, "in.fka")) != 0 and fka("unpack", "-o", a, join(a, "in.fka"))[0] == 0 and {n: sha(join(a, "in", n)) for n in names} == before, lines)
+del os.environ["FOTARKA_GPU"]
+if OLDER:
+    check("an older version opens it, or says that it needs a newer one", *older((1, 15), place("film.R3D", "fast")))
+
 code, card = fka("card")
 if code:
     print("There is no graphics card that can do this here: the rest is left out.")
@@ -169,6 +199,7 @@ if code:
 print("Graphics card:", card[0][0])
 
 lines = pack("card", "--gpu")
+check("the card is used too if both are chosen", any(l[6:] == ["card"] for l in pack("both", "--gpu", "--fast-video")) and all(sha(place(n, "both")) == sha(place(n, "card")) for n in names))
 kinds = {n: groups(place(n, "card")) for n in names}
 new = {n for n in names if RED in kinds[n] or PRORES in kinds[n]}
 print("      new kinds:", {n: sorted(set(k)) for n, k in kinds.items()})
@@ -207,8 +238,7 @@ for name, key, value in (("broken card", "FOTARKA_GPU_BREAK", card[0][0][:6]), (
         check(f"{name}: it makes no difference", all(sha(place(n, name)) == sha(place(n, "card")) for n in names))
 
 if OLDER:
-    r = subprocess.run([OLDER, "check", place("film.R3D", "card")], stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8")
-    check("an older version says that it needs a newer one", r.returncode == 1 and "newer version" in r.stdout, r.stdout)
+    check("an older version opens it, or says that it needs a newer one", *older((1, 15), place("film.R3D", "card")))
 
 # -- damage
 for n in ("film.R3D", "light.mov")[:2 if FFMPEG else 1]:

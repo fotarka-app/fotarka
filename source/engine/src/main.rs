@@ -11,7 +11,7 @@ use std::time::Instant;
 /// A line for whoever listens. If the window is gone, the work must end properly, not with a crash that leaves half a file.
 macro_rules! say { ($($a:tt)*) => {{ let _ = writeln!(std::io::stdout(), $($a)*); }} }
 
-const HELP: &str = "Fotarka 1.15.0 - packs photos and videos without losing anything
+const HELP: &str = "Fotarka 1.16.0 - packs photos and videos without losing anything
 
   fka pack    [-o folder] photos or folders...   makes photo.arw.fka files
   fka unpack  [-o folder] files or folders...    restores the exact files
@@ -38,6 +38,8 @@ Options:  --threads N  processor threads to use in all (0 = all of this computer
           --no-repair  pack without repair data (it takes about 1.6% of the packed size)
           --smallest   H.264 and H.265 videos: 0.1 to 0.3% smaller, but about 1.4 times slower; versions before 1.4 can open them
           --smallest-jpeg   JPEG photos: 5 to 7% smaller, but about 10 times slower; versions before 1.6 can't open them
+          --fast-video R3D and ProRes videos: about 3 to 5 times faster, also to restore. R3D and ProRes 422 get 1 to 2 points
+                       larger, ProRes 4444 smaller. Versions before 1.15 can't open them
           --gpu        RAW photos, R3D and ProRes videos: packs them with the graphics card, many times faster and about as small.
                        The processor checks every file. Versions before 1.12 (for videos: 1.15) can't open them; without a card
                        it is done as usual
@@ -968,6 +970,8 @@ fn main() {
             PROTECT.store(false, SeqCst);
         } else if args[i] == "--smallest" {
             fotarka::video::SMALLEST.store(true, SeqCst);
+        } else if args[i] == "--fast-video" {
+            fotarka::video::FAST.store(true, SeqCst);
         } else if args[i] == "--smallest-jpeg" {
             fotarka::jpeg::SMALLEST.store(true, SeqCst);
         } else if args[i] == "--gpu" {
@@ -1061,7 +1065,7 @@ fn main() {
         if is_raw(p) || (mode != "pack" && size > 8 << 20) { 16 } else if !jpeg_name(p) { size.div_ceil(blocks::BLOCK as u64).clamp(4, 1000) as usize } else { (size as usize / 600_000).clamp(1, 16) }
     };
     // With a graphics card there is more waiting. A photo of 100 MP (16) needs about 1 GB then: at most half of what is free is used.
-    let most = if card { (blocks::free() >> 27) as usize } else { usize::MAX };
+    let most = if card || fotarka::video::FAST.load(SeqCst) { (blocks::free() >> 27) as usize } else { usize::MAX };
     let room = |threads: usize| if threads < 3 { 1 } else { (threads + if card { 64 } else { 32 }).min(most) };
     let busy = std::sync::Mutex::new(0usize);
     let workers = (pool::processors() + 2).min(64).min(list.len().max(1));

@@ -57,7 +57,7 @@ A graphics card makes RAW photos, R3D and ProRes videos much faster still. This 
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/card-dark.svg">
-  <img src="docs/card-light.svg" width="820" alt="Packing 27 Hasselblad photos of 100 MP: processor only 78 seconds, Radeon 780M 49, RTX 5070 Laptop 10.8. Restoring them: 45 seconds, or 13.2 and 5.4 for files that the card packed. Packing 62 Sony photos of 24 MP: 41.5, 22 and 7.0 seconds. Restoring them: 23.4, 9.0 and 3.7 seconds. Packing a R3D video of 3.5 GB: 28.9 seconds instead of 200, restoring it 18.3 instead of 101. Packing a ProRes 4444 video of 3.1 GB: 37.3 seconds instead of 233, restoring it 22.9 instead of 121">
+  <img src="docs/card-light.svg" width="820" alt="Packing 27 Hasselblad photos of 100 MP: processor only 78 seconds, Radeon 780M 49, RTX 5070 Laptop 10.8. Restoring them: 45 seconds, or 13.2 and 5.4 for files that the card packed. Packing 62 Sony photos of 24 MP: 41.5, 22 and 7.0 seconds. Restoring them: 23.4, 9.0 and 3.7 seconds. Packing a R3D video of 3.5 GB: usually 200 seconds, 49.9 with the faster method and the processor, 28.9 with the RTX 5070. Restoring it: 101 or 17.4. Packing a ProRes 4444 video of 3.1 GB: 233, 47 and 37.3 seconds. Restoring it: 121 or 21.1">
 </picture>
 
 ### Good to know
@@ -72,6 +72,7 @@ restored and compared before it is saved, but how much smaller they get isn't me
 
 - 📦 **Lossless:** every file is tested before it is saved, and originals are never changed or overwritten.
 - 🗂️ **Whole folders in one file:** keeps everything together that must stay together, such as the `.dra` archive of a DaVinci Resolve project, and gives back the same folder. You can see the photos and how large everything is, drag files out, add files later, or delete parts. [More](docs/guide.md#whole-folders-in-one-file)
+- 🎬 **Faster R3D and ProRes:** an option packs and restores these videos 3 to 5 times as fast on any computer. Off by default. [More](docs/guide.md#faster-r3d-and-prores)
 - ⚡ **Can use the graphics card:** RAW photos are then packed up to 7 times as fast, R3D and ProRes videos about 6 times, and checked and restored faster too. Several cards can work together. Off by default. [More](docs/guide.md#graphics-card)
 - 🔎 **Search all archives:** finds a file by its name or date, also when the drive with the archive is not connected. [More](docs/guide.md#search-all-archives)
 - 🖼️ **Opens like a photo:** double-click a `.fka` to view it, with thumbnails in Explorer and the arrow keys for the whole folder.
@@ -87,7 +88,7 @@ restored and compared before it is saved, but how much smaller they get isn't me
 
 You need 64-bit Windows 10 or 11.
 
-1. Download `Fotarka-Setup-1.15.0.exe` from the [latest release](https://github.com/fotarka-app/fotarka/releases/latest).
+1. Download `Fotarka-Setup-1.16.0.exe` from the [latest release](https://github.com/fotarka-app/fotarka/releases/latest).
 2. Run it. The setup is not signed, so Windows may warn about an unknown publisher: choose "More info", then "Run anyway".
 3. Choose what you want: opening `.fka` files with a double-click, dragging them into other programs, a desktop icon, and `fka` on the command line.
 4. The first time you open Fotarka, a short setup asks where packed files should go, what to pack, and what to set up in Windows.

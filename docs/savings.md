@@ -128,25 +128,25 @@ Measured in December 2026 with version 1.13.0, a Ryzen 7 7840HS with 16 threads 
 
 ### R3D and ProRes videos
 
-Measured in December 2026 with version 1.15.0 on the same computer. Times are for one clip, from start to end of the program and with writing to a fast SSD; all were restored and compared with the original. Without repair data in both cases, which would add about 1.6%.
+Measured in December 2026 with versions 1.15.0 and 1.16.0 on the same computer. Times are for one clip, from start to end of the program and with writing to a fast SSD; all were restored and compared with the original. Without repair data in both cases, which would add about 1.6%.
 
 | | R3D of a V-RAPTOR, 8K, 3.5 GB | ProRes 4444 of a cinema camera, 3.1 GB | The first 0.7 GB of the R3D | ProRes HQ, 4K, 82 MB | ProRes 422, HD, 28 MB |
 |---|---|---|---|---|---|
-| Pack, as before (option off) | 200 s | 233 s | 41.4 s | 10.9 s | 8.1 s |
-| Pack, new method, processor only | | | 13.0 s | 2.9 s | 2.5 s |
+| Pack, usual method | 200 s | 233 s | 41.4 s | 10.9 s | 8.1 s |
+| Pack, faster method, processor only | **49.9 s** (4.0 times as fast) | **47.0 s** (5.0 times as fast) | **12.1 s** | **2.9 s** | **2.5 s** |
 | Pack, Radeon 780M, part of the processor | | | 11.9 s | | |
 | Pack, GeForce RTX 5070 Laptop | **28.9 s** (6.9 times as fast) | **37.3 s** (6.2 times as fast) | **8.6 s** | **2.4 s** | **2.0 s** |
 | Pack, both cards | | 35.8 s | 8.1 s | | |
-| Restore, as before | 101 s | 121 s | 21.3 s | 6.0 s | 4.0 s |
-| Restore, new method | **18.3 s** | **22.9 s** | **5.1 s** | **1.2 s** | **1.0 s** |
-| Size left, as before | **82.9%** | 84.9% | **83.1%** | **86.7%** | **80.7%** |
-| Size left, new method | 84.4% | **82.0%** | 84.5% | 88.0% | 82.7% |
+| Restore, usual method | 101 s | 121 s | 21.3 s | 6.0 s | 4.0 s |
+| Restore, faster method | **17.4 s** | **21.1 s** | **4.1 s** | **1.2 s** | **1.0 s** |
+| Size left, usual method | **82.9%** | 84.9% | **83.1%** | **86.7%** | **80.7%** |
+| Size left, faster method | 84.4% | **82.0%** | 84.5% | 88.0% | 82.7% |
 
-- Most of the gain comes from the new method, which also suits the processor better: the card itself adds about 1.5 times on top with long clips, and little with short ones. The processor takes the frames apart, checks everything and saves it.
-- The new method is only used when the graphics card is switched on. "Processor only" is what happens if the card fails in the middle.
+- Most of the gain comes from the method, which also suits the processor better: the card itself adds about 1.3 to 1.7 times on top with long clips, and little with short ones. The processor takes the frames apart, checks everything and saves it.
+- The faster method is only used when you switch it on, or the graphics card. Files that were packed with and without the card differ by a few hundredths of a percent in size.
 - The card has no part in restoring these videos. It is as fast on a computer without one.
 - The two short clips were made with ffmpeg, the others are of real cameras. These are few clips: others may differ. R3D of a KOMODO was not measured again.
-- Fotarka used up to 15.5 GB of the computer's memory while it packed the 8K clip, and 5.5 GB to restore it. It never plans with more than half of what is free: if there is less, it works on fewer parts at once, and is slower.
+- Fotarka used up to 15.5 GB of the computer's memory while it packed the 8K clip with the card, 8.8 GB without it, and 5.5 GB to restore it. It never plans with more than half of what is free: if there is less, it works on fewer parts at once, and is slower.
 
 ## New in version 1.6.0
 

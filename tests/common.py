@@ -40,6 +40,15 @@ def fka(*args):
     return r.returncode, [l.split("\t") for l in r.stdout.splitlines()]
 
 
+def older(needs, path):
+    """Can the older version in OLDER open this file? Versions before `needs` must say that they can't: (as it should be, what it said)."""
+    run = lambda *a: subprocess.run([os.environ["OLDER"], *a], stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", errors="replace")
+    r = run()
+    version = tuple(int(n) for n in (r.stdout + r.stderr).split()[1].split("."))
+    r = run("check", path)
+    return (r.returncode == 0 if version >= needs else r.returncode == 1 and "newer version" in r.stdout), (version, r.stdout)
+
+
 def noisy(w, h, sigma=30, k=0):
     """A soft picture with noise, as from a camera."""
     base = [Image.linear_gradient("L").rotate(90 * (k + j)).resize((w, h)) for j in range(3)]

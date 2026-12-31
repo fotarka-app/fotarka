@@ -48,7 +48,7 @@ RUN = r"Software\Microsoft\Windows\CurrentVersion\Run"
 PROGRAMS = "lightroom.exe; lightroomcc.exe; photoshop.exe; bridge.exe; resolve.exe; adobe premiere pro.exe; afterfx.exe; captureone.exe; darktable.exe; dxo photolab.exe; affinity photo 2.exe"
 DEFAULTS = dict(viewer="", program="", quick="0", folder="1", ahead="1", behind="0", view_threads="0", threads="", low="1", space_gb="3",
                 thumbnails="", pack_low="1", skip="1", remember="1", out="", list_size="0", watch="0",
-                drag_out="", cache="beside", explorer_drag="1", startup="0", drag_programs=PROGRAMS, take_jpeg="1", take_other="1", take_video="1", repair="1", smallest="0", smallest_jpeg="0", gpu="0", cards="", copy_rest="0", offer_free="0", free_archive="0", second="", archive_pictures="1", small_close="0", tip="", menu="1", theme="auto", window="", last="")
+                drag_out="", cache="beside", explorer_drag="1", startup="0", drag_programs=PROGRAMS, take_jpeg="1", take_other="1", take_video="1", repair="1", smallest="0", smallest_jpeg="0", fast_video="0", gpu="0", cards="", copy_rest="0", offer_free="0", free_archive="0", second="", archive_pictures="1", small_close="0", tip="", menu="1", theme="auto", window="", last="")
 RAWS = (".arw", ".arq", ".sr2", ".srf", ".dng", ".nef", ".nrw", ".cr2", ".cr3", ".crw", ".raf", ".orf", ".rw2",
         ".rwl", ".raw", ".pef", ".srw", ".3fr", ".fff", ".iiq", ".mos", ".mef", ".mrw", ".erf", ".kdc", ".dcr",
         ".k25", ".gpr", ".x3f")
@@ -236,7 +236,7 @@ def kinds(v):
 
 def pack_choices(v):
     """What the packed files are like. For fka pack only."""
-    return ([] if v["repair"] == "1" else ["--no-repair"]) + (["--smallest"] if v["smallest"] == "1" else []) + (["--smallest-jpeg"] if v["smallest_jpeg"] == "1" else [])
+    return ([] if v["repair"] == "1" else ["--no-repair"]) + (["--smallest"] if v["smallest"] == "1" else []) + (["--smallest-jpeg"] if v["smallest_jpeg"] == "1" else []) + (["--fast-video"] if v["fast_video"] == "1" else [])
 
 
 def copy_rest(v):
@@ -290,6 +290,7 @@ class Options(tk.Toplevel):
             Threads(page, text, self.values[name], self.var(name).set, width=32).pack(anchor="w", padx=20, pady=2)
         self.check(page, "low", "Give way to other programs when opening photos")
         self.check(page, "pack_low", "Give way to other programs when compressing")
+        self.check(page, "fast_video", "Faster method for R3D and ProRes videos", "3 to 5 times faster, also to restore, without a graphics card. R3D and ProRes 422 get 1 to 2 points larger, ProRes 4444 smaller. Versions before 1.15 can't open them.")
         self.check(page, "gpu", "Use the graphics card for RAW photos, R3D and ProRes", "They are compressed, checked and restored several times faster. They get about as small, at most a few percent larger. "
                    "The processor still checks every file before it is saved. Versions before 1.12 can't open these photos, and before 1.15 not these videos; this one opens them without a graphics card too.")
         self.card = ttk.Label(page, text="Looking for a graphics card...", style="Grey.TLabel", wraplength=525, justify="left")

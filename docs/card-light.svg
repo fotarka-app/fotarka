@@ -1,5 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 524" width="820" height="524" role="img" aria-label="With and without the graphics card">
-<rect width="820" height="524" rx="8" fill="#ffffff"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 546" width="820" height="546" role="img" aria-label="With and without the graphics card">
+<rect width="820" height="546" rx="8" fill="#ffffff"/>
 <text x="20" y="30" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="16" font-weight="600" fill="#191919">With and without the graphics card</text>
 <text x="20" y="51" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" fill="#666666">Seconds for the whole batch. Shorter is better. The processor checks every file in both cases.</text>
 <text x="20" y="86" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="14" font-weight="600" fill="#191919">Pack 27 photos of 100 MP</text>
@@ -26,20 +26,23 @@
 <text x="210.0" y="295" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#191919">5.4 s</text>
 <text x="20" y="334" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="14" font-weight="600" fill="#191919">Pack a R3D video of 3.5 GB</text>
 <text x="20" y="352" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#666666">RED V-RAPTOR, 8K</text>
-<text x="177" y="375" text-anchor="end" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#191919">Version 1.14</text>
+<text x="177" y="375" text-anchor="end" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#191919">Usual method</text>
 <path d="M185 364h146.0a4 4 0 0 1 4 4v6a4 4 0 0 1 -4 4h-146.0z" fill="#c3c2b7"/>
 <text x="342.0" y="375" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#191919">200 s</text>
-<text x="177" y="397" text-anchor="end" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#191919">RTX 5070 Laptop</text>
-<path d="M185 386h17.7a4 4 0 0 1 4 4v6a4 4 0 0 1 -4 4h-17.7z" fill="#257de0"/>
-<text x="213.7" y="397" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#191919">29 s</text>
-<text x="20" y="436" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="14" font-weight="600" fill="#191919">Restore it</text>
-<text x="20" y="454" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#666666">to an SSD</text>
-<text x="177" y="477" text-anchor="end" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#191919">Version 1.14</text>
-<path d="M185 466h146.0a4 4 0 0 1 4 4v6a4 4 0 0 1 -4 4h-146.0z" fill="#c3c2b7"/>
-<text x="342.0" y="477" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#191919">101 s</text>
-<text x="177" y="499" text-anchor="end" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#191919">Card's file</text>
-<path d="M185 488h23.2a4 4 0 0 1 4 4v6a4 4 0 0 1 -4 4h-23.2z" fill="#257de0"/>
-<text x="219.2" y="499" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#191919">18 s</text>
+<text x="177" y="397" text-anchor="end" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#191919">Faster, processor</text>
+<path d="M185 386h33.4a4 4 0 0 1 4 4v6a4 4 0 0 1 -4 4h-33.4z" fill="#257de0"/>
+<text x="229.4" y="397" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#191919">50 s</text>
+<text x="177" y="419" text-anchor="end" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#191919">RTX 5070 Laptop</text>
+<path d="M185 408h17.7a4 4 0 0 1 4 4v6a4 4 0 0 1 -4 4h-17.7z" fill="#257de0"/>
+<text x="213.7" y="419" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#191919">29 s</text>
+<text x="20" y="458" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="14" font-weight="600" fill="#191919">Restore it</text>
+<text x="20" y="476" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#666666">to an SSD</text>
+<text x="177" y="499" text-anchor="end" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#191919">Usual file</text>
+<path d="M185 488h146.0a4 4 0 0 1 4 4v6a4 4 0 0 1 -4 4h-146.0z" fill="#c3c2b7"/>
+<text x="342.0" y="499" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#191919">101 s</text>
+<text x="177" y="521" text-anchor="end" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#191919">Faster method</text>
+<path d="M185 510h21.8a4 4 0 0 1 4 4v6a4 4 0 0 1 -4 4h-21.8z" fill="#257de0"/>
+<text x="217.8" y="521" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#191919">17 s</text>
 <text x="420" y="86" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="14" font-weight="600" fill="#191919">Pack 62 photos of 24 MP</text>
 <text x="420" y="104" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#666666">Sony A7 III ARW, 3.1 GB</text>
 <text x="577" y="127" text-anchor="end" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#191919">Processor only</text>
@@ -64,18 +67,21 @@
 <text x="615.7" y="295" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#191919">3.7 s</text>
 <text x="420" y="334" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="14" font-weight="600" fill="#191919">Pack a ProRes 4444 video of 3.1 GB</text>
 <text x="420" y="352" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#666666">of a cinema camera</text>
-<text x="577" y="375" text-anchor="end" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#191919">Version 1.14</text>
+<text x="577" y="375" text-anchor="end" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#191919">Usual method</text>
 <path d="M585 364h146.0a4 4 0 0 1 4 4v6a4 4 0 0 1 -4 4h-146.0z" fill="#c3c2b7"/>
 <text x="742.0" y="375" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#191919">233 s</text>
-<text x="577" y="397" text-anchor="end" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#191919">RTX 5070 Laptop</text>
-<path d="M585 386h20.0a4 4 0 0 1 4 4v6a4 4 0 0 1 -4 4h-20.0z" fill="#257de0"/>
-<text x="616.0" y="397" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#191919">37 s</text>
-<text x="420" y="436" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="14" font-weight="600" fill="#191919">Restore it</text>
-<text x="420" y="454" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#666666">to an SSD</text>
-<text x="577" y="477" text-anchor="end" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#191919">Version 1.14</text>
-<path d="M585 466h146.0a4 4 0 0 1 4 4v6a4 4 0 0 1 -4 4h-146.0z" fill="#c3c2b7"/>
-<text x="742.0" y="477" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#191919">121 s</text>
-<text x="577" y="499" text-anchor="end" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#191919">Card's file</text>
-<path d="M585 488h24.4a4 4 0 0 1 4 4v6a4 4 0 0 1 -4 4h-24.4z" fill="#257de0"/>
-<text x="620.4" y="499" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#191919">23 s</text>
+<text x="577" y="397" text-anchor="end" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#191919">Faster, processor</text>
+<path d="M585 386h26.3a4 4 0 0 1 4 4v6a4 4 0 0 1 -4 4h-26.3z" fill="#257de0"/>
+<text x="622.3" y="397" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#191919">47 s</text>
+<text x="577" y="419" text-anchor="end" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#191919">RTX 5070 Laptop</text>
+<path d="M585 408h20.0a4 4 0 0 1 4 4v6a4 4 0 0 1 -4 4h-20.0z" fill="#257de0"/>
+<text x="616.0" y="419" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#191919">37 s</text>
+<text x="420" y="458" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="14" font-weight="600" fill="#191919">Restore it</text>
+<text x="420" y="476" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#666666">to an SSD</text>
+<text x="577" y="499" text-anchor="end" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#191919">Usual file</text>
+<path d="M585 488h146.0a4 4 0 0 1 4 4v6a4 4 0 0 1 -4 4h-146.0z" fill="#c3c2b7"/>
+<text x="742.0" y="499" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" fill="#191919">121 s</text>
+<text x="577" y="521" text-anchor="end" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#191919">Faster method</text>
+<path d="M585 510h22.2a4 4 0 0 1 4 4v6a4 4 0 0 1 -4 4h-22.2z" fill="#257de0"/>
+<text x="618.2" y="521" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#191919">21 s</text>
 </svg>

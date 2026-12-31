@@ -258,6 +258,7 @@ RAW and JPEG photos, compared with other programs: see [What it saves](savings.m
 |---|---|---|
 | RED R3D, 500 MB | about 1 minute | about 30 seconds |
 | RED R3D, 3.5 GB | about 3.5 minutes | about 2 minutes |
+| RED R3D, 3.5 GB, with [the faster method](#faster-r3d-and-prores) | about 50 seconds | about 20 seconds |
 | RED R3D, 3.5 GB, with [the graphics card](#graphics-card) | about 30 seconds | about 20 seconds |
 | HAP and ProRes, 1 GB | about 80 seconds | about 40 seconds |
 | ProRes RAW 8K, 5.6 GB | about 15 minutes | about 7 minutes |
@@ -273,6 +274,16 @@ RAW and JPEG photos, compared with other programs: see [What it saves](savings.m
 - If Fotarka has no method for a kind of video, and general methods don't help either, the list says that it is **not supported yet**.
 - Files that end in `.ts` are taken only if they are videos, because source code often has this name. `.mod` videos are not taken from folders; name the file on the command line.
 - HAP Alpha, HAP Q and interlaced ProRes are packed with a general method.
+
+### Faster R3D and ProRes
+
+**Options > Processor and disk > Faster method for R3D and ProRes videos** needs no graphics card, and is off until you switch it on. On the command line it is `--fast-video`.
+
+- Long videos are packed about 4 to 5 times as fast on the computer that was tested, and shorter ones about 3 times. Restoring them takes a fifth of the time. [Measurements](savings.md#r3d-and-prores-videos)
+- R3D and ProRes 422 files get one or two points larger than with the usual method, ProRes 4444 smaller.
+- **Versions before 1.15 can't open these files**, and say that they need a newer version.
+- It is the method that [the graphics card](#graphics-card) uses, for the same videos: not for ProRes RAW, interlaced ProRes, and the R3D of the Nikon ZR. If the card is switched on as well, it helps, and R3D and ProRes take this way in any case.
+- It is just as safe: every part is restored and compared before it is saved.
 
 ### Graphics card
 
