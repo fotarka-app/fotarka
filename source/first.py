@@ -5,9 +5,9 @@ from PIL import Image, ImageTk
 import options, style, tools, versions
 
 HALF = str(max(1, options.THREADS // 2))
-VIEWERS = {"imageglass": "ImageGlass, if it is installed", "default": "The Windows default program for the photo", "off": "Nothing: don't change what a double-click does"}
+VIEWERS = {"imageglass": "ImageGlass, if it is installed", "default": "The default Windows program for the photo", "off": "Nothing: keep what a double-click does now"}
 WHERE = {"beside": "Next to the originals", "folder": "In one folder:"}
-SPEED = {"0": "All of it (other programs still go first)", HALF: "Half of it, so that the computer stays cooler and quieter"}
+SPEED = {"0": "All of it (other programs still have priority)", HALF: "Half of it, so that the computer stays cooler and quieter"}
 
 
 def needed():
@@ -27,9 +27,9 @@ class First(tk.Toplevel):
         self.body.pack(fill="both")
         ttk.Label(self.body, text="Welcome to Fotarka" if fresh else "First setup", font=("Segoe UI", 14)).pack(anchor="w")
         ttk.Label(self.body, justify="left", text="Fotarka makes photos and videos smaller without losing anything.\n"
-                  "Each one becomes a .fka file, and that gives back exactly the same photo or video.\n"
-                  "Your originals stay, unless you remove them yourself.").pack(anchor="w", pady=(4, 6))
-        ttk.Label(self.body, style="Grey.TLabel", text="These are the choices that matter most. You can change all of them later, in Options or with Tools > First setup.").pack(anchor="w", pady=(0, 6))
+                  "Each one becomes a .fka file, which can be restored to exactly the same photo or video.\n"
+                  "Your originals stay where they are unless you remove them yourself.").pack(anchor="w", pady=(4, 6))
+        ttk.Label(self.body, style="Grey.TLabel", text="These are the most important choices. You can change all of them later, in Options or with Tools > First setup.").pack(anchor="w", pady=(0, 6))
         columns = ttk.Frame(self.body)
         columns.pack(fill="both")
         self.sides = [ttk.Frame(columns), ttk.Frame(columns)]
@@ -49,27 +49,27 @@ class First(tk.Toplevel):
         style.path_field(self.out, self.vars["out"])
         self.choose_out = ttk.Button(r, text="Choose...", command=self.choose)
         self.choose_out.pack(side="left")
-        self.rest = self.check(g, "copy_rest", "Copy files there too that don't get 3% smaller", now["copy_rest"])
+        self.rest = self.check(g, "copy_rest", "Also copy files there that don't get 3% smaller", now["copy_rest"])
         self.rest.pack_configure(padx=(20, 0), pady=(4, 0))
         g = self.group(0, "What should be packed from folders?")
-        ttk.Label(g, text="RAW photos of all cameras, and:").pack(anchor="w")
+        ttk.Label(g, text="RAW photos from all cameras, and:").pack(anchor="w")
         for key, text in (("take_jpeg", "JPEG photos"), ("take_other", "PNG, TIFF and other pictures"), ("take_video", "Videos (these take the longest)")):
             self.check(g, key, text, now[key])
         g = self.group(0, "How much of the processor may it use?")
         self.radio(g, "threads", SPEED, now["threads"] or "0")
         g = self.group(0, "Safety")
-        self.check(g, "repair", "Add repair data, against small damage (1.8% larger)", now["repair"])
+        self.check(g, "repair", "Add repair data to protect against small damage (1.8% larger)", now["repair"])
         self.check(g, "offer_free", "After packing, offer to move originals to the Recycle Bin", now["offer_free"])
-        self.small(g, "You are always asked first, and every packed file is tested before that.")
+        self.small(g, "Every packed file is tested first, and you are always asked.")
 
-        g = self.group(1, "Double-clicking a .fka opens it in")
+        g = self.group(1, "Double-clicking a .fka file opens it in")
         self.radio(g, "viewer", {**VIEWERS, **({"program": f"The program you chose: {os.path.basename(now['program'])}"} if now["viewer"] == "program" else {})}, now["viewer"])
         g = self.group(1, "In Windows")
         self.check(g, "thumbnails", "Show thumbnails of .fka files in Explorer", now["thumbnails"])
         self.check(g, "menu", "Add Fotarka to the right-click menu", now["menu"])
         self.drag = "1" if now["explorer_drag"] == "1" and now["startup"] == "1" else "0"
-        self.check(g, "drag", "Drag .fka files from Explorer into Lightroom and others", self.drag)
-        self.small(g, "A small helper starts with Windows for this.")
+        self.check(g, "drag", "Drag .fka files from Explorer into Lightroom and other programs", self.drag)
+        self.small(g, "A small helper program starts with Windows for this.")
         self.home, self.path = versions.own_folder(here), versions.in_path()
         if versions.is_copy(self.home):
             self.check(g, "path", "Add the fka command for scripts (PATH)", "1" if self.path else "0")
@@ -110,7 +110,7 @@ class First(tk.Toplevel):
 
     def radio(self, parent, key, choices, value, side="top"):
         if value not in choices:
-            choices = {**choices, value: f"{value} of {options.THREADS} threads, as now"}
+            choices = {**choices, value: f"{value} of {options.THREADS} threads, as set now"}
         for v, text in choices.items():
             ttk.Radiobutton(parent, text=text, value=v, variable=self.var(key, value)).pack(anchor="w", side=side, pady=1, padx=(0, 12 if side == "left" else 0))
 
@@ -193,10 +193,10 @@ class Tip(tk.Toplevel):
         ttk.Label(body, text=text, justify="left").pack(anchor="w", pady=(4, 10))
         self.icon = ImageTk.PhotoImage(Image.open(os.path.join(here, "app.ico")).convert("RGBA").resize((self.row(20),) * 2, Image.LANCZOS), master=self)
         self.picture = tk.Canvas(body, highlightthickness=0, borderwidth=0)
-        self.picture.access_name = f"Drawing: the right-click menu of a folder. Fotarka opens to: {', '.join(self.CHOICES)}"
+        self.picture.access_name = f"Drawing: the right-click menu of a folder. The Fotarka entry contains: {', '.join(self.CHOICES)}"
         self.picture.pack()
         self.recolour()
-        ttk.Label(body, text="You can also double-click a .fka file, or drop files on the window of Fotarka.", style="Grey.TLabel").pack(anchor="w", pady=(10, 0))
+        ttk.Label(body, text="You can also double-click a .fka file, or drop files onto the Fotarka window.", style="Grey.TLabel").pack(anchor="w", pady=(10, 0))
         ok = ttk.Button(body, text="OK", command=self.destroy)
         ok.pack(anchor="e", pady=(12, 0))
         self.bind("<Return>", lambda e: self.destroy())

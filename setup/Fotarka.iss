@@ -1,5 +1,5 @@
 ﻿; Inno Setup 6 script. Build: ISCC.exe "Fotarka.iss"
-#define Version "1.17.0"
+#define Version "1.17.1"
 ; Where build.ps1 puts the finished program.
 #define Program "..\dist\Fotarka"
 [Setup]
@@ -39,9 +39,9 @@ Name: "en"; MessagesFile: "compiler:Default.isl"
 Name: "fr"; MessagesFile: "compiler:Languages\French.isl"
 
 [CustomMessages]
-en.Associate=Open .fka photos with a double-click, show their thumbnails, and add Fotarka to the right-click menu
-fr.Associate=Ouvrir les photos .fka par double-clic afficher leurs miniatures et ajouter Fotarka au menu du clic droit
-en.Drag=Drag .fka files from Explorer to Lightroom and other programs (a small helper starts with Windows)
+en.Associate=Open .fka files with a double-click, show their thumbnails, and add Fotarka to the right-click menu
+fr.Associate=Ouvrir les fichiers .fka par double-clic, afficher leurs miniatures et ajouter Fotarka au menu du clic droit
+en.Drag=Drag .fka files from Explorer into Lightroom and other programs (a small helper program starts with Windows)
 fr.Drag=Glisser les fichiers .fka de l'Explorateur vers Lightroom et d'autres programmes (un petit assistant démarre avec Windows)
 en.Path=Add the fka command to the PATH (for scripts)
 fr.Path=Ajouter la commande fka au PATH (pour les scripts)
@@ -49,14 +49,14 @@ en.Found=Fotarka %1 is installed. What do you want to do?
 fr.Found=Fotarka %1 est installé. Que voulez-vous faire ?
 en.FoundText=Your options, statistics and .fka files are kept either way.
 fr.FoundText=Vos options, vos statistiques et vos fichiers .fka sont conservés dans les deux cas.
-en.Replace=Update it to %1%nThe new version takes the place of the old one.
+en.Replace=Update it to %1%nThe new version replaces the old one.
 fr.Replace=Le mettre à jour vers la version %1%nLa nouvelle version remplace l'ancienne.
 en.Older=Replace it with %1%nThis version is older than the installed one.
 fr.Older=Le remplacer par la version %1%nCette version est plus ancienne que celle installée.
-en.Beside=Install %1 separately%nBoth versions stay. You choose which one Windows uses.
-fr.Beside=Installer la version %1 séparément%nLes deux versions restent. Vous choisissez celle que Windows utilise.
-en.UseThis=Which version should Windows use? Tick what this version (%1) should do. The rest stays with the other version. You can change it later: Tools > Versions and Windows.
-fr.UseThis=Quelle version Windows doit-il utiliser ? Cochez ce que cette version (%1) doit faire. Le reste demeure avec l'autre version. Modifiable plus tard : Tools > Versions and Windows.
+en.Beside=Install %1 separately%nYou keep both versions and choose which one Windows uses.
+fr.Beside=Installer la version %1 séparément%nVous gardez les deux versions et choisissez celle que Windows utilise.
+en.UseThis=Which version should Windows use? Tick what this version (%1) should do. The other version keeps the rest. You can change this later in Tools > Versions and Windows.
+fr.UseThis=Quelle version Windows doit-il utiliser ? Cochez ce que cette version (%1) doit faire. L'autre version garde le reste. Vous pourrez le modifier plus tard dans Tools > Versions and Windows.
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"

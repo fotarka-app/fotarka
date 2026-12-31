@@ -71,7 +71,7 @@ check("what was copied is written down", len(backup.load_book(b)) == len(first))
 e, r = go("back_up")
 check("again: nothing to do", not e and r[1] == 0 and len(r[0].same) == len(first) and not r[0].missing + r[0].different + r[0].only, (e, r))
 e, r = go("compare", True)
-check("every byte: all proven the same", not e and len(r.same) == len(first) and "proven" in r.text(), (e, r and r.text()))
+check("every byte: all identical", not e and len(r.same) == len(first) and "identical" in r.text(), (e, r and r.text()))
 
 # -- damage with the same size and date, which only reading finds
 fk = lambda n: os.path.join("2026", n + ".png.fka")
@@ -99,7 +99,7 @@ w.repair(), wait(free)
 check("No changes nothing", tree(there) == before_there and tree(here) == before_here)
 ANSWER["value"] = True
 asked.clear(), w.repair(), wait(free)
-check("the backup is mended first", "on the backup" in asked[0] and sha(B(fk("one"))) == first[fk("one")] and sha(B("2026", "one.xmp")) == first[os.path.join("2026", "one.xmp")] and tree(here) == before_here, asked)
+check("the backup is mended first", "in the backup" in asked[0] and sha(B(fk("one"))) == first[fk("one")] and sha(B("2026", "one.xmp")) == first[os.path.join("2026", "one.xmp")] and tree(here) == before_here, asked)
 aside = tree(os.path.join(there, backup.ASIDE))
 check("the damaged ones are kept", sorted(aside.values()) == sorted((before_there[fk("one")], before_there[os.path.join("2026", "one.xmp")])), aside)
 w.start("compare", True), wait(free)
@@ -171,7 +171,7 @@ def boom(*a, **k):
 real_fsync, real_digest, real_rename, real_reach = os.fsync, backup.digest, os.rename, backup.reach
 fails("the network fails while writing", os, "fsync", boom, "network error")
 fails("the network fails at the end", os, "rename", lambda a, b: boom() if str(a).endswith(backup.PART) else real_rename(a, b), "network error")
-fails("the server stored something else", backup, "digest", lambda p, *a, **k: b"x" * 32 if p.endswith(backup.PART) else real_digest(p, *a, **k), "not the same")
+fails("the server stored something else", backup, "digest", lambda p, *a, **k: b"x" * 32 if p.endswith(backup.PART) else real_digest(p, *a, **k), "not identical")
 fails("the disk here reads differently twice", backup, "digest", lambda p, *a, **k: b"x" * 32 if p.endswith("big.bin") else real_digest(p, *a, **k), "two different")
 fails("no space", backup.shutil, "disk_usage", lambda p: shutil._ntuple_diskusage(10 ** 9, 10 ** 9, 10 ** 6), "not enough space")
 
@@ -195,7 +195,7 @@ def dies(p, *a, **k):
 
 gone = {"now": False}
 e, r = with_(backup, "reach", lambda f: not (gone["now"] and f == there), lambda: with_(os, "fsync", lambda n: (gone.update(now=True), boom()), lambda: go("back_up")))
-check("the server goes away in the middle: it stops and says so", "gone" in e and tree(there) == state_there and not parts(), (e, r))
+check("the server goes away in the middle: it stops and says so", "no longer there" in e and tree(there) == state_there and not parts(), (e, r))
 gone = {"now": False}
 real_engine = backup.jobs.Run.pack
 with open(A("x.png.fka"), "wb") as f:
@@ -209,7 +209,7 @@ def vanish(self, *a, **k):
 
 
 e, r = with_(backup, "reach", lambda f: not (gone["now"] and f == there), lambda: with_(backup.jobs.Run, "pack", vanish, lambda: go("compare")))
-check("without the server nothing is called damaged", "gone" in e and r is None, (e, r))
+check("without the server nothing is called damaged", "no longer there" in e and r is None, (e, r))
 os.unlink(A("x.png.fka"))
 e, r = go("compare")
 go("transfer", [d for d in r.different if "four" in d[0]], False, True)
@@ -287,7 +287,7 @@ with open("\\\\?\\" + A("broken \ud800.txt"), "wb") as f:
     f.write(b"x")
 e, r = go("back_up")
 check("a path of more than 260 letters", r and r[1] == 1 and os.path.exists(backup.long(os.path.join(B(*["a long name for a folder with photos"] * 8), "deep.png.fka"))), (e, r and r[1:]))
-check("a name with a broken letter is said", r and any("broken letter" in x for x in r[0].errors), r and r[0].errors)
+check("a name with a broken letter is said", r and any("invalid character" in x for x in r[0].errors), r and r[0].errors)
 os.unlink("\\\\?\\" + A("broken \ud800.txt"))
 only = dict(b, all=0)
 e, r = go("compare", b=only)
@@ -314,7 +314,7 @@ w.list.selection_set(()), root.update()
 check("the choice stays while it works", w.list.selection() == (now[0]["id"],) or not w.work, w.list.selection())
 wait(free)
 check("a whole backup from the window", tree(empty) == {k: v for k, v in tree(here).items() if backup.ASIDE not in k and "three.png.fka" not in k} and "three.png.fka: it is damaged" in w.status.get(), w.status.get())
-check("the list remembers when", datetime.datetime.now().strftime("%Y-%m-%d") in backup.load()[0]["last"] and "there" in backup.load()[0]["result"], backup.load())
+check("the list remembers when", datetime.datetime.now().strftime("%Y-%m-%d") in backup.load()[0]["last"] and "in both places" in backup.load()[0]["result"], backup.load())
 ANSWER["value"] = True
 w.remove()
 check("removing it from the list leaves all files", backup.load() == [] and len(tree(empty)) > 5)

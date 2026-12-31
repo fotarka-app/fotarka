@@ -84,7 +84,7 @@ def wrong(b):
     here, there = (os.path.normcase(os.path.realpath(b[k])) for k in ("here", "there"))
     inside = lambda a, c: (a + os.sep).startswith(c.rstrip(os.sep) + os.sep)
     if inside(here, there) or inside(there, here):
-        return "One of the folders is inside the other. A backup needs a place of its own, on another drive."
+        return "One of the folders is inside the other. A backup needs its own location on another drive."
     return ""
 
 
@@ -105,7 +105,7 @@ def scan(top, all, stop, tell=lambda n: None):
                 dirs.remove(d)
             elif os.path.islink(p) or os.path.isjunction(p):
                 dirs.remove(d)
-                bad.append(f"{short(p)}: this is a link to another folder, so it was left out")
+                bad.append(f"{short(p)}: this is a link to another folder, so it was skipped")
         for f in files:
             if stop.is_set():
                 raise Stopped
@@ -122,7 +122,7 @@ def scan(top, all, stop, tell=lambda n: None):
                 p.encode()
                 s = os.stat(p)
             except UnicodeEncodeError:
-                bad.append(f"{short(p).encode(errors='replace').decode()}: the name has a broken letter, so it was left out")
+                bad.append(f"{short(p).encode(errors='replace').decode()}: the name contains an invalid character, so it was skipped")
                 continue
             except OSError as e:
                 bad.append(f"{short(p)}: {e.strerror}")
@@ -180,7 +180,7 @@ def copy(source, to, stop, tell=lambda n: None, aside=None):
     """One file, under another name until it was read again and is the same. Returns its size, time and SHA-256. `aside`: where a file goes that is in the way."""
     was = os.stat(long(source))
     if os.path.exists(long(to)) and not aside:
-        raise FileExistsError(17, "Another file with this name came there meanwhile")
+        raise FileExistsError(17, "Another file with this name has appeared there in the meantime")
     os.makedirs(long(os.path.dirname(to)), exist_ok=True)
     if shutil.disk_usage(long(os.path.dirname(to))).free < was.st_size + (64 << 20):
         raise OSError(28, "There is not enough space on that drive")
@@ -197,12 +197,12 @@ def copy(source, to, stop, tell=lambda n: None, aside=None):
             f.flush()
             os.fsync(f.fileno())
         if digest(part, stop, fresh=True) != h.digest():
-            raise OSError(23, "The copy was not the same, so it was deleted")
+            raise OSError(23, "The copy was not identical, so it was deleted")
         if digest(source, stop, fresh=True) != h.digest():  # the disk gave something else the first time, or it changed
             raise OSError(23, "Reading it twice gave two different results, so the copy was deleted")
         now = os.stat(long(source))
         if (now.st_size, now.st_mtime_ns) != (was.st_size, was.st_mtime_ns):
-            raise OSError(5, "It was changed while it was copied. Try again")
+            raise OSError(5, "It was changed while it was being copied. Try again")
         os.utime(long(part), ns=(was.st_atime_ns, was.st_mtime_ns))
         if aside and os.path.exists(long(to)):
             os.makedirs(long(os.path.dirname(aside)), exist_ok=True)
@@ -215,7 +215,7 @@ def copy(source, to, stop, tell=lambda n: None, aside=None):
         else:
             os.rename(long(part), long(to))  # Windows refuses when the name is taken
         if os.stat(long(to)).st_size != was.st_size:
-            raise OSError(23, "The copy is not there as it should be. Check the server")
+            raise OSError(23, "The copy is missing or not as it should be. Check the server")
         return was.st_size, was.st_mtime_ns, h.hexdigest()
     finally:
         try:
@@ -230,12 +230,12 @@ class Look:
         self.missing, self.different, self.only, self.same, self.errors, self.deep, self.left, self.old, self.empty = [], [], [], [], [], False, 0, [], False
 
     def text(self):
-        parts = [f"{len(self.same)} {'proven the same' if self.deep else 'there'}"]
-        for l, word in ((self.missing, "missing on the backup"), (self.different, "different or damaged"), (self.only, "only on the backup"), (self.errors, "could not be read")):
+        parts = [f"{len(self.same)} {'identical' if self.deep else 'in both places'}"]
+        for l, word in ((self.missing, "missing from the backup"), (self.different, "different or damaged"), (self.only, "only in the backup"), (self.errors, "could not be read")):
             if l:
                 parts.append(f"{len(l)} {word}")
         if self.left:
-            parts.append(f"{self.left} other files are not packed and NOT in this backup")
+            parts.append(f"{self.left} other file(s) not packed and NOT in this backup")
         return ", ".join(parts)
 
 
@@ -262,14 +262,14 @@ class Work(threading.Thread):
             for name, k in (("folder on this computer", "here"), ("backup", "there")):
                 self.say("status", f"Looking for the {name}...")
                 if not reach(self.b[k]):
-                    self.say("end", f"The {name} can't be reached now: {self.b[k]}", None)
+                    self.say("end", f"The {name} can't be reached at the moment: {self.b[k]}", None)
                     return
             r = getattr(self, self.todo[0])(*self.todo[1])
             self.say("end", "", r)
         except Stopped:
-            self.say("end", "Stopped. Files that were copied before are complete.", None)
+            self.say("end", "Stopped. The files copied so far are complete.", None)
         except Exception as e:
-            self.say("end", f"{type(e).__name__}: {e}" if not isinstance(e, OSError) else f"It could not go on: {e.strerror or e}", None)
+            self.say("end", f"{type(e).__name__}: {e}" if not isinstance(e, OSError) else f"It could not continue: {e.strerror or e}", None)
 
     def path(self, side, rel):
         return os.path.join(self.b[side], rel)
@@ -278,8 +278,8 @@ class Work(threading.Thread):
     def compare(self, deep=False):
         look, stop = Look(), self.halt
         look.deep = deep
-        here, bad, look.left, _ = scan(self.b["here"], self.b["all"], stop, lambda n: self.say("status", f"Reading this computer: {n} files"))
-        there, worse, _, look.old = scan(self.b["there"], self.b["all"], stop, lambda n: self.say("status", f"Reading the backup: {n} files"))
+        here, bad, look.left, _ = scan(self.b["here"], self.b["all"], stop, lambda n: self.say("status", f"Reading this computer: {n} file(s)"))
+        there, worse, _, look.old = scan(self.b["there"], self.b["all"], stop, lambda n: self.say("status", f"Reading the backup: {n} file(s)"))
         self.both()
         look.errors, look.empty = bad + worse, not there and bool(self.known)
         doubt, free = [], {}
@@ -294,7 +294,7 @@ class Work(threading.Thread):
             used.add(match)
             other, m, then = there[match]
             if n != m:
-                look.different.append((rel, other, n, f"another size on the backup: {size(m)}"))
+                look.different.append((rel, other, n, f"different size in the backup: {size(m)}"))
             elif deep or abs(time_ - then) > 2 * 10 ** 9:  # another date says little: only the content counts
                 doubt.append((rel, other, n))
             else:
@@ -314,7 +314,7 @@ class Work(threading.Thread):
     def both(self):
         for k in ("here", "there"):
             if not reach(self.b[k]):
-                raise OSError(0, f"{self.b[k]} is gone. Files that were copied before are complete")
+                raise OSError(0, f"{self.b[k]} is no longer there. The files copied so far are complete")
 
     def remember(self, rel, sha):
         s = os.stat(long(self.path("here", rel)))
@@ -341,7 +341,7 @@ class Work(threading.Thread):
                 raise Stopped
             if errors:
                 side, why = errors[0]
-                look.different.append((rel, other, n, f"can't be read {'on the backup' if side == 'there' else 'on this computer'}: {why}"))
+                look.different.append((rel, other, n, f"can't be read {'in the backup' if side == 'there' else 'on this computer'}: {why}"))
             elif got["here"] == got["there"]:
                 look.same.append((rel, other, n))
                 self.remember(rel, got["here"].hex())
@@ -366,7 +366,7 @@ class Work(threading.Thread):
             raise Stopped
         self.both()  # without the server every file there would look damaged
         if done < len(paths):
-            raise OSError(0, "fka.exe stopped before it was done")
+            raise OSError(0, "fka.exe stopped before it had finished")
         return out
 
     def judge(self, look):
@@ -376,7 +376,7 @@ class Work(threading.Thread):
         for d in list(look.different):
             a, b = self.path("here", d[0]) in bad, self.path("there", d[1]) in bad
             words = ("both are damaged" if a and b else "yours is damaged, the backup is good" if a else "the backup is damaged, yours is good" if b
-                     else self.by_book(d) or ("both are good, but not the same file" if d in pairs else d[3] + "; not known which one is good"))
+                     else self.by_book(d) or ("both are good, but they are different files" if d in pairs else d[3] + "; it is not known which one is good"))
             look.different[look.different.index(d)] = (*d[:3], words)
 
     def by_book(self, d):
@@ -417,7 +417,7 @@ class Work(threading.Thread):
         need = sum(f[2] for f in good)
         free = shutil.disk_usage(long(self.b[target])).free
         if need + (64 << 20) > free:
-            raise OSError(28, f"there is not enough space. It needs {size(need)}, and {size(free)} is free. Nothing was copied")
+            raise OSError(28, f"there is not enough space: {size(need)} is needed and {size(free)} is free. Nothing was copied")
         meter = Meter(self.say, "Bringing back" if back else "Copying", sum(f[2] for f in good))
         stamp = datetime.datetime.now().strftime("%Y-%m-%d %H%M%S")
         try:
@@ -440,7 +440,7 @@ class Work(threading.Thread):
         """Compares, and copies what is missing."""
         look = self.compare()
         if look.empty:
-            raise OSError(0, "this backup is empty now, though files were copied there before. Is it the right drive or folder? To fill it again, use Compare and then \"Copy to the backup\"")
+            raise OSError(0, "this backup is now empty, although files were copied there before. Is this the right drive or folder? To fill it again, use Compare and then \"Copy to the backup\"")
         for p in look.old:  # copies that were cut off, by a power failure for example. A day old, so nobody is writing them
             try:
                 if time.time() - os.path.getmtime(p) > 86400:
@@ -469,7 +469,7 @@ class Meter:
 
 
 # -- the window
-GROUPS = (("missing", "Missing on the backup"), ("different", "Different or damaged"), ("only", "Only on the backup"), ("errors", "Could not be read"), ("same", "The same on both"))
+GROUPS = (("missing", "Missing from the backup"), ("different", "Different or damaged"), ("only", "Only in the backup"), ("errors", "Could not be read"), ("same", "Identical on both sides"))
 
 
 class Backups(Window):
@@ -479,7 +479,7 @@ class Backups(Window):
         super().__init__(root, "Backup to a server or drive", "980x640")
         self.exe, self.work, self.look, self.got, self.rows, self.then = exe, None, None, collections.deque(), {}, None
         self.note("Copies your archive to a server, a network drive or another disk, and shows what is missing or damaged there. Every copy is read again and compared. "
-                  "Nothing is ever deleted or overwritten: a file that must make place for a good one goes to the folder \"" + ASIDE + "\".")
+                  "Nothing is ever deleted or overwritten: if a file has to be replaced by a good one, it is moved to the folder \"" + ASIDE + "\".")
         self.list = self.table(self.body, (("Backup", 280), ("Last time", 120), ("Result", 260)), ("This computer", 270), 4, "browse")
         self.list.access_name = "Backups"
         for c in ("Backup", "Last time", "Result"):
@@ -499,10 +499,10 @@ class Backups(Window):
         self.buttons["deep"].pack(side="right", padx=6)
         self.buttons["compare"] = ttk.Button(r, text="Compare", command=lambda: self.start("compare"))
         self.buttons["compare"].pack(side="right")
-        self.files = self.table(self.body, (("Size", 90), ("What", 330)), ("File", 480), 10)
+        self.files = self.table(self.body, (("Size", 90), ("Status", 330)), ("File", 480), 10)
         self.files.access_name = "Files of this backup"
-        self.files.heading("What", anchor="w")
-        self.files.column("What", anchor="w", stretch=True)
+        self.files.heading("Status", anchor="w")
+        self.files.column("Status", anchor="w", stretch=True)
         self.files.bind("<<TreeviewSelect>>", lambda e: self.name())
         self.tip2 = Tip(self.files, lambda row, column: "" if column == "#1" or self.tip2.fits(row, column, 50 if column == "#0" else 8) else self.files.item(row, "text") if column == "#0" else self.files.set(row, column))
         r = self.row()
@@ -533,7 +533,7 @@ class Backups(Window):
             self.list.selection_set(chosen if chosen in rows else rows[0])
             self.list.focus(self.list.selection()[0])
         else:
-            self.status.set("Begin with \"New backup...\": choose the folder of your archive, and a folder on the server.")
+            self.status.set("Start with \"New backup...\" and choose the folder of your archive and a folder on the server.")
         self.changed()
 
     def chosen(self):
@@ -562,7 +562,7 @@ class Backups(Window):
 
     def remove(self):
         b = self.chosen()
-        if b and not self.work and messagebox.askyesno("Backup", f"Take this backup out of the list?\n\n{b['here']}\n{b['there']}\n\nAll files stay where they are, here and on the backup.", parent=self):
+        if b and not self.work and messagebox.askyesno("Backup", f"Remove this backup from the list?\n\n{b['here']}\n{b['there']}\n\nAll files stay where they are, on this computer and in the backup.", parent=self):
             save([x for x in load() if x["id"] != b["id"]])
             if os.path.exists(book(b)):
                 os.unlink(book(b))
@@ -701,13 +701,13 @@ class Backups(Window):
         to = [x for x, back in l if not back]
         back = not to
         todo = to or [x for x, _ in l]
-        if todo and messagebox.askyesno("Backup", f"{len(todo)} file(s) {'on this computer' if back else 'on the backup'} are damaged{'' if back else ' or older'}, and the other copy is good.\n\nReplace them with the good copy? "
-                                        f"The files that are there now are kept in the folder \"{ASIDE}\"" + (" on this computer." if back else " on the backup."), parent=self):
+        if todo and messagebox.askyesno("Backup", f"{len(todo)} file(s) {'on this computer' if back else 'in the backup'} are damaged{'' if back else ' or older'}, but the other copy is good.\n\nReplace them with the good copy? "
+                                        f"The files that are there now are kept in the folder \"{ASIDE}\"" + (" on this computer." if back else " in the backup."), parent=self):
             self.start("transfer", todo, back, True)
 
     def destroy(self):
         if self.work:
-            if not messagebox.askyesno("Backup", "It is still working. Stop and close?\n\nFiles that were copied are complete, and the next time it goes on with the rest.", parent=self):
+            if not messagebox.askyesno("Backup", "The backup is still running. Stop it and close?\n\nThe files copied so far are complete, and the next backup continues with the rest.", parent=self):
                 return
             if self.work:
                 self.work.stop()
@@ -738,8 +738,8 @@ class Edit(tk.Toplevel):
             c.pack(side="left")
         self.all = tk.IntVar(self, b["all"])
         ttk.Checkbutton(f, text="Also copy all other files in this folder", variable=self.all).pack(anchor="w", pady=(10, 0))
-        ttk.Label(f, style="Grey.TLabel", wraplength=520, justify="left", text="On (safest): everything in the folder, so also originals, and the small files that Lightroom and others keep next to photos (.xmp). "
-                  "Off: only .fka and .arwz files. Everything else then has no backup.").pack(anchor="w", padx=20)
+        ttk.Label(f, style="Grey.TLabel", wraplength=520, justify="left", text="On (safest): copies everything in the folder, including originals and the small files that Lightroom and other programs keep next to photos (.xmp). "
+                  "Off: copies only .fka and .arwz files. Everything else then has no backup.").pack(anchor="w", padx=20)
         r = ttk.Frame(f)
         r.pack(fill="x", pady=(12, 0))
         ttk.Button(r, text="Cancel", command=self.destroy).pack(side="right")
@@ -756,22 +756,22 @@ class Edit(tk.Toplevel):
             p = v.get().strip().strip('"').strip()
             self.b[name] = os.path.normpath(p) if p else ""
         self.b["all"] = self.all.get()
-        error = wrong(self.b) or next((f"This is no full path: {self.b[k]}" for k in ("here", "there") if not os.path.isabs(self.b[k])), "")
+        error = wrong(self.b) or next((f"This is not a full path: {self.b[k]}" for k in ("here", "there") if not os.path.isabs(self.b[k])), "")
         if not error and not reach(self.b["here"]):
-            error = f"This folder is not there: {self.b['here']}"
+            error = f"This folder does not exist: {self.b['here']}"
         if error:
             messagebox.showwarning("Backup", error, parent=self)
             return
         if len({os.path.splitdrive(os.path.realpath(self.b[k]))[0].lower() for k in ("here", "there")}) == 1 and not messagebox.askyesno(
-                "Backup", "Both folders are on the same drive. If that drive breaks, both are gone.\n\nUse it anyway?", icon="warning", default="no", parent=self):
+                "Backup", "Both folders are on the same drive. If that drive fails, you lose both.\n\nUse it anyway?", icon="warning", default="no", parent=self):
             return
         if not reach(self.b["there"]):
-            if not messagebox.askyesno("Backup", f"This folder is not there now:\n\n{self.b['there']}\n\nMake it? If the server is off, choose No and try again later.", parent=self):
+            if not messagebox.askyesno("Backup", f"This folder does not exist at the moment:\n\n{self.b['there']}\n\nCreate it? If the server is off, choose No and try again later.", parent=self):
                 return
             try:
                 os.makedirs(long(self.b["there"]))
             except OSError as e:
-                messagebox.showerror("Backup", f"It can't be made: {e.strerror}", parent=self)
+                messagebox.showerror("Backup", f"It can't be created: {e.strerror}", parent=self)
                 return
         old = self.b["id"]
         if (self.b["here"], self.b["there"]) != self.was:  # another backup: what was written down doesn't hold for it

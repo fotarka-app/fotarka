@@ -51,7 +51,7 @@ check("the window says it by itself", len(asked) == 1 and "can't run" in asked[0
 command = jobs.command
 jobs.command, jobs.schtasks = (lambda: (q("gone.exe"), "")), (lambda *a: "")
 asked.clear(), s.now()
-check("the program is gone", len(asked) == 1 and "gone.exe is gone" in asked[0], asked)
+check("the program is gone", len(asked) == 1 and "gone.exe is no longer there" in asked[0], asked)
 jobs.save([])
 jobs.command = command
 made = []

@@ -55,7 +55,7 @@ fka("pack", one)
 with Locked(one):
     for mode in ("pack", "compare"):
         said = fka(mode, one)[1]
-        check(f"{mode}: a locked original", any(l[0] == "fail" and "Can't read this file" in l[2] for l in said) and not any("in the way" in l[-1] or "not what is in" in l[-1] for l in said), said)
+        check(f"{mode}: a locked original", any(l[0] == "fail" and "Can't read this file" in l[2] for l in said) and not any("in the way" in l[-1] or "different from what is in" in l[-1] for l in said), said)
 app.add([one]), wait(lambda: not app.adding)
 os.rename(one, one + ".away")
 button("Compress").invoke(), wait()
@@ -117,7 +117,7 @@ odd = os.path.join(WORK, "odd")
 q = packed(odd, 2)
 os.rename(q[1], os.path.join(odd, "broken \ud800.jpg"))
 app.add([odd]), wait(lambda: not app.adding, 10)
-check("a name with a broken letter is told", len(app.items) == 1 and "broken letter" in app.status.get(), app.status.get())
+check("a name with a broken letter is told", len(app.items) == 1 and "invalid character" in app.status.get(), app.status.get())
 button("Compress").invoke(), wait()
 check("and the others are compressed", os.path.exists(q[0] + ".fka"), state(q[0]))
 app.clear()

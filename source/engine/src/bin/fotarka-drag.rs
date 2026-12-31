@@ -482,7 +482,7 @@ extern "system" fn run(w: P, m: u32, a: usize, b: isize) -> isize {
                 // Without holding our state: messages arrive during the drag.
                 if !hand_over(&files, program, at, ours) {
                     let place = files.first().and_then(|f| f.parent()).map_or(String::new(), |p| p.display().to_string());
-                    with(|s| say(s, format!("The program didn't take the files. They are restored in {place}"), 12));
+                    with(|s| say(s, format!("The program didn't accept the files. The restored files are in {place}"), 12));
                 }
             }
             0

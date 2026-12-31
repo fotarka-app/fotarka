@@ -76,7 +76,7 @@ clean()
 state = sha(file)
 noisy(1000, 700, k=6).save(os.path.join(WORK, "more.jpg"), quality=90)
 code, said = fka("add", file, os.path.join(WORK, "more.jpg"), new)
-check("names that are there: refused, and counted", code and words(said, "fail")[0][2].startswith("3 ") and "more.jpg" in words(said, "fail")[0][2] and sha(file) == state and os.listdir(box) == ["Film.dra.fka"], said)
+check("names that are there: refused, and counted", code and words(said, "fail")[0][2].startswith("Some of these files are already in the archive (3)") and "more.jpg" in words(said, "fail")[0][2] and sha(file) == state and os.listdir(box) == ["Film.dra.fka"], said)
 write(os.path.join(new, "later.txt"), b"later")
 code, said = fka("add", file, os.path.join(WORK, "more.jpg"), new, "--leave")
 want[os.path.join("new", "later.txt")] = facts(new)["later.txt"]

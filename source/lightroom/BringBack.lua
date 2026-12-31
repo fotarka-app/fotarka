@@ -7,7 +7,7 @@ LrFunctionContext.postAsyncTaskWithContext('Fotarka bring back', function(contex
 	LrDialogs.attachErrorDialogToFunctionContext(context)
 	local paths, photos = Work.chosen(function(p) return not LrFileUtils.exists(p) and (LrFileUtils.exists(p .. '.fka') or LrFileUtils.exists(p .. '.arwz')) end)
 	if #paths == 0 then
-		LrDialogs.message('None of the chosen photos is archived.', 'An archived photo is missing in its folder, and has a .fka file there.', 'info')
+		LrDialogs.message('None of the selected photos is archived.', 'An archived photo is missing from its folder and has a .fka file there instead.', 'info')
 		return
 	end
 	local got = Work.run('bring', paths)

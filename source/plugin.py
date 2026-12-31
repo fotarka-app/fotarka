@@ -43,7 +43,7 @@ class Plugin:
         self.step, before, good = "Testing every packed file", tools.states(ready), []
         for e in self.follow("compare", "--bin", files=[(p, p) for p in ready]):
             if e[0] == "ok" and e[1] in self.looks:  # nobody is asked here, so it stays
-                self.result[e[1]] = f"packed, but the original looks damaged ({self.looks[e[1]]}), so it stays. Is there a good copy on the camera card?"
+                self.result[e[1]] = f"packed, but the original looks damaged ({self.looks[e[1]]}), so it stays. Is there still a good copy on the camera card?"
             elif e[0] == "ok":
                 good.append(e[1])
             else:

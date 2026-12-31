@@ -59,7 +59,7 @@ check("the option is off by default", options.DEFAULTS["copy_rest"] == "0" and a
 app.add([src]), wait(lambda: not app.adding)
 app.folder.set(out)
 app.status.set(""), press("Compress"), wait(lambda: app.status.get().startswith("Done"))
-check("without it: not a full copy, and the option is named", app.hinted == "copy" and "Copy files that don't get smaller" in app.hint_text["text"] and "not copied" in state(join(src, "noise.heic")) and "3 left as they are" in app.status.get(), (app.hint_text["text"], app.status.get()))
+check("without it: not a full copy, and the option is named", app.hinted == "copy" and "copy files that don't get smaller" in app.hint_text["text"] and "not copied" in state(join(src, "noise.heic")) and "3 left as they are" in app.status.get(), (app.hint_text["text"], app.status.get()))
 app.set["copy_rest"] = "1"
 app.status.set(""), press("Compress"), wait(lambda: app.status.get().startswith("Done"))
 check("with it: all is there", files(join(out, "Photos")) == sorted(["a.jpg.fka", *rest]) and all(sha(to(n)) == before[n] for n in rest), files(out))

@@ -104,7 +104,7 @@ class Bars(tk.Canvas):
     def __init__(self, parent, tree, numbers):
         super().__init__(parent, width=170, highlightthickness=0, borderwidth=0)
         self.tree, self.numbers, self.waiting = tree, numbers, None  # numbers(row) -> (before, after, the largest before in the same folder)
-        self.access_name = "Bars: the size of each file, and what is left of it. The columns of the list have the same as numbers."
+        self.access_name = "Bars: the size of each file, and how much of it is left. The columns of the list show the same in numbers."
         self.bind("<Configure>", lambda e: self.soon())
         self.bind("<MouseWheel>", lambda e: tree.yview_scroll(-e.delta // 120 * 3, "units"))
         self.bind("<Button-1>", self.click)
@@ -137,7 +137,7 @@ class Bars(tk.Canvas):
                 continue
             if first:
                 self.create_rectangle(0, 0, wide, box[1], fill=C["button"], width=0)
-                self.create_text(8, box[1] / 2, text="Size, and what is left", anchor="w", fill=C["text"], font="TkDefaultFont")
+                self.create_text(8, box[1] / 2, text="Size, and how much is left", anchor="w", fill=C["text"], font="TkDefaultFont")
                 first = False
             top, high = box[1], box[3]
             if row in chosen:
@@ -183,7 +183,7 @@ class Map(tk.Canvas):
     def __init__(self, parent, choose, told):
         super().__init__(parent, height=150, highlightthickness=0, borderwidth=0, takefocus=0)
         self.choose, self.told = choose, told  # called with the path that was clicked, and with a line of text about the one under the mouse
-        self.access_name = "Map of the sizes. The list has the same as numbers."
+        self.access_name = "Map of the sizes. The list shows the same in numbers."
         self.inside, self.waiting, self.blocks, self.chosen, self.over = {}, None, [], (), None
         self.bind("<Configure>", lambda e: self.soon())
         self.bind("<Motion>", self.moved)
@@ -274,7 +274,7 @@ class Map(tk.Canvas):
 
 def told(path, before, after):
     if before and not after:
-        return f"{path}   {size(before)}, and takes no space: the same file is in here twice"
+        return f"{path}   {size(before)}, and takes up no space: the same file is in this archive twice"
     return f"{path}   {size(before)} \u2192 {size(after)}" + (f" ({percent(after, before)})" if before else "")
 
 
@@ -282,7 +282,7 @@ class Key(tk.Canvas):
     """What the colours of the map mean."""
     def __init__(self, parent):
         super().__init__(parent, height=18, width=560, highlightthickness=0, borderwidth=0)
-        self.access_name = "Blue: photos, orange: videos, green: other files. The bright part is what is left."
+        self.access_name = "Blue: photos, orange: videos, green: other files. The bright part shows how much is left."
         self.recolour()
 
     def recolour(self):

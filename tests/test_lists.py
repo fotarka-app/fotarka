@@ -16,7 +16,7 @@ app.add([p]), wait(lambda: not app.adding), press("Compress"), wait()
 check("a text is called what it is not", all(state(q(f"text.{e}")).startswith(f"This is not a {n}") for e, n in (("jpg", "JPEG"), ("png", "PNG"), ("tif", "TIFF"), ("bmp", "BMP"), ("gif", "GIF"))), [state(q(f"text.{e}")) for e in ("jpg", "png", "tif", "bmp", "gif")])
 check("another picture with that name is fine", "not a" not in state(q("png inside.jpg")), state(q("png inside.jpg")))
 text = app.status.get()
-check("the line at the end reads well", text.startswith("Done in 0:") and text.endswith("5 need a look") and ",  " not in text, text)
+check("the line at the end reads well", text.startswith("Done in 0:") and text.endswith("5 need your attention") and ",  " not in text, text)
 
 names = lambda: [app.path_of(r) for r in app.tree.get_children()]
 for falling in (False, True):

@@ -18,11 +18,11 @@ for m in (app_module.messagebox, tools.messagebox):
 
 # -- a second batch is checked too
 a = photos(os.path.join(WORK, "a"), *(f"{k}.jpg" for k in range(7)))
-app.add(a[:3]), press("Compress"), wait()
+app.add(a[:3]), wait(lambda: not app.adding), press("Compress"), wait()
 answers[:] = [True]
 press("Check"), wait()
 check("the first batch is checked after a question", len(asked) == 1 and len(worked()) == 3, (asked, worked()))
-app.add(a[3:]), press("Compress"), wait()
+app.add(a[3:]), wait(lambda: not app.adding), press("Compress"), wait()
 answers[:] = [True]
 press("Check"), wait()
 check("the second one too: all are checked", len(asked) == 1 and "also the packed files of the 4" in asked[0] and worked() == {q + ".fka" for q in a}, (asked, worked()))
@@ -110,7 +110,7 @@ row = next(r for r, q in s.known.items() if q == a[2])
 s.list.selection_set(row), asked.clear()
 answers[:] = [True]
 s.forget(), wait(lambda: False, .6)
-check("forgetting a file of an added folder is explained", len(asked) == 2 and "1 of them are also in a folder" in asked[1] and a[2] not in s.known.values(), asked)
+check("forgetting a file of an added folder is explained", len(asked) == 2 and "added here (1)" in asked[1] and a[2] not in s.known.values(), asked)
 old = str(s.chart["background"])
 app.set["theme"] = "dark" if style.C["back"] == style.LIGHT["back"] else "light"
 app.options_changed(), root.update()

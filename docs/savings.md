@@ -81,7 +81,7 @@ These measurements were made in December 2026 with version 1.6.0. Every number i
 ² paq8px is too slow for files of this size: it packs about 0.01 MB of JPEG photos per second. ZPAQ reached about 0.3 MB per second. Fotarka with 4 threads reached 2.4 MB per second with JPEG photos, and 0.2 with the smallest setting. Restoring with paq8px takes just as long as packing.
 
 - This is a small number of files, from one person and a handful of devices. The PNG and TIFF files are photos that were saved in these formats. The large tables above cover many more cameras, but only for Fotarka.
-- Fotarka was measured without repair data, because the other programs don't add any. With repair data, its files are about 1.6% larger.
+- Fotarka was measured without repair data, because the other programs don't add any. With repair data, its files are about 1.8% larger.
 - RAW photos from other brands were not compared, because no samples were available for this measurement.
 
 ## Speed, compared with other programs

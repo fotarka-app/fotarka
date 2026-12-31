@@ -43,7 +43,7 @@ class Archive:
     def place(self):
         """In words: where it is."""
         disk = f'"{self.label}"' if self.label else os.path.splitdrive(self.path)[0]
-        return {"here": self.now, "away": f"Not connected: {disk}, {self.path}", "gone": f"Not there any more: {self.path}"}.get(self.state, self.path)
+        return {"here": self.now, "away": f"Not connected: {disk}, {self.path}", "gone": f"No longer there: {self.path}"}.get(self.state, self.path)
 
 
 def key(path, serial):

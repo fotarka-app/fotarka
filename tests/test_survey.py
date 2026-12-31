@@ -54,7 +54,7 @@ added = []
 w = survey.Overview(root, EXE, app.set, "", "8", added.extend, p)
 w.start(), wait(lambda: not w.busy)
 n = len(before)
-check("nothing is packed yet", f"0 files are packed, {n} are not" in w.status.get() and "You could save" not in w.status.get() and "Measure" in w.status.get(), w.status.get())
+check("nothing is packed yet", f"0 file(s) packed, {n} not packed yet" in w.status.get() and "You could save" not in w.status.get() and "Measure" in w.status.get(), w.status.get())
 w.destroy()
 app.add([p]), wait(lambda: not app.adding), press("Compress"), wait()
 packed = [e for e in seen if e[0] == "ok"]
@@ -63,7 +63,7 @@ noisy(200, 210).save(q("sub", "later.png"))
 w = survey.Overview(root, EXE, app.set, "", "8", added.extend, p)
 w.start(), wait(lambda: not w.busy)
 rows = {w.tree.item(r, "text"): (r, w.tree.item(r, "values")) for r in w.tree.get_children()}
-check("packed files count, also without their original", w.status.get().startswith(f"{len(packed)} files are packed"), (w.status.get(), len(packed)))
+check("packed files count, also without their original", w.status.get().startswith(f"{len(packed)} file(s) packed"), (w.status.get(), len(packed)))
 check("folders with their names", {"sub", "été 2026", "(in the folder itself)"} == set(rows), list(rows))
 w.tree.selection_set(rows["sub"][0]), root.update()
 check("the chosen folder: only what is not packed", q("sub", "later.png") in w.those() and not any("n1.png" in x for x in w.those()), w.those())

@@ -123,8 +123,8 @@ class Trial(Worker):
     def __init__(self, root, exe, values, threads, folder=None):
         super().__init__(root, "Test with your own photos", "960x560")
         self.exe, self.values, self.threads, self.sums, self.bad = exe, values, threads, {}, []
-        self.note("Packs copies of your files in a temporary folder, restores them there, and compares every byte with your original. Your files are only read, and the copies are deleted. "
-                  "\"Copy the result\" gives a text with cameras and numbers, without names of files or folders.")
+        self.note("Packs copies of your files in a temporary folder, restores them there, and compares every byte with your original. Your files are only read, and the copies are deleted afterwards. "
+                  "\"Copy the result\" gives you a text with cameras and numbers, but without file or folder names.")
         r = self.row()
         self.folder = tk.StringVar(self, folder or "")
         ttk.Label(r, text="Folder:").pack(side="left")
@@ -134,18 +134,18 @@ class Trial(Worker):
         style.path_field(e, self.folder)
         ttk.Button(r, text="Choose...", command=self.choose).pack(side="left")
         r = self.row()
-        ttk.Label(r, text="Test, of every kind and camera:").pack(side="left")
+        ttk.Label(r, text="Files to test per file type and camera:").pack(side="left")
         self.most = tk.StringVar(self, "10 files")
         c = ttk.Combobox(r, textvariable=self.most, values=list(self.MOST), state="readonly", width=12)
-        c.access_name = "How many files of every kind and camera"
+        c.access_name = "How many files per file type and camera"
         c.pack(side="left", padx=6)
         self.go = ttk.Button(r, text="Start the test", command=self.start)
         self.go.pack(side="left", padx=6)
-        self.tree = self.table(self.body, (("Tested", 70), ("Identical", 80), ("Wrong", 70), ("Left as is", 80), ("Before", 90), ("After", 90), ("Size left", 80)), ("Kind and camera", 300))
-        self.tree.access_name = "Result for every kind and camera"
+        self.tree = self.table(self.body, (("Tested", 70), ("Identical", 80), ("Wrong", 70), ("Left as is", 80), ("Before", 90), ("After", 90), ("Size left", 80)), ("File type and camera", 300))
+        self.tree.access_name = "Result for each file type and camera"
         self.bar = ttk.Progressbar(self.body)
         self.bar.pack(fill="x", pady=(6, 2))
-        self.status = tk.StringVar(self, "Choose a folder with photos or videos of your camera.")
+        self.status = tk.StringVar(self, "Choose a folder with photos or videos from your camera.")
         l = ttk.Label(self.body, textvariable=self.status, justify="left", wraplength=900)
         l.live = True
         l.pack(anchor="w")
@@ -176,13 +176,13 @@ class Trial(Worker):
     # in the background
     def work(self, top, most):
         self.say("status", "Looking for photos and videos...")
-        files = [(p, b) for p, b in walk(top, self.values, self.halt, lambda n: self.say("status", f"{n} files found"), self.bad) if b and not options.packed(p)]
+        files = [(p, b) for p, b in walk(top, self.values, self.halt, lambda n: self.say("status", f"{n} file(s) found"), self.bad) if b and not options.packed(p)]
         names = {}
         for e in self.engine("camera", files=[(p, p) for p, _ in files]) if files else ():
             if e[0] == "camera":
                 names[e[1]] = e[2]
                 if len(names) % 50 == 0:
-                    self.say("status", f"Reading which camera made them: {len(names)} of {len(files)}")
+                    self.say("status", f"Identifying the cameras: {len(names)} of {len(files)}")
         groups = {}
         for p, b in files:
             groups.setdefault((kind(p), names.get(p, "")), []).append((b, p))
@@ -205,7 +205,7 @@ class Trial(Worker):
     def some(self, base, part):
         need, free = 2 * sum(p[2] for p in part), shutil.disk_usage(base).free
         if need + (1 << 30) > free:
-            raise OSError(28, f"The temporary folder has not enough space: {size(need)} is needed, {size(free)} is free")
+            raise OSError(28, f"There is not enough space in the temporary folder: {size(need)} is needed and {size(free)} is free")
         packed, back = os.path.join(base, "packed"), os.path.join(base, "back")
         own = {"FOTARKA_SETTINGS": os.path.join(base, "settings")}  # so that the test isn't counted in the statistics
         os.makedirs(own["FOTARKA_SETTINGS"], exist_ok=True)
@@ -238,7 +238,7 @@ class Trial(Worker):
                 raise Stopped
             why, n = "", 0
             if p not in made:
-                why = "fka.exe stopped before it was done"
+                why = "fka.exe stopped before it had finished"
             else:
                 q, n = made[p]
                 try:
@@ -298,7 +298,7 @@ class Trial(Worker):
         n = t["good"] + t["wrong"] + t["kept"]
         if n:
             self.copier.configure(state="normal")
-            words += f"{n} files tested in {clock(time.time() - self.began)}: {t['good']} came back identical, {t['wrong']} went wrong" + (f", {t['kept']} are left as they are because they don't get smaller" if t["kept"] else "") + "."
+            words += f"{n} file(s) tested in {clock(time.time() - self.began)}: {t['good']} restored identically, {t['wrong']} went wrong" + (f", {t['kept']} left unchanged because packing doesn't make them smaller" if t["kept"] else "") + "."
         self.status.set(words + ("\n" + "\n".join(self.bad[:3]) + (f"\n... and {len(self.bad) - 3} more" if len(self.bad) > 3 else "") if self.bad else ""))
 
     def on_end(self, _):
@@ -308,11 +308,11 @@ class Trial(Worker):
         self.finish("Stopped. ")
 
     def on_error(self, text):
-        self.finish(f"The test could not go on: {text}. ")
+        self.finish(f"The test could not continue: {text}. ")
 
     def text(self):
         """For somebody else: no names of files or folders."""
-        out = [f"{self.version}, test with own files", "Kind and camera | tested | identical | wrong | left as is | before | after | size left"]
+        out = [f"{self.version}, test with my own files", "File type and camera | tested | identical | wrong | left as is | before | after | size left"]
         out += [" | ".join([" ".join(g).strip(), *map(str, self.cells(s))]) for g, s in sorted(self.sums.items())]
         return "\n".join(out)
 
@@ -329,19 +329,19 @@ class Overview(Worker):
     def __init__(self, root, exe, values, out, threads, add, folder=None):
         super().__init__(root, "What isn't packed yet", "980x580")
         self.exe, self.values, self.out, self.threads, self.add, self.found = exe, values, out, threads, add, {}
-        self.note("Looks for photos and videos that have no .fka next to them" + (f", or in {out}" if out else "") + ". What could be saved is a guess from what your files of the same kind saved before.")
+        self.note("Finds photos and videos that have no .fka file next to them" + (f", or in {out}" if out else "") + ". The possible savings are an estimate, based on what your files of the same type have saved so far.")
         r = self.row()
         self.folder = tk.StringVar(self, folder or "")
         ttk.Label(r, text="Folder:").pack(side="left")
         e = ttk.Entry(r, textvariable=self.folder)
-        e.access_name = "Folder to look in"
+        e.access_name = "Folder to search"
         e.pack(side="left", fill="x", expand=True, padx=6)
         style.path_field(e, self.folder)
         e.bind("<Return>", lambda e: self.start())
         ttk.Button(r, text="Choose...", command=self.choose).pack(side="left")
-        self.go = ttk.Button(r, text="Look", command=self.start)
+        self.go = ttk.Button(r, text="Search", command=self.start)
         self.go.pack(side="left", padx=(6, 0))
-        self.tree = self.table(self.body, (("Packed", 80), ("Not packed", 90), ("Size", 100), ("Could save", 110), ("Nothing to win", 100)), ("Folder", 420))
+        self.tree = self.table(self.body, (("Packed", 80), ("Not packed", 90), ("Size", 100), ("Possible savings", 110), ("Can't shrink", 100)), ("Folder", 420))
         self.tree.access_name = "Folders"
         self.tree.bind("<<TreeviewSelect>>", lambda e: self.name())
         self.tip = Tip(self.tree, lambda row, column: self.tree.item(row, "text") if column == "#0" and not self.tip.fits(row, column, 40) else "")
@@ -379,7 +379,7 @@ class Overview(Worker):
     def work(self, top):
         """{folder: [packed, [(path, bytes)], nothing to win, could save, bytes that are not known]}. Subfolders of subfolders count in the first one."""
         bad, out, photos, packed = [], {}, [], set()
-        for p, b in walk(top, self.values, self.halt, lambda n: self.say("status", f"{n} files found"), bad):
+        for p, b in walk(top, self.values, self.halt, lambda n: self.say("status", f"{n} file(s) found"), bad):
             packed.add(os.path.normcase(options.plain(p))) if options.packed(p) else photos.append((p, b))
         kept = {(l[0], l[1]) for l in lines(jobs.KEPT) if len(l) > 2 and (l[-1] == "6" and len(l) > 3 or not l[0].lower().endswith(jobs.AGAIN))}
         ratio = guesses()
@@ -418,27 +418,27 @@ class Overview(Worker):
         self.status.set(text)
 
     def on_stopped(self):
-        self.go.configure(text="Look")
+        self.go.configure(text="Search")
         self.status.set("Stopped.")
 
     def on_error(self, text):
-        self.go.configure(text="Look")
-        self.status.set(f"It could not go on: {text}")
+        self.go.configure(text="Search")
+        self.status.set(f"The search could not continue: {text}")
 
     @staticmethod
     def saving(save, unknown):
         return "" if not save and not unknown else "not known" if not save else f"about {size(save)}" + ("+" if unknown else "")
 
     def on_end(self, r):
-        self.go.configure(text="Look")
+        self.go.configure(text="Search")
         self.found, bad = r
         for name, (n, todo, none, save, unknown) in sorted(self.found.items(), key=lambda i: -sum(b for _, b in i[1][1])):
             row = self.tree.insert("", "end", text=name or "(in the folder itself)", values=(n, len(todo), size(sum(b for _, b in todo)) if todo else "", self.saving(save, unknown), none or ""))
             self.found[row] = self.found.pop(name)
         n, count, bytes_, save, unknown = (sum(x) for x in zip(*((f[0], len(f[1]), sum(b for _, b in f[1]), f[3], f[4]) for f in self.found.values()))) if self.found else (0,) * 5
-        text = "There are no photos or videos here." if not n and not count else f"Everything is packed: {n} files." if not count else f"{n} files are packed, {count} are not: {size(bytes_)}." + (f" You could save {self.saving(save, 0)}" + (" or more." if unknown else ".") if save else "")
+        text = "There are no photos or videos here." if not n and not count else f"Everything is packed: {n} file(s)." if not count else f"{n} file(s) packed, {count} not packed yet: {size(bytes_)}." + (f" You could save {self.saving(save, 0)}" + (" or more." if unknown else ".") if save else "")
         if unknown and count:
-            text += " For some kinds there is no experience yet: \"Measure the savings\" packs a few of them to see."
+            text += " For some file types, there is no estimate yet. \"Measure the savings\" packs a few of them to find out."
         if bad:
             text += f"\n{len(bad)} could not be read: {bad[0]}"
         self.status.set(text)

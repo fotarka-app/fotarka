@@ -24,7 +24,7 @@ class Facts(ttk.Frame):
     def __init__(self, parent):
         super().__init__(parent)
         self.values = {}
-        for k, name in enumerate(("Files", "Elapsed", "Done", "Time left", "Size left so far", "When done")):
+        for k, name in enumerate(("Files", "Elapsed", "Done", "Time left", "Size left so far", "Expected size")):
             ttk.Label(self, text=name + ":", style="Grey.TLabel").grid(row=k // 2, column=k % 2 * 2, sticky="w", padx=(0 if k % 2 == 0 else 16, 8), pady=1)
             v = self.values[name] = tk.StringVar(self)
             ttk.Label(self, textvariable=v).grid(row=k // 2, column=k % 2 * 2 + 1, sticky="w")
@@ -58,7 +58,7 @@ class Small(tk.Toplevel):
         self.line = ttk.Label(body, textvariable=self.text, justify="left", wraplength=500)
         self.line.live = True  # screen readers say what changes here
         self.after_done = tk.StringVar(self, app.set["small_close"])
-        self.box = ttk.Checkbutton(body, text="Close this window when all went well", variable=self.after_done, onvalue="1", offvalue="0", command=self.keep)
+        self.box = ttk.Checkbutton(body, text="Close this window if everything goes well", variable=self.after_done, onvalue="1", offvalue="0", command=self.keep)
         self.box.pack(anchor="w", pady=(10, 0))
         row = ttk.Frame(body)
         row.pack(fill="x", pady=(12, 0))
@@ -138,8 +138,8 @@ class Small(tk.Toplevel):
         if well and app.set["small_close"] == "1":
             app.close()
             return
-        self.title(("Done" if well else "Done, but look at the result" if self.begun and not app.ended_early() else "Not everything is done" if self.begun else "Nothing was done") + " - Fotarka")
-        self.name.set({"pack": "Compressed" if app.good else "Nothing was compressed", "check": "Checked", "repair": "Repaired", "compare": "Compared with the originals"}.get(app.mode, "Done") if self.begun and not app.ended_early() else "Not everything is done." if self.begun else "Nothing was done.")
+        self.title(("Done" if well else "Done, but check the result" if self.begun and not app.ended_early() else "Not everything was done" if self.begun else "Nothing was done") + " - Fotarka")
+        self.name.set({"pack": "Compressed" if app.good else "Nothing was compressed", "check": "Checked", "repair": "Repaired", "compare": "Compared with the originals"}.get(app.mode, "Done") if self.begun and not app.ended_early() else "Not everything was done." if self.begun else "Nothing was done.")
         if self.begun:
             self.bar.configure(value=float(app.bar["value"]))
         about = [f"{os.path.basename(p)}: {app.tree.set(app.items[p][0], 'state')}" for p in (app.job if self.begun else ()) if p in app.items and (p in app.problems or p in app.stayed_here)]

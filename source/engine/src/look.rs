@@ -2,8 +2,8 @@
 //! good copy on the camera card is erased. Only the plan of the file is read here, never its pixels.
 use std::io::{Read, Seek, SeekFrom};
 
-const CUT: &str = "it ends too early, so a part is missing";
-const NIL: &str = "there are only zeros where it should begin";
+const CUT: &str = "it ends too early, so part of it is missing";
+const NIL: &str = "it contains only zeros where the data should begin";
 
 /// A JPEG that has no end mark after its picture data.
 pub fn jpeg(d: &[u8]) -> Option<&'static str> {
@@ -93,7 +93,7 @@ fn boxes(f: &mut (impl Read + Seek), size: u64, video: bool) -> Option<&'static 
         at = at.saturating_add(n);
         if at > size && matches!(&h[4..8], b"mdat" | b"moov" | b"moof" | b"mfra" | b"meta") { return Some(CUT) }
     }
-    (video && !index).then_some("its index is missing, as after a recording that was broken off")
+    (video && !index).then_some("its index is missing, as happens when a recording is interrupted")
 }
 
 fn tiff(f: &mut (impl Read + Seek), size: u64, little: bool) -> Option<&'static str> {

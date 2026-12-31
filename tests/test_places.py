@@ -53,7 +53,7 @@ survey.Overview = lambda *a: opened.append(a)
 CHOICE["value"] = 2
 asked.clear(), offered.clear(), app.estimate()
 CHOICE["value"] = None
-check("Estimate leads to a whole folder", offered == [["Add files...", "Add folder...", "Look in a folder..."]] and len(opened) == 1, (offered, opened))
+check("Estimate leads to a whole folder", offered == [["Add files...", "Add folder...", "Search a folder..."]] and len(opened) == 1, (offered, opened))
 survey.Overview = real_overview
 
 # -- choosing files
@@ -74,7 +74,7 @@ app.folder.set(gone)
 wait(lambda: "can't be reached" in line()[0], 5)
 check("the window says that the folder can't be reached", "can't be reached" in line()[0] and line()[1] == "Warn.TLabel", line())
 work("Compress")
-check("Compress asks before the work", len(asked) == 1 and gone in asked[0] and "Nothing was done" in asked[0] and offered == [["Choose another folder...", "Save next to each file"]], (asked, offered))
+check("Compress asks before the work", len(asked) == 1 and gone in asked[0] and "Nothing has been done" in asked[0] and offered == [["Choose another folder...", "Save next to each file"]], (asked, offered))
 check("Cancel does nothing", not seen and all(state(p) == "" for p in app.items) and app.folder.get() == gone and not os.path.exists(one + ".fka"), seen)
 check("and all buttons work again", str(button("Compress")["state"]) == "normal" and str(app.stop_button["state"]) == "disabled")
 app_module.filedialog.askdirectory = lambda **k: ""
@@ -99,7 +99,7 @@ check("the line says so", "next to its photo" in line()[0], line())
 new = q("New", "deep")
 app.folder.set(new)
 wait(lambda: "isn't there yet" in line()[0], 5)
-check("a folder that isn't there yet is said", "isn't there yet" in line()[0], line())
+check("a folder that isn't there yet is said", "doesn't exist yet" in line()[0], line())
 work("Compress")
 check("No doesn't make it", len(asked) == 1 and new in asked[0] and not os.path.exists(q("New")) and not seen, (asked, seen))
 work("Compress", answer=True)

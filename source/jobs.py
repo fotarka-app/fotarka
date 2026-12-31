@@ -90,9 +90,9 @@ def schedule(job):
 def missing(job):
     """What is gone of planned work, for the user. Nothing if all is there."""
     if not os.path.exists(command()[0]):
-        return f"{command()[0]} is gone. Look in the history of your antivirus program."
+        return f"{command()[0]} is no longer there. Check the history of your antivirus program."
     if schtasks("/Query", "/TN", f"{GROUP}\\{job['id']}"):
-        return "Windows doesn't have this task any more. Your antivirus program may have removed it. Change and save it to plan it again."
+        return "Windows no longer has this task. Your antivirus program may have removed it. To schedule it again, change it and save it."
     return ""
 
 
@@ -215,7 +215,7 @@ class Run:
                     try:
                         p.encode()
                     except UnicodeEncodeError:
-                        self.say(f"The name of this file has a broken letter, so it was left out: {p.encode(errors='replace').decode()}", True)
+                        self.say(f"The name of this file contains an invalid character, so it was skipped: {p.encode(errors='replace').decode()}", True)
                         continue
                     place = os.path.join(os.path.basename(top) or top[:1], os.path.relpath(p, top))
                     if options.packed(f) and not out:
@@ -267,7 +267,7 @@ class Run:
                 if os.path.exists(to):
                     # Repair data may have been added, or the photo packed again: the two are then not the same file.
                     if os.path.getsize(to) != os.path.getsize(p):
-                        self.say(f"Another file with this name is there already, so it was not copied: {to}", True)
+                        self.say(f"Another file with this name already exists, so this one was not copied: {to}", True)
                     continue
                 os.makedirs(os.path.dirname(to), exist_ok=True)
                 shutil.copyfile(p, to + ".tmp")
@@ -275,7 +275,7 @@ class Run:
                     same = hashlib.file_digest(a, "sha256").digest() == hashlib.file_digest(b, "sha256").digest()
                 if not same:
                     os.unlink(to + ".tmp")
-                    self.say(f"The copy was not the same, so it was deleted: {to}", True)
+                    self.say(f"The copy was not identical, so it was deleted: {to}", True)
                     continue
                 shutil.copystat(p, to + ".tmp")
                 os.rename(to + ".tmp", to)

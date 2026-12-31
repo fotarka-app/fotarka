@@ -114,7 +114,7 @@ def row_of(t):
     values = [t.set(row, c) for c in columns]
     parts += [f"{t.heading(c, 'text')} {v}" for c, v in zip(columns, values) if v]
     same = t.get_children(t.parent(row))
-    chosen = "" if row in t.selection() else "not chosen, "
+    chosen = "" if row in t.selection() else "not selected, "
     return ", ".join(p for p in parts if p) + f", {chosen}{same.index(row) + 1} of {len(same)}"
 
 

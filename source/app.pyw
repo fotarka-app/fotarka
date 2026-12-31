@@ -9,7 +9,7 @@ EXE = os.path.join(HERE, "fka.exe")
 DRAGGER = os.path.join(HERE, "fotarka-drag.exe")
 OPENER = os.path.join(HERE, "fotarka-open.exe")
 HIDE = subprocess.CREATE_NO_WINDOW
-TITLE = "Fotarka 1.17.0"
+TITLE = "Fotarka 1.17.1"
 PHOTOS = (*options.RAWS, *options.KINDS["take_jpeg"], *options.KINDS["take_other"])
 VIDEOS = options.KINDS["take_video"]
 DOWNLOADS = "https://github.com/fotarka-app/fotarka/releases/latest"
@@ -71,7 +71,7 @@ def tools_alive(pid):
     return code.value == 259 and os.path.basename(b.value).lower() in ("fotarka.exe", "python.exe", "pythonw.exe")
 
 
-PACKED = ("packed already", "packed already, not copied")  # of .fka files in the list, when the photos are compressed
+PACKED = ("already packed", "already packed, not copied")  # of .fka files in the list, when the photos are compressed
 
 
 FILTERS = (("All photos, videos and .fka files", (*PHOTOS, *VIDEOS, *options.PACKED)), ("RAW photos (ARW, NEF, CR2, RAF, DNG and others)", options.RAWS),
@@ -80,10 +80,10 @@ FILTERS = (("All photos, videos and .fka files", (*PHOTOS, *VIDEOS, *options.PAC
 EMPTY = """Drop photos, videos or folders here,
 or use "Add files..." and "Add folder..."
 
-RAW photos of nearly all cameras  \u00b7  JPEG, PNG, TIFF and other pictures
+RAW photos from nearly all cameras  \u00b7  JPEG, PNG, TIFF and other pictures
 MOV, MP4, MKV, MXF, R3D and other videos  \u00b7  packed .fka files
 
-Compress makes a smaller .fka file of each. Your originals stay as they are."""
+Compress makes a smaller .fka file from each of them. Your originals are not changed."""
 
 
 def look_at(folder, write=False):
@@ -145,7 +145,7 @@ class App:
         self.pause_button.pack(side="right", padx=(0, 6))
         more = ttk.Menubutton(bar, text="Tools")
         menu = tk.Menu(more, tearoff=False)
-        for item in (("Archive a whole folder...", self.archive), ("Put chosen files in one archive...", self.join), ("Put chosen files in an archive that you have...", self.join_known), ("Open an archive of a folder...", self.open_archive), None,
+        for item in (("Archive a whole folder...", self.archive), ("Put selected files in one archive...", self.join), ("Put selected files in an existing archive...", self.join_known), ("Open an archive of a folder...", self.open_archive), None,
                              ("Search all archives...", lambda: search.Search(root, EXE, self.set)), ("Known archives...", lambda: search.Known(root, EXE, self.set)), ("Find files that are already archived...", lambda: search.Twice(root, EXE, self.set)), None,
                              ("Free up space: remove packed originals...", lambda: self.begin("compare")), ("Backup to a server or drive...", lambda: backup.Backups(root, EXE)), ("Cache manager...", lambda: tools.Cache(root, EXE)), None,
                              ("What isn't packed yet...", self.overview),
@@ -190,7 +190,7 @@ class App:
         ttk.Button(row, text="Options...", command=self.show_options).pack(side="left", padx=(0, 14))
         self.threads = options.Threads(row, "Processor threads:", self.set["threads"], self.change_threads, 260)
         self.threads.pack(side="left")
-        ttk.Label(row, text="(can be changed while it works)", style="Grey.TLabel").pack(side="left")
+        ttk.Label(row, text="(you can change this during work)", style="Grey.TLabel").pack(side="left")
         middle = ttk.Frame(root, padding=(8, 0))
         middle.pack(fill="both", expand=True)
         self.tree = ttk.Treeview(middle, columns=("before", "after", "ratio", "state"), selectmode="extended")
@@ -236,7 +236,7 @@ class App:
         self.hint_text.live = True
         self.hint_text.pack(side="left", fill="x", expand=True)
         self.hint_text.bind("<Configure>", lambda e: self.hint_text.configure(wraplength=max(e.width - 4, 200)))
-        self.status = tk.StringVar(value="Nothing is in the list yet.")
+        self.status = tk.StringVar(value="The list is still empty.")
         self.only_box = ttk.Checkbutton(bottom, text="Show only problems", variable=self.only, onvalue="1", offvalue="0", command=self.filter, state="disabled")
         self.only_box.pack(side="right", pady=(4, 0), padx=(12, 0))
         line = ttk.Label(bottom, textvariable=self.status)
@@ -275,7 +275,7 @@ class App:
     def open_archive(self):
         path = filedialog.askopenfilename(parent=self.root, title="Open an archive of a folder", filetypes=[("Archives of folders", "*.fka")], initialdir=self.last_folder())
         if path and not folders.is_archive(path):
-            messagebox.showinfo(TITLE, "This is no archive of a folder. Add it to the list to restore it.")
+            messagebox.showinfo(TITLE, "This is not an archive of a folder. To restore it, add it to the list.")
         elif path:
             folders.Contents(self.root, EXE, self.set, os.path.normpath(path))
 
@@ -329,7 +329,7 @@ class App:
     def add(self, paths):
         """Folders are read in the background: that can take minutes on a slow drive. Small ones are there at once."""
         if one := next((p for p in paths if folders.project(p)), None):
-            k = style.ask(self.root, TITLE, f"{os.path.basename(one)} is the archive of a DaVinci Resolve project. It is only of use as a whole.\n\nOne archive keeps all of it together in one file, and restoring gives the same folder again.", ("One archive", "Only its photos and videos"))
+            k = style.ask(self.root, TITLE, f"{os.path.basename(one)} is the archive of a DaVinci Resolve project. It is only useful as a whole.\n\nOne archive keeps everything together in one file, and restoring it gives you the same folder again.", ("One archive", "Only its photos and videos"))
             if k != 1:
                 paths = [p for p in paths if p != one]
                 if k == 0:
@@ -339,7 +339,7 @@ class App:
         if self.proc:
             self.later += [os.path.abspath(p) for p in paths]
             self.note_work()
-            self.status.set(f"{len(self.later)} file(s) or folder(s) will be added when the current work is done.")
+            self.status.set(f"{len(self.later)} file(s) or folder(s) will be added when the current work is finished.")
             return
         self.waiting.append([os.path.abspath(p) for p in paths])
         if self.adding:
@@ -366,7 +366,7 @@ class App:
                 try:
                     p.encode()
                 except UnicodeEncodeError:  # Windows allows such names, but no list can hold them
-                    bad.append(f"its name has a broken letter: {p.encode(errors='replace').decode()}")
+                    bad.append(f"its name contains an invalid character: {p.encode(errors='replace').decode()}")
                     return True
                 if not p.lower().endswith((*PHOTOS, *VIDEOS, *options.PACKED)) or options.is_text(p):
                     return False
@@ -412,8 +412,8 @@ class App:
         self.enable(True)
         self.name_buttons()
         before, self.before_adding = self.before_adding, ""
-        self.status.set(before + f"{len(self.items)} file(s), {size(sum(i[2] for i in self.items.values()))}" + (".  Stopped before all were found." if self.cancel else "")
-                        + (f".  {others} other file(s) in these folders are left out (see Options, Compressing)." if others else "")
+        self.status.set(before + f"{len(self.items)} file(s), {size(sum(i[2] for i in self.items.values()))}" + (".  Stopped before all files were found." if self.cancel else "")
+                        + (f".  {others} other file(s) in these folders were skipped (see Options > Compressing)." if others else "")
                         + (f".  {len(bad)} can't be read: {bad[0]}" if bad else ""))
         if self.sorting:
             self.arrange()
@@ -516,7 +516,7 @@ class App:
         m.add_command(label="Show in Explorer", command=lambda: subprocess.Popen(f'explorer.exe /select,"{path}"'))
         m.add_command(label="Copy the path", command=lambda: (self.root.clipboard_clear(), self.root.clipboard_append("\n".join(p for p, i in self.items.items() if i[0] in self.tree.selection()))))
         m.add_separator()
-        m.add_command(label="Take out of the list", accelerator="Del", command=lambda: self.remove(None), state="normal" if free else "disabled")
+        m.add_command(label="Remove from the list", accelerator="Del", command=lambda: self.remove(None), state="normal" if free else "disabled")
         style.paint(self.root)
         box = self.tree.bbox(row)
         x, y = (e.x_root, e.y_root) if e.num == 3 else (self.tree.winfo_rootx() + 60, self.tree.winfo_rooty() + (box[1] + box[3] if box else 40))
@@ -578,9 +578,9 @@ class App:
         """Old packed files get the new ending. Nothing inside of them changes."""
         old = [p for p in self.items if p.lower().endswith(".arwz")]
         if self.proc or not old:
-            messagebox.showinfo(TITLE, "Wait until the current work is done." if self.proc else "Add some .arwz files or their folders first.")
+            messagebox.showinfo(TITLE, "Wait until the current work is finished." if self.proc else "Add some .arwz files or their folders first.")
             return
-        if not messagebox.askyesno(TITLE, f"Rename {len(old)} .arwz file(s) to .fka?\n\nOnly the names change. Fotarka opens both, so this is not needed. ARW Packer (0.13 and before) doesn't see files that end in .fka."):
+        if not messagebox.askyesno(TITLE, f"Rename {len(old)} .arwz file(s) to .fka?\n\nOnly the names change. Fotarka opens both, so this is optional. ARW Packer (0.13 and earlier) doesn't recognize files that end in .fka."):
             return
         done, failed = tools.rename(old)
         for p, new in done.items():
@@ -604,7 +604,7 @@ class App:
             return
         todo = self.chosen("estimate") or [p for p in self.items if not options.packed(p)]
         if self.proc or self.adding:
-            messagebox.showinfo(TITLE, "Wait until the current work is done.")
+            messagebox.showinfo(TITLE, "Wait until the current work is finished.")
         elif not todo:
             self.nothing("estimate", "")
         else:
@@ -619,7 +619,7 @@ class App:
 
     def new_version(self):
         """Fotarka never goes online by itself. The browser shows the page."""
-        if messagebox.askyesno(TITLE, f"You have {TITLE}.\n\nOpen the download page in your browser, to see if there is a newer one? Fotarka itself doesn't go online.\n\n{DOWNLOADS}"):
+        if messagebox.askyesno(TITLE, f"You have {TITLE}.\n\nOpen the download page in your browser to see if there is a newer version? Fotarka itself never goes online.\n\n{DOWNLOADS}"):
             os.startfile(DOWNLOADS)
 
     def add_files(self, packed=False):
@@ -665,10 +665,10 @@ class App:
     def place_line_now(self, state):
         """The line under "Save in"."""
         folder = self.where()
-        text = {"new": "This folder isn't there yet. You are asked before it is made.", "away": "This folder can't be reached now. Is the drive connected, or the server on?"}.get(state, "Files can't be saved here: " + state)
+        text = {"new": "This folder doesn't exist yet. You are asked before it is created.", "away": "This folder can't be reached at the moment. Is the drive connected, or is the server on?"}.get(state, "Files can't be saved here: " + state)
         if state == "there":
             text = ("Packed and restored files are saved in " + ("this folder" if os.path.isabs(self.folder.get().strip().strip('"')) else folder) + ", with their subfolders. Nothing is overwritten.") if folder else \
-                "Each .fka file is saved next to its photo or video, and a restored file next to its .fka file. Nothing is overwritten."
+                "Each .fka file is saved next to its photo or video, and each restored file next to its .fka file. Nothing is overwritten."
         self.place_line.configure(text=text, style="Grey.TLabel" if state == "there" else "Warn.TLabel")
 
     def look_place(self):
@@ -708,7 +708,7 @@ class App:
         if state == "there":
             return True
         if state == "new":
-            if not messagebox.askyesno(TITLE, f"There is no folder with this name yet:\n{folder}\n\nMake it?"):
+            if not messagebox.askyesno(TITLE, f"This folder doesn't exist yet:\n{folder}\n\nCreate it?"):
                 return False
             try:
                 os.makedirs(folder, exist_ok=True)
@@ -718,8 +718,8 @@ class App:
                 state = e.strerror or str(e)
         else:
             self.place_line_now(state)
-        why = "It can't be reached. Is the drive connected, or the server on?" if state == "away" else state
-        k = style.ask(self.root, TITLE, f"Files can't be saved in {folder}\n\n{why}\n\nNothing was done yet, and your files are as they were." + (
+        why = "It can't be reached. Is the drive connected, or is the server on?" if state == "away" else state
+        k = style.ask(self.root, TITLE, f"Files can't be saved in {folder}\n\n{why}\n\nNothing has been done yet, and your files have not been changed." + (
                       " If you save next to each file now, Fotarka still remembers this folder for the next time you open it." if self.set["remember"] == "1" and self.set["out"] and os.path.abspath(self.set["out"]) == folder else ""),
                       ["Choose another folder...", "Save next to each file"])
         if k == 1:
@@ -735,7 +735,7 @@ class App:
         self.last = None
         self.tell_hint()
         self.bar.configure(value=0)
-        self.status.set("The list is empty. The files themselves are where they were.")
+        self.status.set("The list is empty. The files themselves are still where they were.")
         self.count_problems()
         self.name_buttons()
 
@@ -792,7 +792,7 @@ class App:
                 self.watcher.photo(path)
             else:
                 self.watcher.destroy()
-                messagebox.showinfo(TITLE, "Add a file first, and select it in the list.")
+                messagebox.showinfo(TITLE, "Add a file first, and then select it in the list.")
 
     def options_changed(self):
         if self.theme != self.set["theme"]:
@@ -858,9 +858,9 @@ class App:
         self.name_buttons()
         rows = len(self.tree.selection())
         if not self.proc and not self.adding and not rows and self.only.get() == "1":
-            self.status.set(f"{len(self.problems)} of {len(self.items)} file(s) have a problem. Only the files that are shown are worked on.")
+            self.status.set(f"Files with a problem: {len(self.problems)} of {len(self.items)}. Only the files that are shown will be processed.")
         elif not self.proc and not self.adding and self.items:
-            self.status.set(f"{rows} of {len(self.items)} file(s) chosen: only these are worked on. Press Esc or click below the list to choose none." if rows else f"{len(self.items)} file(s) in the list. Nothing is chosen, so all of them are worked on.")
+            self.status.set(f"{rows} of {len(self.items)} file(s) selected. Only these will be processed. Press Esc or click below the list to clear the selection." if rows else f"{len(self.items)} file(s) in the list. Nothing is selected, so all of them will be processed.")
 
     def name_buttons(self, count=None):
         """What will be worked on is on the button itself: a file is soon chosen by accident."""
@@ -893,7 +893,7 @@ class App:
         if not made:
             return None
         if not messagebox.askyesno(TITLE, f"{what} {'also ' if listed else ''}the packed files of {'the' if listed else 'these'} {len(made)} photo(s) or video(s){' that were just compressed' if listed else ''}?\n\nTheir .fka files are added to the list."
-                                   + (f" With No, only the {len(listed)} in the list are taken." if listed else "")):
+                                   + (f" If you choose No, only the {len(listed)} in the list are processed." if listed else "")):
             return listed
         for p, z in made:
             self.put(z, self.items[p][1] + os.path.splitext(z)[1])
@@ -904,7 +904,7 @@ class App:
         if self.proc or self.adding or self.chosen(mode) or not self.tree.selection() and self.only.get() == "0":
             return True
         kind = "a photo or video that can be packed" if mode in ("pack", "compare", "estimate") else "a .fka file"
-        messagebox.showinfo(TITLE, f"None of the chosen files is {kind}.\n\nChoose others, or press Esc in the list to choose none: then all files are taken." if self.tree.selection() else f"None of the files that are shown is {kind}.\n\nTurn off \"Show only problems\" to work on the others.")
+        messagebox.showinfo(TITLE, f"None of the selected files is {kind}.\n\nSelect others, or press Esc in the list to clear the selection. All files are then processed." if self.tree.selection() else f"None of the files that are shown is {kind}.\n\nTurn off \"Show only problems\" to work on the others.")
         return False
 
     def start(self, mode, only=None, sure=None):
@@ -978,23 +978,23 @@ class App:
         """Why this work can't begin, and what to do instead."""
         if self.hidden:
             if self.small:
-                self.small.nothing("There is no .fka file here." if mode not in ("pack", "compare", "estimate") else "Everything here is packed already." if self.items else "There are no photos or videos here that can be compressed. To keep a folder with other files, use \"Archive in one file with Fotarka\".")
+                self.small.nothing("There is no .fka file here." if mode not in ("pack", "compare", "estimate") else "Everything here is already packed." if self.items else "There are no photos or videos here that can be compressed. To store a folder with other files, use Fotarka > Archive in one file.")
             return
         add = [("Add files...", self.add_files), ("Add folder...", self.add_folder)]
         if mode not in ("pack", "compare", "estimate"):
-            text, ways = ("There is no .fka file in the list.\n\nThis works with packed files. They have the name of the photo or video with .fka behind it, "
-                          "and are next to where it was, or in the folder that was chosen under \"Save in\"."), [("Add .fka files...", lambda: self.add_files(True)), add[1]]
+            text, ways = ("There is no .fka file in the list.\n\nThis works with packed files. They have the name of the photo or video followed by .fka, "
+                          "and are next to the original, or in the folder that was chosen under \"Save in\"."), [("Add .fka files...", lambda: self.add_files(True)), add[1]]
         elif not self.items:
-            text, ways = {"pack": "The list is empty.\n\nFirst add the photos and videos that should get smaller. You can also drop them on the window.",
-                          "compare": "The list is empty.\n\nFirst add the originals that you want to remove, or their folder. Fotarka tests that each one is packed and restores exactly. "
-                                     "Only then it asks, and moves them to the Recycle Bin.",
+            text, ways = {"pack": "The list is empty.\n\nFirst add the photos and videos that you want to make smaller. You can also drop them onto the window.",
+                          "compare": "The list is empty.\n\nFirst add the originals that you want to remove, or their folder. Fotarka tests that each one is packed and can be restored exactly. "
+                                     "Only then does it ask you and move them to the Recycle Bin.",
                           "estimate": "The list is empty.\n\nThis packs a few of your photos and videos to see how much smaller they get. Nothing is saved.\n\n"
-                                      "Add some first. Or look in a whole folder without adding it: then use \"Measure the savings\" there."}[mode], add + [("Look in a folder...", self.overview)] * (mode == "estimate")
+                                      "Add some first. You can also search a whole folder without adding it, and then use \"Measure the savings\" there."}[mode], add + [("Search a folder...", self.overview)] * (mode == "estimate")
         elif mode == "pack" and folder:
-            text, ways = (f"Everything in the list is packed already.\n\nCompress doesn't copy packed files to another folder. For a copy in {folder}, use Tools > Backup to a server or drive.",
+            text, ways = (f"Everything in the list is already packed.\n\nCompress doesn't copy packed files to another folder. For a copy in {folder}, use Tools > Backup to a server or drive.",
                           [("Make a backup...", lambda: backup.Backups(self.root, EXE))])
         else:
-            messagebox.showinfo(TITLE, "Everything in the list is packed already.")
+            messagebox.showinfo(TITLE, "Everything in the list is already packed.")
             return
         k = style.ask(self.root, TITLE, text, [w[0] for w in ways])
         if k is not None:
@@ -1014,11 +1014,11 @@ class App:
         """"Done" is soon taken for more than it is: for a full copy in the other folder, or for a disk that is freer now."""
         stayed = [p for p in self.stayed if not inside(p, self.target)] if self.target else []
         if n := len(stayed) + len(self.left_out):
-            why = ([f"{len(self.left_out)} because packed before"] if self.left_out else []) + ([f"{len(stayed)} because not made smaller"] if stayed else [])
-            self.tell_hint("copy", f"This is not a full copy: {n} of {len(self.job) + len(self.left_out)} file(s) were not put in {self.target} ({', '.join(why)}). They are still where they were before. "
-                           "To copy everything, make a backup" + (", or turn on \"Copy files that don't get smaller\" in Options > Compressing." if stayed and self.set["copy_rest"] != "1" else "."), "Make a backup...", lambda: backup.Backups(self.root, EXE))
+            why = ([f"{len(self.left_out)} already packed"] if self.left_out else []) + ([f"{len(stayed)} can't be made smaller"] if stayed else [])
+            self.tell_hint("copy", f"This is not a full copy: {n} of {len(self.job) + len(self.left_out)} file(s) were not saved in {self.target} ({', '.join(why)}). They are still where they were before. "
+                           "To copy everything, make a backup" + (", or switch on \"Also copy files that don't get smaller\" in Options > Compressing." if stayed and self.set["copy_rest"] != "1" else "."), "Make a backup...", lambda: backup.Backups(self.root, EXE))
         elif self.good + self.skipped and self.set["offer_free"] != "1":
-            self.tell_hint("free", "The originals are still there, so your disk is not freer yet. You can remove them when you want: every packed file is tested first, and you are asked.",
+            self.tell_hint("free", "The originals are still there, so you haven't gained any disk space yet. You can remove them whenever you want. Every packed file is tested first, and you are asked.",
                            "Free up space...", lambda: self.start("compare", self.job))
 
     def read(self, proc):
@@ -1043,7 +1043,7 @@ class App:
         self.pause_button.configure(text="Continue" if self.paused else "Pause")
         if self.paused:
             self.since = time.time()
-            self.status.set("Paused. What was begun may take a moment to stop.")
+            self.status.set("Paused. Files in progress may take a moment to stop.")
         else:
             self.rest += time.time() - self.since
             self.since = None
@@ -1087,7 +1087,7 @@ class App:
             done = lambda p: options.found(p) if job["mode"] == "pack" else os.path.exists(options.plain(p))
             left = [(p, place) for p, place in job["files"] if os.path.isfile(p) and not done(os.path.join(job["folder"], place) if job["folder"] else p)]
             later = [p for p in job.get("later", []) if os.path.exists(p)]
-            wait = f"{len(later)} file(s) or folder(s) that you dropped meanwhile were not added yet."
+            wait = f"{len(later)} file(s) or folder(s) that you dropped in the meantime have not been added yet."
             if not left:
                 if later and messagebox.askyesno(TITLE, wait + "\n\nAdd them now?"):
                     self.add(later)
@@ -1119,7 +1119,7 @@ class App:
     def trouble(self, *_):
         """An error that nobody expected. It is written down, and the window goes on."""
         log_error()
-        self.status.set(f"Something went wrong, but the program goes on. Details are in {os.path.join(options.FOLDER, 'errors.txt')}")
+        self.status.set(f"Something went wrong, but the program continues. Details are in {os.path.join(options.FOLDER, 'errors.txt')}")
 
     def trouble_here(self, *error):
         """The same after a click. In another window than the main one, nobody would see the line at the bottom."""
@@ -1132,7 +1132,7 @@ class App:
         if w and w is not self.root and not self.telling:
             self.telling = True  # one message at a time
             try:
-                messagebox.showerror(TITLE, f"Something went wrong: {error[1]}\n\nThe program goes on. Details are in {os.path.join(options.FOLDER, 'errors.txt')}", parent=w)
+                messagebox.showerror(TITLE, f"Something went wrong: {error[1]}\n\nThe program continues. Details are in {os.path.join(options.FOLDER, 'errors.txt')}", parent=w)
             finally:
                 self.telling = False
 
@@ -1184,7 +1184,7 @@ class App:
             text += f"   about {clock(spent * (self.total - done) / done)} left"
             read, made, whole = self.so_far()
             if self.mode == "pack" and read:
-                text += f"   {size(read)} -> {size(made)} ({100 * made / read:.1f}%), about {size(int(made / read * whole))} when done"
+                text += f"   {size(read)} -> {size(made)} ({100 * made / read:.1f}%), about {size(int(made / read * whole))} in the end"
         self.status.set(text + (f"   {len(self.later)} more to add afterwards" if self.later else ""))
 
     def handle(self, e):
@@ -1203,7 +1203,7 @@ class App:
         elif e[0] == "found":
             for p, place, n in e[1]:
                 self.add_one(p, place, n)
-            self.status.set(f"Reading the folders: {len(self.items)} file(s) so far. Stop ends this.")
+            self.status.set(f"Reading the folders: {len(self.items)} file(s) so far. Click Stop to cancel.")
         elif e[0] == "added":
             self.added(e[1], e[2])
         elif e[0] in ("begin", "part", "healed", "look", "ok", "fail", "skip", "keep", "mend") and e[1] not in self.job:
@@ -1220,7 +1220,7 @@ class App:
                 self.read_now[e[1]] = int(e[3]), int(e[4])
             self.tree.set(row, "state", f"working: {100 * self.parts[e[1]] // max(n, 1)}%")
         elif e[0] == "healed":
-            self.looks[e[1]] = "the .fka is damaged: repair it (Tools)"
+            self.looks[e[1]] = "the .fka file is damaged: repair it (Tools)"
         elif e[0] in ("ok", "fail", "skip", "keep", "mend"):
             row, _, n = self.items[e[1]]
             self.parts.pop(e[1], None)
@@ -1237,8 +1237,8 @@ class App:
             if e[0] == "ok":
                 a, b = int(e[2]), int(e[3])
                 self.good, self.before, self.after = self.good + 1, self.before + a, self.after + b
-                word = {"pack": "Compressed, checked", "unpack": "Restored exactly", "check": "OK, restores exactly", "repair": f"Repaired completely, {b} places",
-                        "protect": "Repair data added", "compare": "Packed, restores exactly"}[self.mode]
+                word = {"pack": "Compressed, checked", "unpack": "Restored exactly", "check": "OK, can be restored exactly", "repair": f"Repaired completely, {b} place(s)",
+                        "protect": "Repair data added", "compare": "Packed, can be restored exactly"}[self.mode]
                 if self.mode == "pack":
                     self.made[e[1]] = e[5]
                     if len(e) > 6:
@@ -1255,7 +1255,7 @@ class App:
                 self.skipped += 1
                 if self.mode == "pack":
                     self.made[e[1]] = e[2].removesuffix(" already exists.")
-                self.tree.item(row, values=(size(n), "", "", {"repair": "not damaged", "protect": "has repair data already"}.get(self.mode, "already done") + (f", but {look}" if look else "")), tags=("warn",) if look else ())
+                self.tree.item(row, values=(size(n), "", "", {"repair": "not damaged", "protect": "already has repair data"}.get(self.mode, "already done") + (f", but {look}" if look else "")), tags=("warn",) if look else ())
             elif e[0] == "keep":
                 self.kept += 1
                 copied = len(e) > 3  # to the folder for packed files, as it is
@@ -1308,7 +1308,7 @@ class App:
                 if self.set["gpu"] == "1":
                     text += f".  The graphics card packed {self.by_card or 'none'} of them" if len(self.cards) < 2 or not self.by_card else ".  Packed by " + ", ".join(f"{n}: {k}" for n, k in self.cards)
             warned = self.fresh - self.bad
-            self.status.set(text + (f".  {warned} need{'s' if warned == 1 else ''} a look" if warned > 0 else ""))
+            self.status.set(text + (f".  {warned} need{'s' if warned == 1 else ''} your attention" if warned > 0 else ""))
             if self.sorting:
                 self.arrange()
             if self.only.get() == "1":
@@ -1345,7 +1345,7 @@ class App:
             self.count_problems()
             self.name_buttons()
             if gone:
-                self.status.set(f"{len(gone)} original(s), {size(sum(m[1] for m in matches if m[0] in gone))}, are in the Recycle Bin.")
+                self.status.set(f"{len(gone)} original(s), {size(sum(m[1] for m in matches if m[0] in gone))}, are now in the Recycle Bin.")
         elif self.mode == "check" and self.mend:
             mend, self.mend = set(self.mend), []
             if messagebox.askyesno(TITLE, f"{len(mend)} damaged file(s) can be repaired completely with their repair data.\n\nRepair them now?"):
@@ -1370,10 +1370,10 @@ class App:
         percent = lambda p: 100 * self.parts.get(p, 0) // max(self.items[p][2], 1)
         text = "Stop and close?\n\nPhotos in progress are finished first." if len(large) < len(self.active) or not large else "Stop and close?"
         if large:
-            text += f"\n\n{len(large)} file(s) in progress stop at once: large ones, videos, and pictures such as PNG. What was done of them is lost, and they begin again from the start:\n"
+            text += f"\n\n{len(large)} file(s) in progress stop at once: large files, videos, and pictures such as PNG. Their progress is lost, and they start again from the beginning:\n"
             text += "\n".join(f"  {os.path.basename(p)} ({percent(p)}%)" for p in large[:5]) + (f"\n  and {len(large) - 5} more" if len(large) > 5 else "")
-        text += "\n\nThe program can go on with the rest next time." if self.mode in ("pack", "unpack") else "\n\nThe rest is not remembered: start this work again next time."
-        return text + (f"\n\n{len(self.later)} file(s) or folder(s) that you dropped are not added yet" + (", but remembered too." if self.work else ". Add them again next time.") if self.later else "")
+        text += "\n\nThe program can continue with the rest next time." if self.mode in ("pack", "unpack") else "\n\nThe rest is not remembered, so start this work again next time."
+        return text + (f"\n\n{len(self.later)} file(s) or folder(s) that you dropped have not been added yet" + (", but they are remembered too." if self.work else ". Add them again next time.") if self.later else "")
 
     # -- dragging files to other programs
     def pressed(self, e):
@@ -1419,7 +1419,7 @@ class App:
             self.status.set(f"fka.exe can't be started: {e}")
             return
         total = sum(self.items[p][2] for p in todo)
-        self.status.set(f"Restoring {len(todo)} file(s), {size(total)}, for the other program. Keep the mouse button down, or drag again when they are ready.")
+        self.status.set(f"Restoring {len(todo)} file(s), {size(total)}, for the other program. Keep holding the mouse button, or drag again when they are ready.")
         threading.Thread(target=self.restore, args=(self.helper, name, paths), daemon=True).start()
 
     def restore(self, proc, name, paths):
@@ -1446,7 +1446,7 @@ class App:
         elif paths and dnd.held():
             self.drag_now(paths)
         else:
-            self.status.set("The files are ready: drag them now.")
+            self.status.set("The files are ready. You can drag them now.")
 
     def there(self, path):
         """The restored copy of a .fka file, if it is still the one we made."""
@@ -1459,7 +1459,7 @@ class App:
     def drag_now(self, paths):
         files = [self.there(p) if options.packed(p) else p for p in paths]
         if not all(f and os.path.exists(f) for f in files):
-            self.status.set("These files are not there any more.")
+            self.status.set("These files are no longer there.")
             return
         self.dragging = True
         try:
@@ -1568,7 +1568,7 @@ def job(ident):
         root.iconbitmap(default=os.path.join(HERE, "app.ico"))
         root.attributes("-topmost", True)
         more = f"\n... and {len(r[1]) - 6} more" if len(r[1]) > 6 else ""
-        if messagebox.askyesno("Fotarka: planned work", f"Result: {r[0]}\n\n" + "\n".join(r[1][:6]) + more + "\n\nOpen the full report?", icon="warning", parent=root):
+        if messagebox.askyesno("Fotarka: scheduled task", f"Result: {r[0]}\n\n" + "\n".join(r[1][:6]) + more + "\n\nOpen the full report?", icon="warning", parent=root):
             os.startfile(r[2])
 
 

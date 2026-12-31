@@ -77,7 +77,7 @@ def write_path(place, new=None):
     if text == old:
         return
     if kind not in (winreg.REG_SZ, winreg.REG_EXPAND_SZ):
-        raise OSError("The PATH in Windows is not a text. It was left as it is.")
+        raise OSError("The PATH in Windows is not a text value. It was not changed.")
     with winreg.OpenKey(*place, 0, winreg.KEY_SET_VALUE) as k:
         winreg.SetValueEx(k, "Path", 0, kind, text)
     ctypes.windll.user32.SendMessageTimeoutW(w.HWND(0xFFFF), 0x1A, w.WPARAM(0), ctypes.c_wchar_p("Environment"), 2, 2000, None)
@@ -164,7 +164,7 @@ def set_windows(folder, values):
     if run(opener, "--register"):
         return "Windows refused the change for .fka files."
     if values["startup"] == "1" and run(options.dragger(opener), "--startup", "on"):
-        return "Windows refused to start the helper for dragging by itself."
+        return "Windows did not allow the helper for dragging to start by itself."
     options.drag_helper(values, opener)
     return ""
 
@@ -208,8 +208,8 @@ class Versions(tools.Window):
         ttk.Label(self.body, text="Which version does Windows use?", font=("Segoe UI", 13)).pack(anchor="w")
         self.note("You can keep several versions of Fotarka. They share their options and statistics, and all of them open the same .fka files.", pady=6)
         self.boxes = {}
-        for key, title, text in (("windows", "Double-click, thumbnails and right-click menu:", "Also for dragging .fka files from Explorer to other programs."),
-                                 ("path", "The fka command (PATH):", "For scripts and the command line. Windows that are open now use it after you open them again.")):
+        for key, title, text in (("windows", "Double-click, thumbnails and right-click menu:", "Also for dragging .fka files from Explorer into other programs."),
+                                 ("path", "The fka command (PATH):", "For scripts and the command line. Close and reopen any open command windows to use it.")):
             ttk.Label(self.body, text=title).pack(anchor="w", pady=(10, 2))
             box = self.boxes[key] = ttk.Combobox(self.body, state="readonly", width=100)
             box.access_name = title
@@ -236,7 +236,7 @@ class Versions(tools.Window):
         try:
             with open(os.path.join(tools.MODULES, tools.PLUGIN, "fotarka.txt"), encoding="utf-8") as f:
                 home = os.path.dirname(f.read().strip())
-            self.plugin.configure(text=f"The Lightroom plug-in uses {self.text(home) if is_copy(home) else 'a version that is not there any more'}. To change it, open Tools > Lightroom plug-in in the version you want.")
+            self.plugin.configure(text=f"The Lightroom plug-in uses {self.text(home) if is_copy(home) else 'a version that is no longer there'}. To change it, open Tools > Lightroom plug-in in the version you want to use.")
         except OSError:
             pass
 

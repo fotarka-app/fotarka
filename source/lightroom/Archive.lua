@@ -9,11 +9,11 @@ LrFunctionContext.postAsyncTaskWithContext('Fotarka archive', function(context)
 	LrDialogs.attachErrorDialogToFunctionContext(context)
 	local paths, photos = Work.chosen(function(p) return LrFileUtils.exists(p) == 'file' end)
 	if #paths == 0 then
-		LrDialogs.message('Choose one or more photos first.', 'Photos whose original is missing or archived already are left out.', 'info')
+		LrDialogs.message('Select one or more photos first.', 'Photos whose original is missing or already archived are skipped.', 'info')
 		return
 	end
 	local answer = LrDialogs.confirm('Archive ' .. #paths .. ' photo(s)?',
-		'Each original is packed next to itself and tested. Only when it restores exactly, the original goes to the Recycle Bin.\n\n' ..
+		'A packed copy of each original is saved next to it and tested. The original only goes to the Recycle Bin if it can be restored exactly.\n\n' ..
 		'Ratings, keywords and edits stay in the catalog. Lightroom shows the photos as missing until you bring them back. ' ..
 		'With Smart Previews you can still edit them.',
 		'Build Smart Previews, then archive', 'Cancel', 'Archive')

@@ -13,24 +13,24 @@ TITLES = {None: ("The picture so far", "What was predicted", "Prediction error",
           6: ("Detail and movement", "What was expected", "Difference", "Space each part needs"),
           7: ("Detail and movement", "What was expected", "Difference", "Space each part needs"),
           BYTES: ("The data so far", "What was predicted", "Not predicted", "Space each part needs")}
-HEAT_TEXT = "Dark blue needs little space, yellow a lot. All of it together is the size of the packed file."
-PREDICTED = "Before a {} is stored, its value is guessed from what is known already. This is the picture that the guesses make. The more it looks like the real one, the smaller the file."
-ERROR = "Real value minus guess, made stronger. Grey is a perfect guess, and takes hardly any space. What is left is mostly noise, which nobody can predict."
+HEAT_TEXT = "Dark blue needs little space, yellow a lot. Added up, this is the size of the packed file."
+PREDICTED = "Before a {} is stored, its value is guessed from what is already known. This picture is made of those guesses. The more it looks like the real one, the smaller the file."
+ERROR = "The real value minus the guess, amplified. Grey is a perfect guess and takes up hardly any space. What is left is mostly noise, which can't be predicted."
 # What is predicted at one place, and what the first picture shows.
-KINDS = {0: ("pixel", "The light that the sensor saw, before any correction of the colours. A point stands for a few pixels."),
-         1: ("pixel", "The picture as far as it is packed. Large ones have several bands, each with its own thread."),
-         2: ("block of 8 x 8 pixels", "A JPEG consists of blocks. This is the mean colour of each. Its details are predicted too, and count for the space."),
-         3: ("block of 4 x 4 pixels", "A HAP frame has two colours for every block. This is their mean."),
-         4: ("block of 8 x 8 pixels", "A ProRes frame consists of blocks. This is the mean colour of each. Its details are predicted too, and count for the space."),
-         5: ("block of 16 x 16 pixels", "An R3D frame consists of blocks. This is the mean of each. Its details are predicted too, and count for the space."),
-         6: ("block of 4 x 4 pixels", "The camera packed this film already: every frame holds only movements, and the detail that they don't explain. Bright is much detail. A colour is a block that moves, and in which direction."),
-         7: ("block of 4 x 4 pixels", "The camera packed this film already: every frame holds only movements, and the detail that they don't explain. Bright is much detail. A colour is a block that moves in another way than its neighbours."),
-         8: ("block of 8 x 8 pixels", "ProRes RAW holds the light of the sensor. This is the mean green of each block. The rest is predicted too, and counts for the space."),
+KINDS = {0: ("pixel", "The light that the sensor recorded, before any colour correction. Each point represents a few pixels."),
+         1: ("pixel", "The part of the picture that has been packed so far. Large pictures are split into bands, each with its own thread."),
+         2: ("block of 8 x 8 pixels", "A JPEG consists of blocks. This is the average colour of each. The details are predicted too, and are included in the space."),
+         3: ("block of 4 x 4 pixels", "A HAP frame has two colours for every block. This is their average."),
+         4: ("block of 8 x 8 pixels", "A ProRes frame consists of blocks. This is the average colour of each. The details are predicted too, and are included in the space."),
+         5: ("block of 16 x 16 pixels", "An R3D frame consists of blocks. This is the average of each. The details are predicted too, and are included in the space."),
+         6: ("block of 4 x 4 pixels", "The camera has already compressed this video: every frame holds only movements, and the detail that they don't explain. Bright means a lot of detail. A coloured block moves, and its colour shows the direction."),
+         7: ("block of 4 x 4 pixels", "The camera has already compressed this video: every frame holds only movements, and the detail that they don't explain. Bright means a lot of detail. A coloured block moves differently from its neighbours."),
+         8: ("block of 8 x 8 pixels", "ProRes RAW holds the light of the sensor. This is the average green of each block. The rest is predicted too, and is included in the space."),
          BYTES: ("byte", "The bytes of the file from top to bottom."),
-         WAVELET: ("number", "The camera splits this photo into a small picture and finer and finer details. This is the small one. The details count for the space.")}
-DATA = ("Data with rows, like a picture, is shown as one.", "Blue is text, green small numbers, orange large ones, black zero, and white 255.")
-METHODS = {"": "Usual method", "fast": "Fast method", "card": "Method for graphics cards", "any": "Method for any kind of data", "bits": "Method for data that is packed already",
-           "repeats": "Windows' method for repeats (LZMS)", "none": "Stays as it is"}
+         WAVELET: ("number", "The camera splits this photo into a small picture and finer and finer details. This is the small one. The details are included in the space.")}
+DATA = ("Data with rows, like a picture, is shown as one.", "Text is blue, small numbers are green, large numbers are orange, zero is black and 255 is white.")
+METHODS = {"": "Usual method", "fast": "Faster method", "card": "Method for graphics cards", "any": "Method for any kind of data", "bits": "Method for data that is already packed",
+           "repeats": "Windows' method for repeats (LZMS)", "none": "Left as it is"}
 TURN = {4: Image.Transpose.FLIP_TOP_BOTTOM, 3: Image.Transpose.ROTATE_180, 6: Image.Transpose.ROTATE_270, 8: Image.Transpose.ROTATE_90}
 COLOURS = (("#d9534f", "red"), ("#4caf50", "green"), ("#4caf50", "green"), ("#4a86e8", "blue"))
 HEAT = [c for i in range(256) for c in (min(255, max(0, int((i - 70) * 2.6))), min(255, max(0, int((i - 125) * 2.4))), max(0, min(255, int(40 + i * 1.1)) - max(0, int((i - 110) * 2.2))))]
@@ -185,7 +185,7 @@ class Watch(tk.Toplevel):
         self.name.pack(fill="x")
         self.meaning = label(side, wraplength=296)
         self.meaning.pack(fill="x", pady=(2, 10))
-        self.parts_head = label(side, "Left of each part, in %", 12, TEXT, "bold")
+        self.parts_head = label(side, "Size left of each part, in %", 12, TEXT, "bold")
         self.parts = tk.Canvas(side, width=300, height=64, background=PANEL, highlightthickness=0)
         self.screen = tk.Label(self, background=GROUND, foreground=SOFT, font=("Segoe UI", 12))
         self.screen.pack(fill="both", expand=True, padx=(12, 10), pady=(4, 8))
@@ -278,10 +278,10 @@ class Watch(tk.Toplevel):
     def around(self):
         rec = self.rec
         if rec.kind == BYTES:
-            return "The row below: the bytes before it. Above: where the same bytes came before, and what followed there." if rec.method != "bits" else "Predicted bit by bit, from the last 12, 16 and 20 bits."
-        text = "The place with the white border is guessed from those around it. A bigger circle counts more, a hollow one is subtracted."
+            return "Bottom row: the bytes before this one. Top row: where the same bytes appeared before, and what followed them." if rec.method != "bits" else "Predicted bit by bit, from the last 12, 16 and 20 bits."
+        text = "The place with the white border is guessed from those around it. A bigger circle counts more, and a hollow one is subtracted."
         if any(p == (0, 0) for l in rec.looks for v in l[:1] for p in v[6]):
-            text += " The circle in the middle is the frame before."
+            text += " The circle in the middle is the previous frame."
         return text + " Point at the picture to see other places."
 
     def explain(self):
@@ -290,18 +290,18 @@ class Watch(tk.Toplevel):
         self.name.configure(text=TITLES.get(rec.kind, TITLES[None])[k])
         what, first = KINDS.get(rec.kind, KINDS[1])
         if rec.kind == BYTES:
-            text = (first + " A point stands for " + (f"{max(1, round(rec.was / rec.w / rec.h))} bytes. " if rec.was > 1.5 * rec.w * rec.h else "one byte. ") + " ".join(DATA),
-                    "What the method expected at every place. Where it looks like the real data, little has to be stored.",
-                    "Dark: the bytes were as expected. Bright: they were a surprise, and have to be stored.", HEAT_TEXT.replace(" All of it together is the size of the packed file.", ""))[k]
+            text = (first + " Each point represents " + (f"{max(1, round(rec.was / rec.w / rec.h))} bytes. " if rec.was > 1.5 * rec.w * rec.h else "one byte. ") + " ".join(DATA),
+                    "What the method expected at each place. Where it looks like the real data, little has to be stored.",
+                    "Dark: the bytes were as expected. Bright: the bytes were a surprise and have to be stored.", HEAT_TEXT.replace(" Added up, this is the size of the packed file.", ""))[k]
             if rec.method == "repeats":
-                text += "\n\nWindows doesn't tell how its method works inside. The repeats were searched again for this view. The space is what the part really took, shared out."
+                text += "\n\nWindows doesn't reveal how its method works inside, so this view searches for the repeats itself. The space shown is what the part really took, spread over its bytes."
         else:
-            text = (first, PREDICTED.format(what.split(" of ")[0]) if rec.kind not in FILM else "What was expected from the blocks around, and from the frame before. The better it fits, the smaller the file.",
-                    ERROR if rec.kind not in FILM else "Real detail minus what was expected. Grey is a perfect guess.", HEAT_TEXT)[k]
+            text = (first, PREDICTED.format(what.split(" of ")[0]) if rec.kind not in FILM else "What was expected, based on the surrounding blocks and the previous frame. The better it fits, the smaller the file.",
+                    ERROR if rec.kind not in FILM else "The real detail minus what was expected. Grey is a perfect guess.", HEAT_TEXT)[k]
         if k == 0 and rec.order == COARSE:
-            text += "\n\nThis method goes from coarse to fine: thousands of pixels at once, all over the picture."
+            text += "\n\nThis method works from coarse to fine: thousands of pixels at once, all over the picture."
         elif k == 0 and rec.order == BOARD:
-            text += "\n\nThis method takes the blocks like the fields of a chessboard: first all white ones at once, then all black ones."
+            text += "\n\nThis method treats the blocks like the squares of a chessboard: first all the white ones at once, then all the black ones."
         self.meaning.configure(text=text)
 
     def show_parts(self):
@@ -527,6 +527,6 @@ class Watch(tk.Toplevel):
             c.create_rectangle(px - 14, py - 14, px + 14, py + 14, fill="#1d2026", outline=("#ffd166" if up else TEXT) if here else "#30343c", width=2 if here else 1)
             c.create_text(px, py, text=f"{int(v):02X}", fill="#ffd166" if up and here else TEXT, font=("Consolas", 10))
         if self.rec.method != "bits":
-            c.create_text(4, 10, text="where it came before" if len(places) > 8 else "these bytes didn't come before", fill=SOFT, anchor="w", font=("Segoe UI", 8))
+            c.create_text(4, 10, text="where it appeared before" if len(places) > 8 else "these bytes are new", fill=SOFT, anchor="w", font=("Segoe UI", 8))
         name = lambda v: f"{int(v):02X}" + (f"  '{chr(int(v))}'" if 32 <= v < 127 else "")
         self.numbers.configure(text="\n".join((f"byte        {name(real)}", f"predicted   {name(guess)}", "as expected" if guess == real else "a surprise", f"stored in   {bits:.1f} bits")))

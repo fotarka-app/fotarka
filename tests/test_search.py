@@ -130,7 +130,7 @@ check("and the list knows it", any(r[0] == "New.jpg" for y in catalogue.load() f
 for y in catalogue.load():
     catalogue.forget(y)
 k = search.Known(root, EXE, app.set)
-wait(lambda: "No archive is known" in k.status.get())
+wait(lambda: "No archives are known" in k.status.get())
 check("nothing is known", not k.known, k.status.get())
 folders.filedialog.askdirectory = lambda **o: WORK
 k.look_in()
@@ -177,7 +177,7 @@ check("nothing is changed by looking", {f: sha(f) for f in state} == state and "
 asked.clear()
 t.remove()
 wait(idle(t))
-check("asked, and Cancel keeps all", len(asked) == 1 and "restored from the archive just now" in asked[0] and not gone and "stay where they are" in t.status.get(), (asked, t.status.get()))
+check("asked, and Cancel keeps all", len(asked) == 1 and "just been restored from the archive" in asked[0] and not gone and "stay where they are" in t.status.get(), (asked, t.status.get()))
 # one is changed while the question is open
 style.ask = lambda parent, title, text, choices: (open(os.path.join(box, "sub", "another name.jpg"), "ab").write(b"!"), 0)[1]
 t.remove()

@@ -63,7 +63,7 @@ KINDS = {"take_jpeg": (".jpg", ".jpeg", ".jpe", ".jfif", ".jif", ".mpo", ".insp"
                         ".ts", ".h264", ".264", ".avc", ".h265", ".265", ".hevc",
                         ".ser", ".cine")}
 THREADS = max(1, os.cpu_count() or 8)
-VIEWERS = {"imageglass": "ImageGlass", "default": "The Windows default program", "program": "Another program:", "off": "Nothing (not set up)"}
+VIEWERS = {"imageglass": "ImageGlass", "default": "The default Windows program", "program": "Another program:", "off": "Nothing (not set up)"}
 CACHES = {"beside": "In a folder named \"Fotarka cache\" next to the packed files", "same": "In the same folder as the packed files", "folder": "In one folder for everything:"}
 LIST = {"0": "Off", "48": "Small", "96": "Large"}
 
@@ -203,7 +203,7 @@ def tell_windows(before, now, opener, first=False):
     if (first or any(before[k] != now[k] for k in ("viewer", "program", "thumbnails", "menu"))) and subprocess.run([opener, "--register"], creationflags=subprocess.CREATE_NO_WINDOW).returncode:
         wrong.append("Windows refused the change for .fka files.")
     if before["startup"] != now["startup"] and subprocess.run([dragger(opener), "--startup", "on" if now["startup"] == "1" else "off"], creationflags=subprocess.CREATE_NO_WINDOW).returncode:
-        wrong.append("Windows refused to start the helper by itself.")
+        wrong.append("Windows did not allow the helper to start by itself.")
     drag_helper(now, opener)
     return wrong
 
@@ -260,7 +260,7 @@ class Options(tk.Toplevel):
         book.pack(padx=10, pady=10, fill="both")
 
         page = self.page(book, "Viewing")
-        self.choice(page, "viewer", "Double-clicking a .fka opens it in", VIEWERS)
+        self.choice(page, "viewer", "Double-clicking a .fka file opens it in", VIEWERS)
         row = ttk.Frame(page)
         row.pack(fill="x", pady=2)
         self.program = ttk.Entry(row, textvariable=self.var("program"), width=46)
@@ -269,10 +269,10 @@ class Options(tk.Toplevel):
         self.browse = ttk.Button(row, text="Choose...", command=self.choose)
         self.browse.pack(side="left")
         self.check(page, "quick", "Open the quick preview instead of the RAW photo",
-                   "Shows the camera's own JPEG: opens at once and hardly uses the processor. Right-click a file for the other kind.")
-        self.check(page, "folder", "Show the whole folder, so the arrow keys work",
-                   "Off: only the photo you open is restored, and nothing else.")
-        self.check(page, "prepare", "Prepare other photos in advance", "Makes the arrow keys instant, but keeps the processor busier.")
+                   "Shows the camera's own JPEG, which opens at once and hardly uses the processor. Right-click a file to open it the other way.")
+        self.check(page, "folder", "Show the whole folder, so that the arrow keys work",
+                   "Off: only the photo that you open is restored.")
+        self.check(page, "prepare", "Prepare other photos in advance", "The next photo appears instantly, but the processor is busier.")
         self.row = ttk.Frame(page)
         self.row.pack(fill="x", padx=20)
         for name, text, low in (("ahead", "next photos", 0), ("behind", "previous photos", 0)):
@@ -280,19 +280,19 @@ class Options(tk.Toplevel):
             s.access_name = "Prepare: " + text
             s.pack(side="left")
             ttk.Label(self.row, text=text).pack(side="left", padx=(4, 14))
-        self.check(page, "thumbnails", "Show thumbnails of .fka files in Explorer", "Made from the camera's JPEG, without unpacking the RAW photo. Not for videos.")
+        self.check(page, "thumbnails", "Show thumbnails of .fka files in Explorer", "They are made from the camera's JPEG, without unpacking the RAW photo. Videos have none.")
 
-        self.check(page, "menu", "Right-click menu in Explorer", "Compress photos, videos and folders; check and repair .fka files. In Windows 11 it is under \"Show more options\".")
+        self.check(page, "menu", "Right-click menu in Explorer", "Compress photos, videos and folders; check and repair .fka files. In Windows 11, it is under \"Show more options\".")
 
         page = self.page(book, "Processor and disk")
         ttk.Label(page, text="Processor threads to use").pack(anchor="w")
         for name, text in (("threads", "Compressing, restoring, checking"), ("view_threads", "Opening files")):
             Threads(page, text, self.values[name], self.var(name).set, width=32).pack(anchor="w", padx=20, pady=2)
-        self.check(page, "low", "Give way to other programs when opening photos")
-        self.check(page, "pack_low", "Give way to other programs when compressing")
-        self.check(page, "fast_video", "Faster method for R3D and ProRes videos", "3 to 5 times faster, also to restore, without a graphics card. R3D and ProRes 422 get 1 to 2 points larger, ProRes 4444 smaller. Versions before 1.15 can't open them.")
-        self.check(page, "gpu", "Use the graphics card for RAW photos, R3D and ProRes", "They are compressed, checked and restored several times faster. They get about as small, at most a few percent larger. "
-                   "The processor still checks every file before it is saved. Versions before 1.12 can't open these photos, and before 1.15 not these videos; this one opens them without a graphics card too.")
+        self.check(page, "low", "Give other programs priority when opening photos")
+        self.check(page, "pack_low", "Give other programs priority when compressing")
+        self.check(page, "fast_video", "Faster method for R3D and ProRes videos", "Packs and restores 3 to 5 times as fast, without a graphics card. R3D and ProRes 422 files get 1 to 2 percentage points larger, ProRes 4444 files smaller. Versions before 1.15 can't open them.")
+        self.check(page, "gpu", "Use the graphics card for RAW photos, R3D and ProRes", "They are compressed, checked and restored several times as fast. The files are about the same size, at most a few percent larger. "
+                   "The processor still checks every file before it is saved. Versions before 1.12 can't open these photos, and versions before 1.15 can't open these videos. No graphics card is needed to open them.")
         self.card = ttk.Label(page, text="Looking for a graphics card...", style="Grey.TLabel", wraplength=525, justify="left")
         self.card.pack(anchor="w", padx=20)
         self.card_row, self.cards = ttk.Frame(page), {}  # a box for every card, if there are several
@@ -307,34 +307,34 @@ class Options(tk.Toplevel):
         self.clean.pack(anchor="w", pady=8)
 
         page = self.page(book, "Compressing")
-        ttk.Label(page, text="From folders, take the RAW photos of all cameras and:").pack(anchor="w")
+        ttk.Label(page, text="From folders, take RAW photos from all cameras and:").pack(anchor="w")
         row = ttk.Frame(page)
         row.pack(fill="x", padx=16)
         for name, text in (("take_jpeg", "JPEG"), ("take_other", "PNG, TIFF, GIF, BMP and other pictures"), ("take_video", "Videos")):
             ttk.Checkbutton(row, text=text, variable=self.var(name), onvalue="1", offvalue="0").pack(side="left", padx=4)
         ttk.Label(page, style="Grey.TLabel", wraplength=525, justify="left", text="JPEG gets 10 to 20% smaller, R3D 16 to 20%, ProRes 20% or more, ProRes RAW about a third, PNG and "
-                  "HAP often half. Videos of phones and cameras (H.264, H.265) get 5 to 15% smaller, but take long.").pack(anchor="w", padx=20)
-        self.check(page, "skip", "Leave out files that are already done", "Off: they are reported as failed. Existing files are never overwritten either way.")
-        self.check(page, "copy_rest", "Copy files that don't get smaller to the \"Save in\" folder too", "Those that would get less than 3% smaller, unchanged. Every copy is compared with its original.")
-        self.check(page, "repair", "Add repair data", "Small damage by a bad disk or copy can then be put right completely. Takes about 1.8% of the .fka file. Versions before 0.13 can't open these files.")
-        self.check(page, "smallest_jpeg", "Smallest files for JPEG photos", "5 to 7% smaller still, but 10 times slower to pack and open. Versions before 1.6 can't open them.")
+                  "HAP often half. Videos from phones and cameras (H.264, H.265) get 5 to 15% smaller, but take a long time.").pack(anchor="w", padx=20)
+        self.check(page, "skip", "Skip files that are already done", "Off: they are reported as failed. Either way, existing files are never overwritten.")
+        self.check(page, "copy_rest", "Also copy files that don't get smaller to the \"Save in\" folder", "They are copied unchanged, and every copy is compared with its original.")
+        self.check(page, "repair", "Add repair data", "Small damage from a failing disk or a bad copy can then be repaired completely. It adds about 1.8% to the .fka file. Versions before 0.13 can't open these files.")
+        self.check(page, "smallest_jpeg", "Smallest files for JPEG photos", "Another 5 to 7% smaller, but 10 times slower. Versions before 1.6 can't open them.")
         self.check(page, "smallest", "Smallest files for H.264 and H.265 videos", "Only 0.1 to 0.3% smaller, but 1.4 times slower. Off: versions before 1.4 can't open the videos.")
-        self.check(page, "offer_free", "Afterwards, offer to move the originals to the Recycle Bin", "Every packed file is tested once more first, and you are asked before anything is removed.")
-        self.check(page, "free_archive", "The same after making an archive", "The whole archive is restored from the disk and compared with your originals first, and you are asked. Can also be chosen in the window for one archive.")
+        self.check(page, "offer_free", "When done, offer to move the originals to the Recycle Bin", "Every packed file is tested once more, and you are asked before anything is removed.")
+        self.check(page, "free_archive", "Also offer this after making an archive", "The whole archive is restored and compared with your originals first, and then you are asked. You can also choose this for a single archive.")
         self.check(page, "remember", "Remember the \"Save in\" folder")
         self.check(page, "watch", "Open the prediction view when work starts", "Shows how the files are predicted. Takes a little processor time.")
         ttk.Label(page, style="Grey.TLabel", wraplength=525, justify="left",
-                  text="Every file is always unpacked again and compared with its original. That can't be turned off.").pack(anchor="w", pady=10)
+                  text="Every packed file is always unpacked again and compared with its original. This can't be turned off.").pack(anchor="w", pady=10)
 
         page = self.page(book, "Appearance")
         self.choice(page, "theme", "Colours", style.MODES)
         self.choice(page, "list_size", "Thumbnails in this program's list", LIST)
 
         page = self.page(book, "Other programs")
-        self.check(page, "explorer_drag", "Drag .fka files from Explorer to other programs",
-                   "Drop them on Lightroom, for example: they are restored first, and the program gets the restored files. A small helper waits in the background for this.")
-        self.check(page, "startup", "Start this helper with Windows", "Off: it starts when you open Fotarka, and stays until you sign out.")
-        ttk.Label(page, text="Programs that get restored files:").pack(anchor="w", pady=(8, 2))
+        self.check(page, "explorer_drag", "Drag .fka files from Explorer into other programs",
+                   "If you drop them onto Lightroom, for example, they are restored first, and the program receives the restored files. A small helper program runs in the background for this.")
+        self.check(page, "startup", "Start this helper with Windows", "Off: it starts when you open Fotarka and runs until you sign out.")
+        ttk.Label(page, text="Programs that receive restored files:").pack(anchor="w", pady=(8, 2))
         ttk.Entry(page, textvariable=self.var("drag_programs"), width=64).pack(anchor="w", padx=20)
         self.choice(page, "cache", "Restored files are kept", CACHES)
         row = ttk.Frame(page)
@@ -345,8 +345,8 @@ class Options(tk.Toplevel):
         style.path_field(self.cache, self.vars["drag_out"])
         self.cache_button = ttk.Button(row, text="Choose...", command=lambda: self.choose_folder("drag_out"))
         self.cache_button.pack(side="left")
-        ttk.Label(page, style="Grey.TLabel", wraplength=525, justify="left", text="They are restored only once, and take the full size on the disk. Lightroom and others go on using them there. If you delete them, "
-                  "drag the packed files again: they come back in the same place, and the program finds them.").pack(anchor="w", padx=20, pady=(4, 0))
+        ttk.Label(page, style="Grey.TLabel", wraplength=525, justify="left", text="They are restored only once and take up their full size on the disk. Lightroom and other programs keep using them there. If you delete them, "
+                  "drag the packed files again. They are restored to the same place, and the program finds them.").pack(anchor="w", padx=20, pady=(4, 0))
 
         row = ttk.Frame(self, padding=(10, 0, 10, 10))
         row.pack(fill="x")
@@ -383,7 +383,7 @@ class Options(tk.Toplevel):
             self.look = self.after(100, self.show_card)
             return
         if len(found) < 2:
-            self.card["text"] = f"Yours: {found[0][0]}" if found else "No graphics card that can do this was found here. The processor does the work, as without this option."
+            self.card["text"] = f"Your card: {found[0][0]}" if found else "No suitable graphics card was found. The processor does the work, as without this option."
             return
         # Names of cards that are not there now stay chosen: a card in a box of its own comes and goes.
         names, chosen = [n for n, _ in found], [n for n in self.values["cards"].split(";") if n]
@@ -394,7 +394,7 @@ class Options(tk.Toplevel):
         for name, more in found:
             self.cards[name] = tk.StringVar(self, "1" if name in chosen else "0")
             ttk.Checkbutton(self.card_row, text=name + (f"  ({more})" if more else ""), variable=self.cards[name], onvalue="1", offvalue="0").pack(anchor="w")
-        self.card["text"] = "Several can work at the same time. That helps most if they are about equally fast: a much slower one only gets the photos that the others have no time for."
+        self.card["text"] = "Several cards can work at the same time. This helps most if they are about equally fast. A much slower card only gets the photos that the others have no time for."
         self.vars["gpu"].trace_add("write", lambda *_: self.refresh())
         self.refresh()
 
@@ -434,7 +434,7 @@ class Options(tk.Toplevel):
 
     def clean_up(self):
         subprocess.run([self.opener, "--clean"], creationflags=subprocess.CREATE_NO_WINDOW)
-        self.clean.configure(text="Deleted (photos that are open now stay)")
+        self.clean.configure(text="Deleted (photos that are open are kept)")
 
     def apply(self):
         new = {k: v.get() for k, v in self.vars.items()}

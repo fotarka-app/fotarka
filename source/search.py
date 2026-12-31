@@ -25,9 +25,9 @@ class Known(Worker):
         super().__init__(root, self.title_, "900x460")
         self.exe, self.values, self.files, self.known = exe, values, list(files), {}
         what = f'"{os.path.basename(self.files[0])}"' if len(self.files) == 1 else f"{len(self.files)} files or folders"
-        self.note(f"Choose the archive to add {what} to. You are asked once more before it is changed." if files else
-                  "Fotarka knows the archives that it made or opened. Their lists of files are kept on this computer, so they can be searched when the drive is not connected.")
-        self.tree = self.table(self.body, (("Files", 70), ("Size", 90), ("Read on", 130)), ("Archive", 520), 10, "browse")
+        self.note(f"Choose the archive to add {what} to. You are asked to confirm before it is changed." if files else
+                  "Fotarka knows the archives that it has made or opened. Their file lists are kept on this computer, so you can search them even when the drive is not connected.")
+        self.tree = self.table(self.body, (("Files", 70), ("Size", 90), ("Last read", 130)), ("Archive", 520), 10, "browse")
         self.tip = tools.Tip(self.tree, lambda row, column: self.known[row].place() if column == "#0" else "")
         self.status = tk.StringVar(self, "Looking...")
         l = ttk.Label(self.body, textvariable=self.status)
@@ -39,7 +39,7 @@ class Known(Worker):
         ttk.Button(r, text="Another archive...", command=self.other).pack(side="left", padx=(0, 6))
         ttk.Button(r, text="Find archives in a folder...", command=self.look_in).pack(side="left", padx=(0, 6))
         if not files:
-            ttk.Button(r, text="Forget this one...", command=self.forget).pack(side="left")
+            ttk.Button(r, text="Remove from the list...", command=self.forget).pack(side="left")
         ttk.Button(r, text="Close", command=self.destroy).pack(side="right")
         self.tree.bind("<Double-1>", lambda e: self.tree.identify_row(e.y) and self.open())
         self.tree.bind("<Return>", lambda e: self.open())
@@ -55,7 +55,7 @@ class Known(Worker):
         self.known = {self.tree.insert("", "end", text=f"{a.name}   ({a.place()})", values=(len(a.rows()), size(a.size), day(a.read)), tags=() if a.state == "here" else ("away",)): a for a in all}
         self.recolour()
         n = sum(a.state == "here" for a in all)
-        self.status.set(said or (f"{len(all)} archive(s), {n} of them can be reached now." if all else "No archive is known yet. Find those in a folder, or choose one."))
+        self.status.set(said or (f"{len(all)} archive(s). Within reach at the moment: {n}." if all else "No archives are known yet. Find archives in a folder, or choose one."))
         if all:
             row = self.tree.get_children()[0]
             self.tree.selection_set(row), self.tree.focus(row)
@@ -69,7 +69,7 @@ class Known(Worker):
     def open(self):
         a = self.chosen()
         if not a:
-            messagebox.showinfo(self.title_, "Choose an archive in the list first.", parent=self)
+            messagebox.showinfo(self.title_, "Select an archive in the list first.", parent=self)
         elif a.state != "here":
             messagebox.showinfo(self.title_, a.place() + "\n\nConnect that drive, then open this window again." if a.state == "away" else a.place() + "\n\nIf it was moved, use \"Another archive\".", parent=self)
         else:
@@ -123,7 +123,7 @@ class Known(Worker):
 
     def forget(self):
         a = self.chosen()
-        if a and style.ask(self, self.title_, f"Forget the list of this archive?\n\n{a.place()}\n\nThe archive itself stays as it is. It is known again when you open it.", ["Forget it"]) == 0:
+        if a and style.ask(self, self.title_, f"Remove this archive from the list?\n\n{a.place()}\n\nThe archive itself is not changed. It appears in the list again when you open it.", ["Remove"]) == 0:
             catalogue.forget(a)
             self.show()
 
@@ -142,7 +142,7 @@ class Search(tools.Window):
         e.access_name = "Part of a name, a folder, an archive or a date"
         e.pack(side="left", fill="x", expand=True, padx=6)
         ttk.Button(r, text="Known archives...", command=lambda: Known(self.master, exe, values)).pack(side="left")
-        self.note("Parts of a name, a folder or an archive, in any order. Or a date such as 2026-12 or 2026-12-24: the day when the file was last changed, which for photos is mostly the day they were taken.", pady=(4, 0))
+        self.note("Type parts of a file, folder or archive name in any order, or a date such as 2026-12 or 2026-12-24. The date is when the file was last changed. For photos, that is usually the day they were taken.", pady=(4, 0))
         self.tree = self.table(self.body, (("Size", 90), ("Date", 130), ("Archive", 220)), ("File", 480), 14, "browse")
         self.tree.column("Archive", anchor="w"), self.tree.heading("Archive", anchor="w")
         self.tip = tools.Tip(self.tree, lambda row, column: self.known[row][1][0] if column == "#0" else self.known[row][0].place() if column == "#3" else "")
@@ -196,7 +196,7 @@ class Search(tools.Window):
             self.known[self.tree.insert("", "end", text=name + (f"   ({up})" if up else ""), values=(size(r[1]), day(r[2]), a.name), tags=() if a.state == "here" else ("away",))] = a, r
         away = sum(a.state != "here" for a in self.all)
         self.status.set((f"{len(found)} file(s) found." + (f" The first {self.MOST} are shown." if len(found) > self.MOST else "") if words else
-                         f"{len(self.texts)} file(s) in {len(self.all)} archive(s)." if self.all else "No archive is known yet. Click \"Known archives\" to find those that you have.") + (f" {away} archive(s) can't be reached now; theirs are grey." if away else ""))
+                         f"{len(self.texts)} file(s) in {len(self.all)} archive(s)." if self.all else "No archives are known yet. Click \"Known archives\" to find yours.") + (f" {away} archive(s) can't be reached at the moment. Their files are grey." if away else ""))
 
     def chosen(self):
         return next((self.known[r] for r in self.tree.selection()), None)
@@ -208,9 +208,9 @@ class Search(tools.Window):
     def open(self):
         c = self.chosen()
         if not c:
-            messagebox.showinfo("Search all archives", "Choose a file in the list first.", parent=self)
+            messagebox.showinfo("Search all archives", "Select a file in the list first.", parent=self)
         elif c[0].state != "here" or not os.path.isfile(c[0].now):
-            messagebox.showinfo("Search all archives", c[0].place() if c[0].state != "here" else f"Not there any more: {c[0].now}", parent=self)
+            messagebox.showinfo("Search all archives", c[0].place() if c[0].state != "here" else f"No longer there: {c[0].now}", parent=self)
         else:
             folders.Contents(self.master, self.exe, self.values, c[0].now, show=c[1][0])
 
@@ -222,13 +222,13 @@ class Twice(folders.Work):
     def __init__(self, root, exe, values, folder=""):
         super().__init__(root, self.NAME, "980x600")
         self.exe, self.values, self.found, self.all = exe, values, {}, []
-        self.note("Looks for files in a folder that are in one of your archives already, under any name. They are compared by their contents, not by their names. "
-                  "A single .fka counts as the photo or video that it was made of. Nothing is changed until you say so.")
+        self.note("Finds files in a folder that are already in one of your archives, under any name. It compares the contents of the files, not their names. "
+                  "A single .fka file counts as its original photo or video. Nothing is changed until you confirm.")
         self.folder = tk.StringVar(self, folder)
         r = self.row()
         ttk.Label(r, text="Folder:").pack(side="left")
         e = ttk.Entry(r, textvariable=self.folder)
-        e.access_name = "Folder to look in"
+        e.access_name = "Folder to search"
         e.pack(side="left", fill="x", expand=True, padx=6)
         style.path_field(e, self.folder)
         ttk.Button(r, text="Choose...", command=self.choose).pack(side="left")
@@ -236,12 +236,12 @@ class Twice(folders.Work):
         for c in ("In the archive", "Archive"):
             self.tree.column(c, anchor="w"), self.tree.heading(c, anchor="w")
         self.tip = tools.Tip(self.tree, lambda row, column: self.found[row][0] if column == "#0" else self.found[row][3] if column == "#2" else self.found[row][2].place() if column == "#3" else "")
-        self.foot(("Look", self.look), ("Move to the Recycle Bin...", self.remove), ("Known archives...", lambda: Known(self.master, exe, values)))
+        self.foot(("Search", self.look), ("Move to the Recycle Bin...", self.remove), ("Known archives...", lambda: Known(self.master, exe, values)))
         self.keys[0].configure(style="Main.TButton")
         self.keys[1].configure(state="disabled")
         self.bind("<Return>", lambda e: e.widget.winfo_class() == "TEntry" and self.look())
         self.recolour()
-        self.status.set("Choose a folder, then click Look.")
+        self.status.set("Choose a folder, then click Search.")
 
     def recolour(self):
         self.tree.tag_configure("away", foreground=style.C["grey"])
@@ -252,7 +252,7 @@ class Twice(folders.Work):
             self.keys[1].configure(state="disabled")
 
     def choose(self):
-        if d := filedialog.askdirectory(parent=self, title="Folder to look in", initialdir=self.folder.get() or None):
+        if d := filedialog.askdirectory(parent=self, title="Folder to search", initialdir=self.folder.get() or None):
             self.folder.set(os.path.normpath(d))
 
     def look(self):
@@ -317,7 +317,7 @@ class Twice(folders.Work):
         return "found", out, seen, bad, len(all)
 
     def on_seen(self, n):
-        self.status.set(f"Looking: {n} files...")
+        self.status.set(f"Searching: {n} file(s)...")
 
     def on_compared(self, n, whole):
         self.bar.configure(value=n, maximum=whole)
@@ -334,9 +334,9 @@ class Twice(folders.Work):
             self.found[self.tree.insert("", "end", text=f"{name}   ({up})", values=(size(f[1]), f[3], f[2].name), tags=() if f[2].state == "here" else ("away",))] = f
         self.working(False)
         away = sum(f[2].state != "here" for f in out)
-        self.status.set("No archive is known yet. Click \"Known archives\" to find those that you have." if not known else
-                        (f"{len(out)} of {seen} file(s), {size(sum(f[1] for f in out))}, are in an archive already." if out else f"None of these {seen} file(s) is in a known archive.")
-                        + (f" {away} are in archives that can't be reached now, and stay." if away else "") + (f" {bad} could not be read." if bad else ""))
+        self.status.set("No archives are known yet. Click \"Known archives\" to find yours." if not known else
+                        (f"{len(out)} of {seen} file(s), {size(sum(f[1] for f in out))}, are already in an archive." if out else f"None of these {seen} file(s) is in a known archive.")
+                        + (f" Some are in archives that can't be reached at the moment ({away}). They stay where they are." if away else "") + (f" {bad} could not be read." if bad else ""))
 
     def remove(self):
         if self.busy:
@@ -345,10 +345,10 @@ class Twice(folders.Work):
         files = [self.found[r] for r in rows]
         go = [f for f in files if f[2].state == "here" and tools.has_bin(f[0])]
         if not go:
-            self.status.set("Nothing can go: these archives can't be reached now, or the files are on a drive without a Recycle Bin.")
+            self.status.set("Nothing can be moved: these archives can't be reached at the moment, or the files are on a drive without a Recycle Bin.")
             return
         self.working(True)
-        self.status.set("Testing that the archives give these files back...")
+        self.status.set("Testing that these files can be restored from the archives...")
         self.begin(self.prove, go, len(files) - len(go))
 
     def prove(self, go, left):
@@ -358,7 +358,7 @@ class Twice(folders.Work):
             groups.setdefault(f[2].now, []).append(f[0])
         before = tools.states([folders.long(p) for p in [*groups, *(f[0] for f in go)]])
         for k, (path, files) in enumerate(groups.items()):
-            name, last = self.write(files), ("fail", "", "fka.exe stopped before it was done.")
+            name, last = self.write(files), ("fail", "", "fka.exe stopped before it had finished.")
             try:
                 for e in self.engine("same", "--anywhere", "--threads", str(options.count(self.values["threads"])), *(["--low"] if self.values["pack_low"] == "1" else []), "--files", name, files=[(path, os.path.basename(path))]):
                     if e[0] == "part":
@@ -375,7 +375,7 @@ class Twice(folders.Work):
 
     def on_proving(self, n, whole):
         self.bar.configure(value=n, maximum=whole)
-        self.status.set(f"Testing that the archives give these files back: {min(99, int(100 * n / whole))}%")
+        self.status.set(f"Testing that these files can be restored from the archives: {min(99, int(100 * n / whole))}%")
 
     def on_stopped(self):
         super().on_stopped()
@@ -387,12 +387,12 @@ class Twice(folders.Work):
         left += len(all) - len(go)
         why = "\n".join(said)
         if not go:
-            self.status.set("All files stay where they are. " + (why or "They are not in the archive as they are now."))
+            self.status.set("All files stay where they are. " + (why or "The files in the archive are different from these."))
             return
         archives = list(dict.fromkeys(f[2].now for f in go))
         few = lambda l: "\n".join(l[:5]) + (f"\n... and {len(l) - 5} more" if len(l) > 5 else "")
-        if style.ask(self, self.NAME, f"{len(go)} file(s), {size(sum(f[1] for f in go))}, were restored from the archive just now and are exactly the same:\n\n{few([f[0] for f in go])}\n\n"
-                     + (f"{left} other file(s) stay.\n\n" if left else "") + f"Move them to the Recycle Bin? They are still in:\n{few(archives)}\n\nThe space is free when you empty the Recycle Bin.", ["Move to the Recycle Bin"]) != 0:
+        if style.ask(self, self.NAME, f"{len(go)} file(s), {size(sum(f[1] for f in go))}, have just been restored from the archive and are identical:\n\n{few([f[0] for f in go])}\n\n"
+                     + (f"{left} other file(s) stay where they are.\n\n" if left else "") + f"Move them to the Recycle Bin? They are still in:\n{few(archives)}\n\nYou gain the space when you empty the Recycle Bin.", ["Move to the Recycle Bin"]) != 0:
             self.status.set("All files stay where they are.")
             return
         now = tools.states([folders.long(p) for p in [*archives, *(f[0] for f in go)]])
@@ -402,7 +402,7 @@ class Twice(folders.Work):
             self.tree.delete(r)
             del self.found[r]
         left += len(go) - len(gone)
-        self.status.set(f"{len(gone)} file(s) are in the Recycle Bin. The space is free when you empty it." + (f" {left} stay." if left else "") + (f"\n{why}" if why else ""))
+        self.status.set(f"{len(gone)} file(s) are now in the Recycle Bin. You gain the space when you empty it." + (f" {left} stay." if left else "") + (f"\n{why}" if why else ""))
         self.working(False)
 
     @staticmethod

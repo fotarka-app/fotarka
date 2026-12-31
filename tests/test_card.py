@@ -300,7 +300,7 @@ for on, words in (("1", ("Compressed by the graphics card", "packed 1 of them"))
 # -- a box for every card in the options
 app.set.update(gpu="1", cards="")
 o = options.Options(root, app.set, app_module.OPENER, lambda: None)
-wait(lambda: o.cards or "Yours" in o.card["text"], 30)
+wait(lambda: o.cards or "Your card" in o.card["text"], 30)
 if len(names_of) > 1:
     check("the options have a box for every card, and the best one is chosen", list(o.cards) == names_of and [v.get() for v in o.cards.values()] == ["1"] + ["0"] * (len(names_of) - 1), {k: v.get() for k, v in o.cards.items()})
     o.vars["gpu"].set("0")

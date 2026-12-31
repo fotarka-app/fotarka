@@ -156,17 +156,17 @@ def free_space(app, found, failed, kept=0):
     here = [f for f in found if has_bin(f[0])]
     away = len(found) - len(here)
     if not here:
-        messagebox.showinfo("Free up space", "No original can be removed." + (f"\n\n{failed} file(s) are not the same as what is packed, or their .fka has a problem." if failed else "")
-                            + (f"\n\n{kept} file(s) stay because they are not packed yet, or because there is nothing to win. The list says which." if kept else "")
-                            + (f"\n\n{away} file(s) are on a drive without a Recycle Bin. They are left alone." if away else ""))
+        messagebox.showinfo("Free up space", "None of the originals can be removed." + (f"\n\n{failed} file(s) are different from the packed version, or their .fka file has a problem." if failed else "")
+                            + (f"\n\n{kept} file(s) stay because they are not packed yet, or because packing doesn't make them smaller. The list shows which ones." if kept else "")
+                            + (f"\n\n{away} file(s) are on a drive without a Recycle Bin. They stay where they are." if away else ""))
         return []
     total, hurt = sum(f[1] for f in here), [f"{os.path.basename(f[0])}: {f[4]}" for f in here if f[4]]
-    if not messagebox.askyesno("Free up space", f"{len(here)} original(s), {size(total)}, are packed, and restoring gives exactly the same files. This was just tested.\n\n"
-                               + (f"BUT {len(hurt)} of these originals look{'s' if len(hurt) == 1 else ''} damaged, and restoring gives the same damaged file. If the camera card or a backup still has a good copy, fetch it first:\n"
+    if not messagebox.askyesno("Free up space", f"{len(here)} original(s), {size(total)}, are packed and can be restored exactly. This has just been tested.\n\n"
+                               + (f"BUT {len(hurt)} of these originals look{'s' if len(hurt) == 1 else ''} damaged, and restoring gives you the same damaged file. If there is still a good copy on the camera card or in a backup, copy it from there first:\n"
                                   + "\n".join(hurt[:8]) + (f"\n... and {len(hurt) - 8} more" if len(hurt) > 8 else "") + "\n\n" if hurt else "")
-                               + f"Move these originals to the Recycle Bin? The .fka files take {size(sum(f[2] for f in here))}. The space is free when you empty the Recycle Bin."
-                               + (f"\n\n{failed} other file(s) stay: they are not the same as what is packed, or their .fka has a problem." if failed else "")
-                               + (f"\n\n{kept} other file(s) stay: they are not packed yet, or there is nothing to win." if kept else "")
+                               + f"Move these originals to the Recycle Bin? The .fka files take up {size(sum(f[2] for f in here))}. You gain the space when you empty the Recycle Bin."
+                               + (f"\n\n{failed} other file(s) stay: they are different from the packed version, or their .fka file has a problem." if failed else "")
+                               + (f"\n\n{kept} other file(s) stay: they are not packed yet, or packing doesn't make them smaller." if kept else "")
                                + (f"\n\n{away} file(s) on drives without a Recycle Bin stay too." if away else "")
                                + "\n\nLightroom shows photos as missing when their originals are gone. For photos that are in a catalog, use the Lightroom plug-in instead (Tools).", default="no", icon="warning"):
         return []
@@ -228,13 +228,13 @@ class Cache(Window):
     def __init__(self, root, exe):
         super().__init__(root, "Cache manager", "820x480")
         self.exe, self.more, self.copies = exe, [], {}
-        self.note("Copies that were restored for Lightroom and other programs. Photos that you are working on should stay. "
-                  "Deleted copies come back in the same place when you drag the packed file again.")
+        self.note("These copies were restored for Lightroom and other programs. Keep the photos that you are working on. "
+                  "If you drag a packed file again, a deleted copy is restored to the same place.")
         self.tree = self.table(self.body, (("Files", 70), ("Size", 100), ("Changed", 90)), ("Folder", 500))
         self.total = ttk.Label(self.body)
         self.total.pack(anchor="w")
         r = self.row()
-        self.delete = ttk.Button(r, text="Delete the chosen copies", command=self.remove)
+        self.delete = ttk.Button(r, text="Delete the selected copies", command=self.remove)
         self.delete.pack(side="left")
         ttk.Button(r, text="Open folder", command=self.open).pack(side="left", padx=6)
         ttk.Button(r, text="Search a folder...", command=self.search).pack(side="left")
@@ -253,7 +253,7 @@ class Cache(Window):
             changed = sum(not x[3] for x in c)
             self.tree.insert("", "end", iid=folder, text=folder, values=(len(c), size(sum(x[2] for x in c)), changed or ""))
         n = sum(x[2] for c in copies.values() for x in c)
-        self.total.configure(text=then or (f"{sum(map(len, copies.values()))} copies, {size(n)} in all." if copies else "There are no restored copies that this program knows of. Older ones are found with \"Search a folder\"."))
+        self.total.configure(text=then or (f"Restored copies: {sum(map(len, copies.values()))}, {size(n)} in total." if copies else "Fotarka doesn't know of any restored copies. Use \"Search a folder\" to find older ones."))
         self.delete.configure(state="normal" if copies else "disabled")
 
     def search(self):
@@ -269,14 +269,14 @@ class Cache(Window):
         chosen = [x for f in self.tree.selection() for x in self.copies.get(f, [])]
         exact, changed = [x for x in chosen if x[3]], sum(not x[3] for x in chosen)
         if not exact:
-            messagebox.showinfo("Cache manager", "Choose one or more folders first." if not chosen else "All copies in there were changed by another program. They are kept, because these changes are nowhere else.", parent=self)
+            messagebox.showinfo("Cache manager", "Select one or more folders first." if not chosen else "All copies in there were changed by another program. They are kept, because these changes exist nowhere else.", parent=self)
             return
-        if not messagebox.askyesno("Cache manager", f"Delete {len(exact)} restored copies, {size(sum(x[2] for x in exact))}?\n\nEvery packed file is tested first, so each copy can be restored again. Lightroom shows these photos as missing until then."
-                                   + (f"\n\n{changed} copies were changed since they were restored. They are kept." if changed else ""), parent=self):
+        if not messagebox.askyesno("Cache manager", f"Delete these restored copies ({len(exact)}, {size(sum(x[2] for x in exact))})?\n\nEvery packed file is tested first, so each copy can be restored again. Lightroom shows these photos as missing until then."
+                                   + (f"\n\nCopies that have been changed since they were restored are kept ({changed})." if changed else ""), parent=self):
             return
         self.delete.configure(state="disabled")
         self.total.configure(text="Testing the packed files, then deleting the copies...")
-        self.later(lambda: delete_copies(self.exe, exact), lambda r: self.show(f"{r[0]} copies deleted, {size(r[1])} free." + (f" {len(r[2])} were kept: {r[2][0]}" if r[2] else "")))
+        self.later(lambda: delete_copies(self.exe, exact), lambda r: self.show(f"Copies deleted: {r[0]}, {size(r[1])} freed." + (f" Kept: {len(r[2])}. {r[2][0]}" if r[2] else "")))
 
 
 def delete_copies(exe, copies):
@@ -369,7 +369,7 @@ class Statistics(Window):
         book.access_name = "Statistics"
         book.pack(fill="both", expand=True)
         self.tables = {}
-        for name in ("Cameras", "Kinds of files", "Months"):
+        for name in ("Cameras", "File types", "Months"):
             f = ttk.Frame(book)
             book.add(f, text=name)
             self.tables[name] = self.table(f, (("Files", 70), ("Before", 100), ("After", 100), ("Saved", 100), ("Size left", 80)), ("", 280), 7)
@@ -384,13 +384,13 @@ class Statistics(Window):
         ttk.Entry(r, textvariable=self.word, width=30).pack(side="left", padx=6)
         self.found = ttk.Label(r, style="Grey.TLabel")
         self.found.pack(side="left", padx=6)
-        ttk.Button(r, text="Forget the chosen files...", command=self.forget).pack(side="right")
+        ttk.Button(r, text="Remove the selected files...", command=self.forget).pack(side="right")
         self.list = self.table(f, (("Packed on", 130), ("Before", 90), ("After", 90), ("Size left", 75)), ("File", 380), 6)
         self.tip = Tip(self.list, lambda row, column: self.known[row] if column == "#0" else "")
         self.known, self.all = {}, []
         r = self.row()
         ttk.Button(r, text="Add a folder with .fka files...", command=self.search).pack(side="left")
-        ttk.Label(r, text="Files are recorded since v0.13. Older ones are read from their folder.", style="Grey.TLabel").pack(side="left", padx=8)
+        ttk.Label(r, text="Files have been recorded since v0.13. To include older ones, add their folder.", style="Grey.TLabel").pack(side="left", padx=8)
         ttk.Button(r, text="Close", command=self.destroy).pack(side="right")
         self.months = []
         self.show()
@@ -408,11 +408,11 @@ class Statistics(Window):
         self.all = sorted(h, reverse=True)
         self.files()
         before, after = sum(x[1] for x in h), sum(x[2] for x in h)
-        self.big.configure(text=f"{size(before - after)} saved" if h else "Nothing was compressed yet")
-        self.small.configure(text=f"{len(h)} files: {size(before)} became {size(after)}, {100 * after / before:.1f}% of the size." if before else "")
+        self.big.configure(text=f"{size(before - after)} saved" if h else "Nothing has been compressed yet")
+        self.small.configure(text=f"{len(h)} file(s): {size(before)} became {size(after)}, {100 * after / before:.1f}% of the original size." if before else "")
         kind = lambda x: os.path.splitext(x[5])[1][1:].upper() or "(none)"
         month = lambda x: datetime.datetime.fromtimestamp(x[0]).strftime("%Y-%m")
-        for name, key in (("Cameras", lambda x: x[4] or "(not known)"), ("Kinds of files", kind), ("Months", month)):
+        for name, key in (("Cameras", lambda x: x[4] or "(not known)"), ("File types", kind), ("Months", month)):
             g = collections.defaultdict(lambda: [0, 0, 0])
             for x in h:
                 v = g[key(x)]
@@ -442,17 +442,17 @@ class Statistics(Window):
     def forget(self):
         paths = [self.known[r] for r in self.list.selection()]
         if not paths:
-            messagebox.showinfo("Statistics", "Choose one or more files in the list first. Ctrl+A chooses all that are shown.", parent=self)
-        elif messagebox.askyesno("Statistics", f"Forget {len(paths)} file(s) in the statistics?\n\nOnly the statistics change. The photos and their .fka files stay as they are.", parent=self):
+            messagebox.showinfo("Statistics", "Select one or more files in the list first. Ctrl+A selects all files that are shown.", parent=self)
+        elif messagebox.askyesno("Statistics", f"Remove {len(paths)} file(s) from the statistics?\n\nOnly the statistics change. The photos and their .fka files stay as they are.", parent=self):
             try:
                 n = forget(paths)
             except OSError as e:
-                messagebox.showerror("Statistics", f"The statistics can't be changed now: {e}", parent=self)
+                messagebox.showerror("Statistics", f"The statistics can't be changed at the moment: {e}", parent=self)
                 return
             inside = lambda p: any(os.path.normcase(p).startswith(os.path.normcase(os.path.join(m, ""))) for m in self.more)
             again = sum(map(inside, paths))
             if again:
-                messagebox.showinfo("Statistics", f"{again} of them are also in a folder that you added here. That folder is left out now; they come back when you add it again.", parent=self)
+                messagebox.showinfo("Statistics", f"Some of them are also in a folder that you added here ({again}). That folder has been removed as well. Its files appear again if you add it again.", parent=self)
                 self.more = []
             self.show()
 
@@ -482,11 +482,11 @@ class Statistics(Window):
 class Estimate(Window):
     def __init__(self, root, exe, items, threads):
         super().__init__(root, "Estimate", "780x440")
-        self.head = ttk.Label(self.body, text="Packing a few files of every kind to measure...", font=("Segoe UI", 13))
+        self.head = ttk.Label(self.body, text="Packing a few files of each type to measure the savings...", font=("Segoe UI", 13))
         self.head.pack(anchor="w")
-        self.tree = self.table(self.body, (("Files", 60), ("Now", 95), ("Then", 95), ("Saved", 95), ("Size left", 75), ("Time", 95)), ("Kind", 220))
-        self.note("Measured on up to three files of every kind and camera; nothing is saved. Videos differ a lot, so their numbers are rough. "
-                  "Files that are packed already are left out. Several files at once are faster than this.")
+        self.tree = self.table(self.body, (("Files", 60), ("Before", 95), ("After", 95), ("Saved", 95), ("Size left", 75), ("Time", 95)), ("File type", 220))
+        self.note("This is measured with up to three files per file type and camera. Nothing is saved. Videos differ a lot, so their numbers are only rough estimates. "
+                  "Files that are already packed are not included. Packing several files at once is faster than the times shown.")
         r = self.row()
         ttk.Button(r, text="Close", command=self.destroy).pack(side="right")
         fd, name = tempfile.mkstemp(suffix=".txt", prefix="fotarka_")
@@ -523,7 +523,7 @@ class Estimate(Window):
                     self.tree.insert("", "end", text=name, values=(n, size(all), "", "not measured", "", ""))
             elif e[0] == "end":
                 n, all, then, time = self.sums
-                self.head.configure(text=f"About {size(all - then)} less: {size(all)} becomes {size(then)}, in {clock(time)} at most." if n else "There is nothing new to pack in the list.")
+                self.head.configure(text=f"You would save about {size(all - then)}: {size(all)} becomes {size(then)}, in {clock(time)} at most." if n else "There is nothing new to pack in the list.")
                 return
         self.after(100, self.look)
 
@@ -538,9 +538,9 @@ class Schedule(Window):
     def __init__(self, root, values):
         super().__init__(root, "Schedule and watched folders", "980x470")
         self.values = values
-        self.note("Windows starts this work by itself, also when this window is closed, as long as you are signed in. If the computer was off, it is done as soon as possible after. "
-                  "You are only told when something is wrong. A laptop that runs on its battery waits, unless you allow it for that line.")
-        self.tree = self.table(self.body, (("Folders", 320), ("Last time", 290)), ("What", 330), 8, "browse")
+        self.note("Windows starts these tasks by itself, even when this window is closed, as long as you are signed in. If the computer was off, a task runs as soon as possible afterwards. "
+                  "You only see a message when something is wrong. A laptop on battery power waits, unless you allow the task to run on battery.")
+        self.tree = self.table(self.body, (("Folders", 320), ("Last time", 290)), ("Task", 330), 8, "browse")
         for c in ("Folders", "Last time"):  # words, not numbers
             self.tree.heading(c, anchor="w")
             self.tree.column(c, anchor="w", stretch=True)
@@ -561,7 +561,7 @@ class Schedule(Window):
 
     def tell(self, bad):
         if bad:
-            messagebox.showwarning("Schedule", "This planned work can't run:\n\n" + "\n".join(f"{jobs.text(j)}: {e}" for j, e in bad[:5]), parent=self)
+            messagebox.showwarning("Schedule", "This scheduled task can't run:\n\n" + "\n".join(f"{jobs.text(j)}: {e}" for j, e in bad[:5]), parent=self)
 
     def show(self):
         if not self.winfo_exists():
@@ -583,7 +583,7 @@ class Schedule(Window):
     def chosen(self):
         j = next((j for j in self.jobs if j["id"] in self.tree.selection()), None)
         if not j:
-            messagebox.showinfo("Schedule", "Choose a line first.", parent=self)
+            messagebox.showinfo("Schedule", "Select a task first.", parent=self)
         return j
 
     def edit(self, kind=None):
@@ -600,7 +600,7 @@ class Schedule(Window):
             except OSError as e:
                 messagebox.showerror("Schedule", f"This can't be started: {e}", parent=self)
                 return
-            messagebox.showinfo("Schedule", "It has started and works in the background. The result appears here.", parent=self)
+            messagebox.showinfo("Schedule", "The task has started and runs in the background. The result will appear here.", parent=self)
 
     def report(self):
         if j := self.chosen():
@@ -625,7 +625,7 @@ class Edit(tk.Toplevel):
         self.transient(parent)
         f = ttk.Frame(self, padding=12)
         f.pack()
-        ttk.Label(f, text="Folders, with everything in them:" if job["kind"] == "check" else "Watch these folders, with everything in them:").pack(anchor="w")
+        ttk.Label(f, text="Folders, including everything in them:" if job["kind"] == "check" else "Watch these folders, including everything in them:").pack(anchor="w")
         r = ttk.Frame(f)
         r.pack(fill="x", pady=4)
         self.list = tk.Listbox(r, width=70, height=4)
@@ -650,13 +650,13 @@ class Edit(tk.Toplevel):
         self.refresh()
         self.vars = {}
         if job["kind"] == "check":
-            self.tick(f, "repair", "Repair damaged files at once, when their repair data allows it")
-            self.tick(f, "full", "Restore every file completely in memory", "Off: files with repair data are only read, which finds all damage too and is much faster. Files without it are always restored.")
+            self.tick(f, "repair", "Repair damaged files at once if their repair data allows it")
+            self.tick(f, "full", "Restore every file completely in memory", "Off: files with repair data are only read, which also finds all damage and is much faster. Files without repair data are always restored.")
         else:
             self.path(f, "out", "Save the .fka files in (empty = next to each photo):")
-            self.path(f, "copy", "Also copy them to, for example your server (empty = no copy):")
-            ttk.Label(f, style="Grey.TLabel", wraplength=520, justify="left", text="The originals stay. Files that are younger than two minutes wait for the next time. Every copy is read again and compared.").pack(anchor="w", pady=(8, 0))
-        self.tick(f, "battery", "Also when a laptop runs on its battery", "Off: Windows waits until it is plugged in again.")
+            self.path(f, "copy", "Also copy them to, for example, your server (empty = no copy):")
+            ttk.Label(f, style="Grey.TLabel", wraplength=520, justify="left", text="The originals stay. Files that are less than two minutes old wait until the next run. Every copy is read again and compared.").pack(anchor="w", pady=(8, 0))
+        self.tick(f, "battery", "Also run when a laptop is on battery power", "Off: Windows waits until it is plugged in again.")
         r = ttk.Frame(f)
         r.pack(fill="x", pady=(12, 0))
         ttk.Button(r, text="Cancel", command=self.destroy).pack(side="right")
@@ -709,14 +709,14 @@ class Edit(tk.Toplevel):
         if not j["folders"]:
             messagebox.showwarning("Schedule", "Add a folder first.", parent=self)
             return
-        if not jobs.load() and not messagebox.askyesno("Schedule", "Your antivirus program may object to this.\n\nFotarka is not signed yet, and planning work is something that malware does too. On one computer Microsoft Defender "
-                                                       "moved Fotarka.exe to its quarantine right after this step. Photos and .fka files were not touched, but Fotarka didn't start any more.\n\nPlan it anyway?", parent=self, icon="warning", default="no"):
+        if not jobs.load() and not messagebox.askyesno("Schedule", "Your antivirus program may object to this.\n\nFotarka is not signed yet, and malware creates scheduled tasks too. On one computer, Microsoft Defender "
+                                                       "quarantined Fotarka.exe right after this step. Photos and .fka files were not touched, but Fotarka no longer started.\n\nSchedule it anyway?", parent=self, icon="warning", default="no"):
             return
         error = jobs.schedule(j)
         if not error and (error := jobs.missing(j)):
             jobs.unschedule(j)
         if error:
-            messagebox.showerror("Schedule", f"Windows can't plan this: {error}", parent=self)
+            messagebox.showerror("Schedule", f"Windows can't schedule this: {error}", parent=self)
             return
         jobs.save([x for x in jobs.load() if x["id"] != j["id"]] + [j])
         self.destroy()
@@ -765,11 +765,11 @@ class Lightroom(Window):
     def __init__(self, root, here, exe):
         super().__init__(root, "Lightroom plug-in", "720x420")
         self.here, self.exe = here, exe
-        ttk.Label(self.body, text="Pack and restore photos inside of Lightroom Classic", font=("Segoe UI", 13)).pack(anchor="w")
-        self.note("In Lightroom's Library, choose photos, then Library > Plug-in Extras:\n\n"
-                  "Archive the chosen photos: packs the originals, tests every packed file, then moves the originals to the Recycle Bin. Ratings, keywords and edits stay in the catalog. "
-                  "Lightroom shows these photos as missing, but you can still see them, and still edit them if they have Smart Previews.\n\n"
-                  "Bring the chosen photos back: restores the originals in the same place, and Lightroom finds them again.", pady=8)
+        ttk.Label(self.body, text="Pack and restore photos inside Lightroom Classic", font=("Segoe UI", 13)).pack(anchor="w")
+        self.note("In Lightroom's Library, select photos, then open Library > Plug-in Extras:\n\n"
+                  "Archive the selected photos: packs the originals, tests every packed file, and then moves the originals to the Recycle Bin. Ratings, keywords and edits stay in the catalog. "
+                  "Lightroom shows these photos as missing, but you can still see them. If they have Smart Previews, you can still edit them too.\n\n"
+                  "Bring the selected photos back: restores the originals to the same place, and Lightroom finds them again.", pady=8)
         self.there = ttk.Label(self.body)
         self.there.pack(anchor="w", pady=6)
         r = self.row()
@@ -782,14 +782,14 @@ class Lightroom(Window):
 
     def show(self):
         s = plugin_state(self.exe)
-        self.there.configure(text={"none": "The plug-in is not installed.", "here": "The plug-in is installed. Lightroom loads it when it starts.", "other": "The plug-in is installed, but belongs to another copy of Fotarka."}[s])
+        self.there.configure(text={"none": "The plug-in is not installed.", "here": "The plug-in is installed. Lightroom loads it when it starts.", "other": "The plug-in is installed, but it belongs to another copy of Fotarka."}[s])
         self.button.configure(text={"none": "Install the plug-in", "here": "Install it again", "other": "Use this copy"}[s])
         self.off.configure(state="disabled" if s == "none" else "normal")
 
     def install(self):
         try:
             plugin_install(self.here, self.exe)
-            messagebox.showinfo("Lightroom plug-in", "Done. Start Lightroom again to see it under Library > Plug-in Extras.", parent=self)
+            messagebox.showinfo("Lightroom plug-in", "Done. Restart Lightroom to see it under Library > Plug-in Extras.", parent=self)
         except OSError as e:
             messagebox.showerror("Lightroom plug-in", f"It can't be installed: {e}", parent=self)
         self.show()

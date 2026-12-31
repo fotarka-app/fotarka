@@ -234,7 +234,7 @@ fn register(s: &Settings) -> Result<(), String> {
     let icon = me.parent().and_then(|p| p.parent()).map(|p| p.join("Fotarka.exe")).filter(|p| p.exists()).unwrap_or_else(|| me.clone()).display().to_string();
     let mut own = vec![("Restore the original here", format!("\"{}\" unpack \"%1\"", packer.display()))];
     if s.viewer != "off" { for (text, option) in [("Open the full RAW photo", "--full"), ("Open a quick preview", "--quick")] { own.push((text, format!("\"{exe}\" {option} \"%1\""))) } }
-    if s.menu { for (text, mode) in [("Check the integrity", "check"), ("Repair damage", "repair"), ("Put in one archive", "join"), ("Add to an archive", "add")] { own.push((text, format!("\"{exe}\" --menu {mode} \"%1\""))) } }
+    if s.menu { for (text, mode) in [("Check integrity", "check"), ("Repair damage", "repair"), ("Put in one archive", "join"), ("Add to an archive", "add")] { own.push((text, format!("\"{exe}\" --menu {mode} \"%1\""))) } }
     menu::submenu(&format!("{class}\\shell\\Fotarka"), &icon, &own)?;
     for e in PACKED { set(&format!("Software\\Classes\\.{e}"), TYPE)?; }
     unsafe { SHChangeNotify(0x0800_0000, 0, std::ptr::null(), std::ptr::null()) }
@@ -297,7 +297,7 @@ fn main() {
         if first().is_some_and(|i| i.kind == format::Kind::Archive) {
             let app = std::env::current_exe().ok().and_then(|m| Some(m.parent()?.parent()?.join("Fotarka.exe"))).filter(|a| a.exists());
             let started = test || app.is_some_and(|a| std::process::Command::new(a).arg("--open").arg(file).spawn().is_ok());
-            if !started { unsafe { MessageBoxW(std::ptr::null_mut(), wide("This is an archive of a whole folder. Open Fotarka, then Tools, Open an archive of a folder.").as_ptr(), wide("Fotarka").as_ptr(), 0x40) }; }
+            if !started { unsafe { MessageBoxW(std::ptr::null_mut(), wide("This is an archive of a whole folder. Open it in Fotarka with Tools > Open an archive of a folder.").as_ptr(), wide("Fotarka").as_ptr(), 0x40) }; }
             return;
         }
         // A damaged file is not listed in the folder view; restoring it alone tells the user what is wrong.

@@ -48,7 +48,7 @@ function Work.run(what, paths)
 	local text = LrFileUtils.exists(result) and LrFileUtils.readFile(result)
 	LrFileUtils.delete(list)
 	if not text then
-		LrDialogs.message('Fotarka stopped before it was done.', 'No original was removed without being tested. Choose the same photos again to go on.', 'warning')
+		LrDialogs.message('Fotarka stopped before it had finished.', 'No original was removed without being tested. To continue, select the same photos again.', 'warning')
 		return nil
 	end
 	LrFileUtils.delete(result)

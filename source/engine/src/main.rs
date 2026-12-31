@@ -11,62 +11,61 @@ use std::time::Instant;
 /// A line for whoever listens. If the window is gone, the work must end properly, not with a crash that leaves half a file.
 macro_rules! say { ($($a:tt)*) => {{ let _ = writeln!(std::io::stdout(), $($a)*); }} }
 
-const HELP: &str = "Fotarka 1.17.0 - packs photos and videos without losing anything
+const HELP: &str = "Fotarka 1.17.1 - packs photos and videos without losing anything
 
   fka pack    [-o folder] photos or folders...   makes photo.arw.fka files
   fka unpack  [-o folder] files or folders...    restores the exact files
-  fka cache   files or folders...                restores for other programs in the cache folder, only once
-  fka check   files or folders...                restores in memory and compares the checksum
-  fka repair  files or folders...                puts small damage right, with the repair data in the files
-  fka protect files or folders...                adds repair data to files of older versions
-  fka compare [-o folder] photos or folders...   are they packed, and does that restore exactly these photos?
-  fka estimate photos or folders...              packs a few of them to see how much would be saved
-  fka archive [-o folder] folders...             puts each folder with all that is in it in one file: Name.fka
-  fka join    new.fka files or folders...        puts files from anywhere in one new archive; .fka files go in as the
-                                                 files they were made of, without packing them again
-  fka add     file.fka files or folders...       puts more in such an archive
-  fka remove  file.fka paths...                  takes files or folders out of it, by their paths in the archive
-  fka same    file.fka files or the folder...    are these originals in it as they are now, and does all of it restore?
-  fka list    file.fka                           shows what is in such an archive (unpack restores the folder)
+  fka cache   files or folders...                restores them once in the cache folder, for other programs
+  fka check   files or folders...                restores them in memory and compares the checksums
+  fka repair  files or folders...                repairs small damage with the repair data in the files
+  fka protect files or folders...                adds repair data to files from older versions
+  fka compare [-o folder] photos or folders...   checks that they are packed and can be restored exactly
+  fka estimate photos or folders...              packs a few of them to see how much you would save
+  fka archive [-o folder] folders...             puts each folder and everything in it in one file: Name.fka
+  fka join    new.fka files or folders...        puts files from anywhere in one new archive; .fka files are stored as
+                                                 their original files, without being packed again
+  fka add     file.fka files or folders...       adds more to such an archive
+  fka remove  file.fka paths...                  removes files or folders, given by their paths in the archive
+  fka same    file.fka files or the folder...    checks that it contains these originals as they are now, and can be restored
+  fka list    file.fka                           lists what is in such an archive (unpack restores the folder)
   fka watch   file output.trace                  records how the pixels are predicted, for the window
   fka preview file output.jpg                    saves the preview picture of a photo
 
-Options:  --threads N  processor threads to use in all (0 = all of this computer)
-          --low        give way to other programs
-          --skip       leave out photos that are already done
-
-          --no-repair  pack without repair data (it takes about 1.6% of the packed size)
-          --smallest   H.264 and H.265 videos: 0.1 to 0.3% smaller, but about 1.4 times slower; versions before 1.4 can open them
-          --smallest-jpeg   JPEG photos: 5 to 7% smaller, but about 10 times slower; versions before 1.6 can't open them
-          --fast-video R3D and ProRes videos: about 3 to 5 times faster, also to restore. R3D and ProRes 422 get 1 to 2 points
-                       larger, ProRes 4444 smaller. Versions before 1.15 can't open them
-          --gpu        RAW photos, R3D and ProRes videos: packs them with the graphics card, many times faster and about as small.
-                       The processor checks every file. Versions before 1.12 (for videos: 1.15) can't open them; without a card
-                       it is done as usual
-          --card NAME  the same with this graphics card, or a part of its name (can be given more than once, to use several
-                       at the same time; fka cards shows them all)
-          --copy       pack, with -o: files that would not get at least 3% smaller are copied to that folder as they are
-          --only PATH  unpack: only this file or folder of an archive (can be given more than once)
-          --convert    archive, add, same: .fka files go in as the files they were made of, as with join
+Options:  --threads N  number of processor threads to use (0 = all)
+          --low        give other programs priority
+          --skip       skip photos that are already done
+          --no-repair  pack without repair data (it takes about 1.8% of the packed size)
+          --smallest   H.264 and H.265 videos: 0.1 to 0.3% smaller, but takes about 1.4 times as long. Versions before 1.4 can open them
+          --smallest-jpeg   JPEG photos: 5 to 7% smaller, but takes about 10 times as long. Versions before 1.6 can't open them
+          --fast-video R3D and ProRes videos: packs and restores 3 to 5 times as fast. R3D and ProRes 422 files get 1 to 2 percentage points
+                       larger, ProRes 4444 files smaller. Versions before 1.15 can't open them
+          --gpu        RAW photos, R3D and ProRes videos: packs them with the graphics card, much faster and to about the same size.
+                       The processor checks every file. Versions before 1.12 (for videos: 1.15) can't open them. Without a card,
+                       the processor does the work as usual
+          --card NAME  the same with this graphics card, given by its name or a part of it (repeat it to use several
+                       at the same time; fka cards lists them all)
+          --copy       pack, with -o: files that would not get at least 3% smaller are copied to that folder unchanged
+          --only PATH  unpack: only this file or folder from an archive (can be repeated)
+          --convert    archive, add, same: .fka files are stored as their original files, as with join
           --anywhere   same: the files may be anywhere in the archive, under any name
-          --into PATH  add: the folder in the archive where they go
-          --replace    add: new files take the place of those with the same name
-          --leave      add: files that are in the archive already are left out
-          --quick      check: only read the files with repair data, which is much faster than restoring them
-          --cache X    where the cache is: beside (a folder Fotarka cache next to the files, the usual), same
+          --into PATH  add: the folder in the archive to put them in
+          --replace    add: new files replace those with the same name
+          --leave      add: files that are already in the archive are skipped
+          --quick      check: only reads files that have repair data, which is much faster than restoring them
+          --cache X    where the cache is: beside (a folder named Fotarka cache next to the files, the default), same
                        (the same folder), or the path of one folder for everything
-          --types a,b    only take these kinds from folders, for example arw,jpg
+          --types a,b    only take these file types from folders, for example arw,jpg
 
-It takes the photos of cameras (ARW, DNG, NEF, CR2, RAF and others), JPEG, PNG, GIF, TIFF, BMP, TGA, DPX, EXR, FITS and
+It accepts photos from cameras (ARW, DNG, NEF, CR2, RAF and others), JPEG, PNG, GIF, TIFF, BMP, TGA, DPX, EXR, FITS and
 nearly all other pictures, and videos: R3D, MOV, MP4, AVI, MKV, MXF, MTS, WebM, Y4M, SER, BRAW and many others.
-RAW photos, JPEG, PNG, GIF, TIFF, RED, HAP, ProRes, H.264, H.265, Motion JPEG and video without compression have
-methods of their own. Files that would not get at least 3% smaller, repair data included, are left as they are; HEIC and
-WebP are like that.
+RAW photos, JPEG, PNG, GIF, TIFF, RED, HAP, ProRes, H.264, H.265, Motion JPEG and uncompressed video have
+methods of their own. Files that would not get at least 3% smaller, including repair data, are left as they are. This is
+usually the case for HEIC and WebP.
 
 Folders keep their name and their subfolders inside the output folder.
 
 Originals are never changed or deleted, and existing files are never overwritten. When an archive of a folder is
-changed, the one from before stays next to it as Name (before).fka.";
+changed, the old one stays next to it as Name (before).fka.";
 
 const EXISTS: char = '\u{1}'; // marks the message for --skip
 const TAKEN: char = '\u{4}'; // another program just made this file: look again
@@ -124,7 +123,7 @@ fn is_archive(p: &Path) -> bool {
 fn pack_folder(t: &Tables, source: &Path, place: &Path) -> Result<(usize, usize, PathBuf), String> {
     let full = |p: &Path| fs::canonicalize(p).unwrap_or_else(|_| std::path::absolute(p).unwrap_or_else(|_| p.into()));
     let to = place.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
-    if to.ancestors().find(|p| p.exists()).is_some_and(|p| full(p).starts_with(full(source))) { return Err("The archive can't be saved inside of the folder that is archived. Choose another place.".into()) }
+    if to.ancestors().find(|p| p.exists()).is_some_and(|p| full(p).starts_with(full(source))) { return Err("The archive can't be saved inside the folder that is being archived. Choose another location.".into()) }
     let step = |done: u64, read: u64, made: u64| { say!("part\t{}\t{done}\t{read}\t{made}", source.display()); !STOP.load(SeqCst) };
     let all = std::cell::RefCell::new((0u64, Vec::new()));
     fotarka::video::ENOUGH.store(970, SeqCst);
@@ -152,7 +151,7 @@ fn join_files(t: &Tables, place: &Path, files: &[PathBuf]) -> Result<(usize, usi
     let to = place.parent().unwrap_or(Path::new("."));
     if !to.is_dir() { return Err(format!("There is no folder {}", to.display())) }
     let to = full(to)?;
-    for p in files { let f = full(p)?; if f.is_dir() && to.starts_with(f) { return Err("The archive can't be saved inside of a folder that goes into it. Choose another place.".into()) } }
+    for p in files { let f = full(p)?; if f.is_dir() && to.starts_with(f) { return Err("The archive can't be saved inside a folder that goes into it. Choose another location.".into()) } }
     let step = |done: u64, read: u64, made: u64| { say!("part\t{}\t{done}\t{read}\t{made}", place.display()); !STOP.load(SeqCst) };
     let all = std::cell::RefCell::new((0u64, Vec::new()));
     fotarka::video::ENOUGH.store(970, SeqCst);
@@ -173,7 +172,7 @@ fn covers(t: &Tables, source: &Path, files: &[PathBuf]) -> Result<(usize, usize,
     let step = |done: u64| { say!("part\t{}\t{done}", source.display()); !STOP.load(SeqCst) };
     let mut stay = 0;
     let good = archive::covers(t, source, files, CONVERT.load(SeqCst), &step, &mut |p, why| match why { None => say!("same\t{}", p.display()), Some(w) => { stay += 1; say!("stay\t{}\t{w}", p.display()) } })?;
-    if stay > 0 { return Err(format!("{KEEP}{stay} of these files are not in the archive as they are now")) }
+    if stay > 0 { return Err(format!("{KEEP}some of these files are not in the archive as they are now ({stay})")) }
     Ok((good as usize, fs::metadata(source).map_or(0, |m| m.len() as usize), source.to_path_buf()))
 }
 /// The same for files that may be anywhere in the archive.
@@ -181,7 +180,7 @@ fn holds(t: &Tables, source: &Path, files: &[PathBuf]) -> Result<(usize, usize, 
     let step = |done: u64, of: u64| { say!("part\t{}\t{done}\t{of}", source.display()); !STOP.load(SeqCst) };
     let mut stay = 0;
     let good = archive::holds(t, source, files, &step, &mut |p, why| match why { None => say!("same\t{}", p.display()), Some(w) => { stay += 1; say!("stay\t{}\t{w}", p.display()) } })?;
-    if stay > 0 { return Err(format!("{KEEP}{stay} of these files are not in the archive as they are now")) }
+    if stay > 0 { return Err(format!("{KEEP}some of these files are not in the archive as they are now ({stay})")) }
     Ok((good as usize, fs::metadata(source).map_or(0, |m| m.len() as usize), source.to_path_buf()))
 }
 
@@ -232,22 +231,22 @@ fn change_folder(t: &Tables, source: &Path, what: &archive::Change) -> Result<(u
     let text = |e: std::io::Error| format!("Can't write {}: {e}", tmp.display());
     let mut f = fs::OpenOptions::new().read(true).write(true).create_new(true).open(&tmp).map_err(text)?;
     let result = (|| {
-        let Some((total, all)) = archive::change(t, source, what, &mut f, &tmp, &step)? else { return Err(format!("{EXISTS}Nothing to add: all of it is in the archive already.")) };
+        let Some((total, all)) = archive::change(t, source, what, &mut f, &tmp, &step)? else { return Err(format!("{EXISTS}Nothing to add: everything is already in the archive.")) };
         if PROTECT.load(SeqCst) { repair::protect_file(&f).map_err(text)?; }
         f.sync_all().map_err(text)?;
         drop(f);
         let whole = !PROTECT.load(SeqCst) || fs::File::open(&tmp).ok().and_then(|f| repair::examine_file(&f)).is_some_and(|r| r.bad == 0 && r.more == 0);
         if !whole || !archive::verify(t, &tmp, &all, &|_| !STOP.load(SeqCst))? { return Err(format!("Can't write {}: the disk returned different data", tmp.display())) }
         let n = fs::metadata(&tmp).map_err(text)?.len();
-        if state().map_err(no)? != was { return Err("This archive was changed by another program meanwhile. Nothing was done.".into()) }
+        if state().map_err(no)? != was { return Err("This archive was changed by another program in the meantime. Nothing was done.".into()) }
         if STOP.load(SeqCst) { return Err(pool::STOPPED.into()) }
         // From here on it can't be stopped. Whatever happens, the old archive and the new one are both whole.
         let stem = source.file_stem().unwrap_or_default().to_string_lossy().into_owned();
         let aside = (1..).map(|k| source.with_file_name(format!("{stem} (before{}).fka", if k > 1 { format!(" {k}") } else { String::new() }))).find(|p| !p.exists()).unwrap();
-        let moved = |a: &Path, b: &Path| { let mut r = Ok(()); for _ in 0..50 { if b.exists() { return Err(format!("{} already exists.", b.display())) } r = fs::rename(a, b); if r.is_ok() { break } std::thread::sleep(std::time::Duration::from_millis(100)) } r.map_err(|e| format!("Can't write {}: {e}. The archive is as it was.", b.display())) };
+        let moved = |a: &Path, b: &Path| { let mut r = Ok(()); for _ in 0..50 { if b.exists() { return Err(format!("{} already exists.", b.display())) } r = fs::rename(a, b); if r.is_ok() { break } std::thread::sleep(std::time::Duration::from_millis(100)) } r.map_err(|e| format!("Can't write {}: {e}. The archive was not changed.", b.display())) };
         moved(source, &aside)?;
         if let Err(e) = moved(&tmp, source) {
-            return Err(match moved(&aside, source) { Ok(()) => e, Err(_) => format!("The changed archive could not get its name. Your archive is whole, but is called {} now.", aside.display()) });
+            return Err(match moved(&aside, source) { Ok(()) => e, Err(_) => format!("The changed archive could not be renamed. Your archive is intact, but it is now called {}.", aside.display()) });
         }
         Ok((total as usize, n as usize, aside))
     })();
@@ -265,7 +264,7 @@ fn unpack_folder(t: &Tables, source: &Path, place: Option<&Path>, only: &[PathBu
     let Some(place) = place else {
         let d = archive::unpack(t, source, None, only, &step)?;
         told(&d);
-        return if d.lost.is_empty() { Ok((total as usize, d.bytes as usize, PathBuf::new())) } else { Err(format!("{} of {} files in this archive are damaged: {}", d.lost.len(), d.lost.len() + d.files, names(&d.lost))) };
+        return if d.lost.is_empty() { Ok((total as usize, d.bytes as usize, PathBuf::new())) } else { Err(format!("{} of {} file(s) in this archive damaged: {}", d.lost.len(), d.lost.len() + d.files, names(&d.lost))) };
     };
     let tmp = unfinished(place)?;
     // Windows and antivirus programs may still look at the new files for a moment.
@@ -287,14 +286,14 @@ fn unpack_folder(t: &Tables, source: &Path, place: Option<&Path>, only: &[PathBu
         }
         gone(&tmp);
         if !d.lost.is_empty() { return Err(format!("Not restored: {}", names(&d.lost))) }
-        if there > 0 { return Err(format!("{EXISTS}{there} of {} files exist already in {}.", all.len(), place.display())) }
+        if there > 0 { return Err(format!("{EXISTS}{there} of {} file(s) already exist in {}.", all.len(), place.display())) }
         return Ok((total as usize, d.bytes as usize, place.to_path_buf()));
     }
     if !d.lost.is_empty() {
         if d.files == 0 { gone(&tmp); return Err(format!("This archive is damaged: {}", names(&d.lost))) }
         let name = (1..).map(|k| { let mut n = place.as_os_str().to_owned(); n.push(if k > 1 { format!(" (incomplete {k})") } else { " (incomplete)".into() }); PathBuf::from(n) }).find(|p| !p.exists()).unwrap();
         moved(&tmp, &name)?;
-        return Err(format!("{} of {} files are damaged and could not be restored: {}. All others are in {}", d.lost.len(), d.lost.len() + d.files, names(&d.lost), name.display()));
+        return Err(format!("{} of {} file(s) damaged and could not be restored: {}. All others are in {}", d.lost.len(), d.lost.len() + d.files, names(&d.lost), name.display()));
     }
     if let Err(e) = moved(&tmp, place) { gone(&tmp); return Err(e) }
     Ok((total as usize, d.bytes as usize, place.to_path_buf()))
@@ -376,7 +375,7 @@ fn copy_over(source: &Path, relative: &Path, folder: &Path) -> Result<Option<(Pa
     if fs::canonicalize(folder).is_ok_and(|f| me.starts_with(f)) { return Ok(None) }
     let there = || -> Result<Option<(PathBuf, bool)>, String> {
         let same = fs::metadata(&to).is_ok_and(|m| m.is_file() && fs::metadata(source).is_ok_and(|s| s.len() == m.len())) && checksum(&to).is_ok_and(|a| checksum(source).is_ok_and(|b| a == b));
-        if same { Ok(Some((to.clone(), true))) } else { Err(format!("It can't be made smaller, and was not copied: a different file is in the way: {}", to.display())) }
+        if same { Ok(Some((to.clone(), true))) } else { Err(format!("It can't be made smaller, and it was not copied because a different file is in the way: {}", to.display())) }
     };
     if to.exists() { return there() }
     let hash = std::cell::Cell::new([0u8; 32]);
@@ -524,7 +523,7 @@ fn damage(source: &Path) -> Result<bool, String> {
     let r = fs::File::open(source).ok().and_then(|f| repair::examine_file(&f)).ok_or("This file is damaged, and so is its repair data.")?;
     if r.bad == 0 { return Ok(true) }
     if r.lost > 0 { return Err(format!("This file is damaged in {} of {} places. That is too much for its repair data.", r.bad, r.blocks)) }
-    if r.more > 0 && r.bad == 1 { return Err(format!("{MEND}{} bytes that don't belong to it are behind the end of this file. Repairing moves them to a file of their own.", r.more)) }
+    if r.more > 0 && r.bad == 1 { return Err(format!("{MEND}{} bytes after the end of this file don't belong to it. Repairing it moves them to a separate file.", r.more)) }
     Err(format!("{MEND}Damaged in {} of {} places, but it can be repaired completely.", r.bad, r.blocks))
 }
 
@@ -555,7 +554,7 @@ fn repair_one(t: &Tables, source: &Path) -> Result<(usize, usize, PathBuf), Stri
         let mut sum = [0; 32];
         save(source, &place, |f| { let mut to = Summed(f, Sha256::new()); let n = std::io::copy(&mut from.take(r.more), &mut to).map_err(no)?; sum = to.1.finish(); if n == r.more { Ok(()) } else { Err("Can't repair this file: its end can't be read.".into()) } }, |_| Ok(true))?;
         if !checksum(&place).is_ok_and(|h| h == sum) { let _ = fs::remove_file(&place); return Err("Can't repair this file: the disk returned different data.".into()) }
-        say!("look\t{}\t{} bytes that were behind its end are now in {}", source.display(), r.more, place.display());
+        say!("look\t{}\t{} bytes that were after its end are now in {}", source.display(), r.more, place.display());
     }
     let m = fs::metadata(source).map_err(no)?;
     let (locked, date) = (m.permissions(), m.modified());
@@ -577,14 +576,14 @@ fn repair_one(t: &Tables, source: &Path) -> Result<(usize, usize, PathBuf), Stri
 /// Adds repair data to a file that has none. It is written next to the old one first, and only a perfect file gets it.
 fn protect_one(t: &Tables, source: &Path) -> Result<(usize, usize, PathBuf), String> {
     let no = |e: std::io::Error| format!("Can't add repair data: {e}");
-    if marked(source) == Some(true) { return Err(format!("{EXISTS}has repair data already")) }
+    if marked(source) == Some(true) { return Err(format!("{EXISTS}already has repair data")) }
     one(t, "check", source, source, None)?;
     let m = fs::metadata(source).map_err(no)?;
     let tmp = unfinished(source)?;
     let done = (|| {
         let mut to = fs::OpenOptions::new().read(true).write(true).create_new(true).open(&tmp).map_err(no)?;
         std::io::copy(&mut fs::File::open(source).map_err(no)?, &mut to).map_err(no)?;
-        if !repair::protect_file(&to).map_err(no)? { return Err(format!("{KEEP}made by a very old version: restore and pack it again for repair data")) }
+        if !repair::protect_file(&to).map_err(no)? { return Err(format!("{KEEP}made by a very old version: to add repair data, restore it and pack it again")) }
         let mut times = fs::FileTimes::new();
         if let Ok(d) = m.modified() { times = times.set_modified(d) }
         if let Ok(d) = m.created() { times = times.set_created(d) }
@@ -604,7 +603,7 @@ fn protect_one(t: &Tables, source: &Path) -> Result<(usize, usize, PathBuf), Str
 /// Deletes a restored copy that another program doesn't need any more: only if it is exact, and can be restored again.
 fn uncache_one(t: &Tables, copy: &Path, packed: &Path) -> Result<(usize, usize, PathBuf), String> {
     let no = |e: std::io::Error| format!("Can't delete this copy: {e}");
-    if !finished(t, "unpack", packed, copy)? { return Err(format!("{KEEP}changed since it was restored, or another file")) }
+    if !finished(t, "unpack", packed, copy)? { return Err(format!("{KEEP}changed since it was restored, or a different file")) }
     one(t, "check", packed, packed, None).map_err(|e| format!("Not deleted, because the packed file has a problem: {}", e.trim_start_matches(MEND)))?;
     let m = fs::metadata(copy).map_err(no)?;
     #[allow(clippy::permissions_set_readonly_false)]
@@ -705,7 +704,7 @@ fn one(t: &Tables, mode: &str, source: &Path, relative: &Path, folder: Option<&P
         if BIN.load(SeqCst) && !has_bin(source) { return Err(format!("{KEEP}this drive has no Recycle Bin")) }
         if BIN.load(SeqCst) && !place.is_file() { return Err(format!("{KEEP}not packed yet")) }
         if !place.is_file() { return Err(format!("Not packed yet: there is no {}", place.display())) }
-        if !finished(t, mode, source, &place)? { return Err(format!("This is not what is in {}", place.display())) }
+        if !finished(t, mode, source, &place)? { return Err(format!("This is different from what is in {}", place.display())) }
         let n = |p: &Path| fs::metadata(p).map_or(0, |m| m.len() as usize);
         // Version 1.0.0 made some small files larger. Nothing is won when such an original goes.
         if BIN.load(SeqCst) && n(&place) >= n(source) { return Err(format!("{KEEP}its packed file is not smaller")) }
@@ -750,7 +749,7 @@ fn one(t: &Tables, mode: &str, source: &Path, relative: &Path, folder: Option<&P
             if i.repair && QUICK.load(SeqCst) { return damage(source).map(|_| (size as usize, i.size as usize, place)) }
         }
         if i.kind == format::Kind::Archive {
-            if mode == "cache" { return Err("This is an archive of a whole folder. Restore it to use what is in it.".into()) }
+            if mode == "cache" { return Err("This is an archive of a whole folder. Restore it to use the files in it.".into()) }
             let r = unpack_folder(t, source, (mode != "check").then_some(&*place), &ONLY.with_borrow(|o| o.clone()));
             if mode == "check" && i.repair && !pool::stopped() { damage(source)?; }
             return r;
@@ -915,7 +914,7 @@ fn main() {
     if mode == "cards" && args.len() == 1 {
         // For the window: every graphics card that can be chosen.
         let all = fotarka::gpu::every();
-        for (n, part) in &all { say!("{n}\t{}", if *part { "part of the processor" } else { "" }) }
+        for (n, part) in &all { say!("{n}\t{}", if *part { "built into the processor" } else { "" }) }
         std::process::exit(all.is_empty() as i32);
     }
     if mode == "pictures" && args.len() == 2 {
@@ -1135,7 +1134,7 @@ fn main() {
                     }
                     Err(e) => {
                         let e = e.trim_start_matches([EXISTS, TAKEN]);
-                        let e = if mode == "add" { e.split_once('\t').map_or(e.into(), |(n, names)| format!("{n} of these files are in the archive already: {names}. Use --replace or --leave.")) } else { e.to_string() };
+                        let e = if mode == "add" { e.split_once('\t').map_or(e.into(), |(n, names)| format!("Some of these files are already in the archive ({n}): {names}. Use --replace or --leave.")) } else { e.to_string() };
                         bad.fetch_add(1, SeqCst);
                         say!("fail\t{}\t{e}", p.display());
                     }

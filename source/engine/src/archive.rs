@@ -89,7 +89,7 @@ fn look(top: &Path) -> Result<Vec<(PathBuf, Entry)>, String> {
     while let Some(p) = todo.pop() {
         let no = |e: std::io::Error| format!("Can't read {}: {e}", p.display());
         let m = fs::symlink_metadata(&p).map_err(no)?;
-        if m.file_type().is_symlink() && p != top { return Err(format!("{} is a link to another place. An archive can't keep links: put the real files there, or remove the link.", p.display())) }
+        if m.file_type().is_symlink() && p != top { return Err(format!("{} is a link to another place. An archive can't contain links: put the real files there, or remove the link.", p.display())) }
         let folder = fs::metadata(&p).map_err(no)?.is_dir();
         let path: Vec<u16> = p.strip_prefix(top).unwrap().as_os_str().encode_wide().collect();
         let e = Entry { kind: if folder { FOLDER } else { PLAIN }, attributes: m.file_attributes() & 0x2027, created: m.creation_time(), modified: m.last_write_time(), size: if folder { 0 } else { m.len() }, hash: [0; 32], at: 0, len: 0, skip: 0, sum: [0; 32], path };
@@ -100,7 +100,7 @@ fn look(top: &Path) -> Result<Vec<(PathBuf, Entry)>, String> {
     }
     // A few folders of Windows (for Linux programs) can hold A.txt and a.txt. Most others can't, so they could not come back everywhere.
     let mut names = std::collections::HashSet::new();
-    if let Some((p, _)) = all.iter().find(|a| !names.insert(a.1.path().to_string_lossy().to_lowercase())) { return Err(format!("{} is there twice, with other capitals. Give one of the two another name.", p.display())) }
+    if let Some((p, _)) = all.iter().find(|a| !names.insert(a.1.path().to_string_lossy().to_lowercase())) { return Err(format!("{} exists twice, with different capital letters. Rename one of the two.", p.display())) }
     all.sort_by(|a, b| a.1.path.split(|c| *c == 92).cmp(b.1.path.split(|c| *c == 92)));
     Ok(all)
 }
@@ -122,7 +122,7 @@ impl Convert {
             let no = |x: std::io::Error| format!("Can't read {}: {x}", p.display());
             let begin = |z: &mut Healed| { let mut b = Vec::new(); z.seek(SeekFrom::Start(0)).and_then(|_| z.take(400).read_to_end(&mut b)).map_err(no)?; format::info(&b, z.size()) };
             let mut z = Healed::open(p).map_err(no)?;
-            let i = begin(&mut z).or_else(|x| if z.heal() { begin(&mut z) } else { Err(format!("{}: {x} Nothing was saved. Leave this file out, or take a good copy of it.", p.display())) })?;
+            let i = begin(&mut z).or_else(|x| if z.heal() { begin(&mut z) } else { Err(format!("{}: {x} Nothing was saved. Leave this file out, or use a good copy of it.", p.display())) })?;
             if i.kind == Kind::Archive { continue }
             let mut n = e.clone();
             n.path.truncate(e.path.iter().rposition(|c| *c == b'.' as u16).unwrap_or(0));
@@ -152,7 +152,7 @@ impl Convert {
 
 /// Is this still the .fka that we looked at? What is in it is proven later.
 fn still(p: &Path, e: &Entry) -> bool { fs::metadata(p).is_ok_and(|m| m.len() == e.len) }
-fn spoiled(p: &Path) -> String { format!("{} is damaged: it can't be restored exactly, so nothing was saved. Leave this file out, or take a good copy of it.", p.display()) }
+fn spoiled(p: &Path) -> String { format!("{} is damaged: it can't be restored exactly, so nothing was saved. Leave this file out, or use a good copy of it.", p.display()) }
 
 /// A .fka in memory, without its repair data. It was restored, and gives the original.
 fn take(t: &Tables, p: &Path, e: &Entry) -> Result<Vec<u8>, String> {
@@ -275,11 +275,11 @@ impl Pen<'_> {
 
 /// Has the file changed since we looked at the folder?
 fn same_as(p: &Path, e: &Entry) -> bool { fs::symlink_metadata(p).is_ok_and(|m| m.len() == e.size && m.last_write_time() == e.modified) }
-fn changed(p: &Path) -> String { format!("{} was changed while the archive was made. Close the programs that use this folder, then try again.", p.display()) }
+fn changed(p: &Path) -> String { format!("{} was changed while the archive was being made. Close the programs that use this folder, then try again.", p.display()) }
 
 /// Packs the folder. Returns the bytes of all its files, and the list. `step` hears how many of these bytes are done.
 pub fn pack(t: &Tables, top: &Path, convert: bool, f: &mut File, target: &Path, step: &dyn Fn(u64, u64, u64) -> bool) -> Result<(u64, Vec<Entry>), String> {
-    let gone = || format!("Files came or went in {} while the archive was made. Close the programs that use this folder, then try again.", top.display());
+    let gone = || format!("Files were added or removed in {} while the archive was being made. Close the programs that use this folder, then try again.", top.display());
     let c = Convert::new();
     let see = || { let mut l = look(top)?; if convert { c.run(&mut l)? } Ok(l) };
     build(t, see()?, None, &see, &gone, f, target, step)
@@ -293,7 +293,7 @@ pub fn join(t: &Tables, files: &[PathBuf], f: &mut File, target: &Path, step: &d
     let all = see()?;
     let need = all.iter().map(|e| if e.1.kind == TAKEN { e.1.len } else { e.1.size }).sum::<u64>();
     room(target, need + need / 40 + (8 << 20), "")?;
-    build(t, all, None, &see, &|| "Files came or went while the archive was made. Try again.".into(), f, target, step)
+    build(t, all, None, &see, &|| "Files were added or removed while the archive was being made. Try again.".into(), f, target, step)
 }
 
 /// These files and folders with the places that they have in an archive of `join`.
@@ -314,7 +314,7 @@ fn gather(files: &[PathBuf], now: u64, c: &Convert) -> Result<Look, String> {
         let mut all: Look = vec![(base.clone(), Entry { kind: FOLDER, attributes: 0, created: now, modified: now, size: 0, hash: [0; 32], at: 0, len: 0, skip: 0, sum: [0; 32], path: Vec::new() })];
         let mut there: std::collections::HashSet<String> = [String::new()].into();
         for r in files {
-            if fs::symlink_metadata(r).is_ok_and(|m| m.file_type().is_symlink()) { return Err(format!("{} is a link to another place. An archive can't keep links: take the real file or folder.", r.display())) }
+            if fs::symlink_metadata(r).is_ok_and(|m| m.file_type().is_symlink()) { return Err(format!("{} is a link to another place. An archive can't contain links: use the real file or folder.", r.display())) }
             let root = inside(r);
             for (a, b) in r.ancestors().zip(root.ancestors()).skip(1).take_while(|a| !a.1.as_os_str().is_empty()) {
                 if !there.insert(b.to_string_lossy().to_lowercase()) { break }
@@ -335,7 +335,7 @@ fn gather(files: &[PathBuf], now: u64, c: &Convert) -> Result<Look, String> {
 }
 
 fn room(target: &Path, need: u64, why: &str) -> Result<(), String> {
-    match space(target).filter(|f| *f < need) { Some(free) => Err(format!("There is not enough room{why}. Up to {:.1} GB are needed, and {:.1} GB are free.", need as f64 / 1e9, free as f64 / 1e9)), None => Ok(()) }
+    match space(target).filter(|f| *f < need) { Some(free) => Err(format!("There is not enough space{why}. Up to {:.1} GB are needed, and {:.1} GB are free.", need as f64 / 1e9, free as f64 / 1e9)), None => Ok(()) }
 }
 
 type Look = Vec<(PathBuf, Entry)>;
@@ -588,7 +588,7 @@ pub fn change(t: &Tables, path: &Path, what: &Change, f: &mut File, target: &Pat
             let mut clash = Vec::new();
             let mut coming: Look = Vec::new();
             for r in files.iter() {
-                if fs::symlink_metadata(r).is_ok_and(|m| m.file_type().is_symlink()) { return Err(format!("{} is a link to another place. An archive can't keep links: add the real file or folder.", r.display())) }
+                if fs::symlink_metadata(r).is_ok_and(|m| m.file_type().is_symlink()) { return Err(format!("{} is a link to another place. An archive can't contain links: add the real file or folder.", r.display())) }
                 let Some(name) = r.file_name() else { return Err("A whole drive can't be added.".into()) };
                 let root = join(&base, &name.encode_wide().collect::<Vec<_>>());
                 for (p, mut e) in look(r)? {
@@ -608,7 +608,7 @@ pub fn change(t: &Tables, path: &Path, what: &Change, f: &mut File, target: &Pat
                     if !e.safe() { return Err(format!("The name of {} can't be kept in an archive.", p.display())) }
                     let key = lower(&whole);
                     match names.get(&key) {
-                        Some((_, folder)) if *folder != (e.kind == FOLDER) => return Err(format!("{} is a file in one place and a folder in the other. Give one of them another name.", e.path().display())),
+                        Some((_, folder)) if *folder != (e.kind == FOLDER) => return Err(format!("{} is a file in one place and a folder in the other. Rename one of them.", e.path().display())),
                         Some((_, true)) => continue,
                         Some((_, false)) => {
                             clash.push(e.path().display().to_string());
@@ -637,7 +637,7 @@ pub fn change(t: &Tables, path: &Path, what: &Change, f: &mut File, target: &Pat
         for (r, n) in roots.iter().zip(&count) { if look(r.0)?.len() != *n { return Err(changed(r.0)) } }
         before.iter().map(|(p, e)| { let m = fs::symlink_metadata(p).map_err(|_| changed(p))?; if e.kind == TAKEN { return Ok((p.clone(), Entry { len: m.len(), ..e.clone() })) } Ok((p.clone(), Entry { size: if e.kind == FOLDER { 0 } else { m.len() }, modified: m.last_write_time(), ..e.clone() })) }).collect()
     };
-    build(t, all, Some(&mut z), &again, &|| "Files came or went while they were added. Try again.".into(), f, target, step).map(Some)
+    build(t, all, Some(&mut z), &again, &|| "Files were added or removed in the folder during the work. Try again.".into(), f, target, step).map(Some)
 }
 
 /// The list of all files.
@@ -868,7 +868,7 @@ pub fn unpack(t: &Tables, path: &Path, to: Option<&Path>, only: &[PathBuf], step
     let total: u64 = chosen.iter().map(|e| e.size).sum();
     let write = |e: std::io::Error| format!("Can't write: {e}");
     if let Some(to) = to {
-        if let Some(free) = space(to).filter(|f| *f < total + (8 << 20)) { return Err(format!("There is not enough room: {:.1} GB are needed, and {:.1} GB are free.", total as f64 / 1e9, free as f64 / 1e9)) }
+        if let Some(free) = space(to).filter(|f| *f < total + (8 << 20)) { return Err(format!("There is not enough space: {:.1} GB are needed, and {:.1} GB are free.", total as f64 / 1e9, free as f64 / 1e9)) }
         fs::create_dir_all(to).map_err(write)?;
         for e in &chosen { let p = to.join(e.path()); fs::create_dir_all(if e.kind == FOLDER { &p } else { p.parent().unwrap() }).map_err(write)?; }
     }

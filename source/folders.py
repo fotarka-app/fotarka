@@ -31,14 +31,14 @@ def origin(path):
         return None
 
 
-CONVERT = ("As the original files", "As .fka files, as they are")
+CONVERT = ("As the original files", "As .fka files, unchanged")
 
 
 def about(n):
     """The question when .fka files go in an archive."""
-    return (f"{n} of these files are .fka files. How should they be in the archive?\n\n"
-            "As the original files: photo.jpg.fka is photo.jpg in the archive, and that is what you get when you restore. They are not packed again, only copied and tested, and take the same space.\n\n"
-            "The .fka files that you have now are not changed.")
+    return (f"Some of these files are .fka files ({n}). How should they be stored in the archive?\n\n"
+            "As the original files: photo.jpg.fka becomes photo.jpg in the archive, and that is what you get when you restore it. The files are not packed again, only copied and tested, and take up the same space.\n\n"
+            "Your existing .fka files are not changed.")
 
 
 def project(path):
@@ -85,7 +85,7 @@ class Work(Worker):
         self.stop()
 
     def close(self):
-        if self.busy and not messagebox.askyesno(TITLE, "This is not finished. Stop it?\n\nNothing half done is kept, and what you had stays as it is.", parent=self):
+        if self.busy and not messagebox.askyesno(TITLE, "This is not finished yet. Stop it?\n\nNothing incomplete is kept, and your existing files stay as they are.", parent=self):
             return
         self.destroy()
 
@@ -96,7 +96,7 @@ class Work(Worker):
 
     def run(self, mode, path, *args):
         """In the background: the last line that says how it went."""
-        last = ("fail", path, "fka.exe stopped before it was done.")
+        last = ("fail", path, "fka.exe stopped before it had finished.")
         for e in self.engine(mode, "--threads", str(options.count(self.values["threads"])), *(["--low"] if self.values["pack_low"] == "1" else []), "--skip", *args, files=[(path, os.path.basename(path))]):
             if e[0] == "part":
                 self.say("part", *map(int, e[2:5]))
@@ -112,7 +112,7 @@ class Work(Worker):
     def on_stopped(self):
         self.working(False)
         self.bar.configure(value=0)
-        self.status.set("Stopped. Nothing half done was kept.")
+        self.status.set("Stopped. Nothing incomplete was kept.")
 
     def on_error(self, text):
         self.working(False)
@@ -127,10 +127,10 @@ class Make(Work):
     def __init__(self, root, exe, values, folder="", out=""):
         super().__init__(root, TITLE, "760x356")
         self.exe, self.values, self.made = exe, values, None
-        self.note("Puts a folder with everything in it in one .fka file: subfolders, empty folders, names and dates, and files of any kind. Photos and videos in it are compressed as always. "
-                  "Use this for folders that must stay together, such as the .dra archive of a DaVinci Resolve project. Everything is checked before the file counts as done, and your folder stays as it is.")
+        self.note("Puts a folder and everything in it into one .fka file: files of any kind, subfolders and empty folders, with their names and dates. Photos and videos are compressed as usual. "
+                  "Use this for folders that must stay together, such as the .dra archive of a DaVinci Resolve project. Everything is checked before the archive is saved, and your folder is not changed.")
         self.folder, self.out = tk.StringVar(self, folder), tk.StringVar(self, out)
-        for text, name, var, choose in (("Folder:", "Folder to archive", self.folder, self.choose), ("Save in:", "Folder for the archive, empty for next to the folder", self.out, self.choose_out)):
+        for text, name, var, choose in (("Folder:", "Folder to archive", self.folder, self.choose), ("Save in:", "Folder for the archive. Leave empty to save it next to the folder", self.out, self.choose_out)):
             r = self.row()
             ttk.Label(r, text=text, width=9).pack(side="left")
             e = ttk.Entry(r, textvariable=var)
@@ -150,12 +150,12 @@ class Make(Work):
         r = self.row()
         ttk.Label(r, text="Copy to:", width=9).pack(side="left")
         e = ttk.Entry(r, textvariable=self.second)
-        e.access_name = "Folder for a second copy of the archive, empty for none"
+        e.access_name = "Folder for a second copy of the archive. Leave empty for no copy"
         e.pack(side="left", fill="x", expand=True, padx=6)
         style.path_field(e, self.second)
         ttk.Button(r, text="Choose...", command=self.choose_second).pack(side="left")
-        ttk.Label(self.body, text="(a second copy, best on another drive or a server; empty = none)", style="Grey.TLabel").pack(anchor="w", padx=70)
-        ttk.Checkbutton(self.body, text="Afterwards, offer to move the originals to the Recycle Bin (everything is compared first)", variable=self.free, onvalue="1", offvalue="0").pack(anchor="w", pady=(6, 0))
+        ttk.Label(self.body, text="(a second copy, ideally on another drive or a server; empty = none)", style="Grey.TLabel").pack(anchor="w", padx=70)
+        ttk.Checkbutton(self.body, text="When done, offer to move the originals to the Recycle Bin (everything is compared first)", variable=self.free, onvalue="1", offvalue="0").pack(anchor="w", pady=(6, 0))
         self.foot(("Make the archive", self.start), ("Show in Explorer", self.show), ("Free up space...", self.free_up))
         self.keys[0].configure(style="Main.TButton")
         self.facts = small.Facts(self.body)
@@ -196,13 +196,13 @@ class Make(Work):
         self.comparing = "Saving the second copy"
         self.say("part", 0)
         if not os.path.isabs(folder):
-            raise OSError(22, "Choose a folder with its drive or server")
+            raise OSError(22, "Choose a full path, including the drive or server")
         if not os.path.isdir(folder):
             if not os.path.isdir(os.path.splitdrive(os.path.abspath(folder))[0] + "\\"):
                 raise OSError(2, "That drive or server can't be reached")
             os.makedirs(folder)
         if os.path.samefile(folder, os.path.dirname(self.made)):
-            raise OSError(22, "That is the folder of the archive itself. Choose another one, best on another drive")
+            raise OSError(22, "The archive itself is in this folder. Choose another one, ideally on another drive")
         name, ending = os.path.splitext(os.path.basename(self.made))
         whole, done = max(1, os.path.getsize(self.made)), 0
 
@@ -241,7 +241,7 @@ class Make(Work):
         said = self.said + "\n" if self.said else ""
         if there:
             near = os.stat(there).st_dev == os.stat(self.made).st_dev
-            self.status.set(f"{said}Second copy, read back and the same: {there}" + ("\nBoth are on the same drive, so this doesn't help if that drive fails." if near else ""))
+            self.status.set(f"{said}Second copy, read back and identical: {there}" + ("\nBoth are on the same drive, so this doesn't help if that drive fails." if near else ""))
         else:
             self.status.set(f"{said}There is NO second copy: {why}.")
 
@@ -249,7 +249,7 @@ class Make(Work):
         if self.busy or not self.made:
             return
         if not all(map(tools.has_bin, self.originals())):
-            self.status.set(f"{self.made}\nYour originals stay: their drive has no Recycle Bin, so they would be gone for good.")
+            self.status.set(f"{self.made}\nYour originals stay where they are. Their drive has no Recycle Bin, so they would be deleted permanently.")
             return
         self.comparing = "Comparing your originals with the archive"
         self.bar.configure(value=0)
@@ -271,7 +271,7 @@ class Make(Work):
         fd, name = tempfile.mkstemp(suffix=".txt", prefix="fotarka_")
         with open(fd, "w", encoding="utf-8", newline="\n") as f:
             f.writelines(p + "\n" for p in self.originals())
-        same, stay, last = [], [], ("fail", "", "fka.exe stopped before it was done.")
+        same, stay, last = [], [], ("fail", "", "fka.exe stopped before it had finished.")
         try:
             for e in self.engine("same", "--threads", str(options.count(self.values["threads"])), *(["--low"] if self.values["pack_low"] == "1" else []), *(["--convert"] if self.convert else []), "--files", name,
                                  files=[(self.made, os.path.basename(self.made))]):
@@ -300,21 +300,21 @@ class Make(Work):
             self.status.set(f"Your originals stay where they are. {why}")
             return
         n, bytes_ = len(same), sum(before[long(p)][0] for p in same if before.get(long(p)))
-        text = f"{n} original(s), {size(bytes_)}, were compared with the archive. It restores each of them exactly.\n\n" + (f"This folder with everything in it:\n{self.top}" if self.top else "\n".join(go[:6]) + (f"\n... and {len(go) - 6} more" if len(go) > 6 else ""))
-        text += (f"\n\n{len(stay)} file(s) stay: {why}" if stay else "") + f"\n\nMove them to the Recycle Bin? " + (f"They are then in the archive and in its second copy, which was read back and is the same:\n{self.made}\n{self.second_there}" if self.second_there else f"Then the archive is the only copy, if you have no backup:\n{self.made}") + "\n\nThe space is free when you empty the Recycle Bin."
+        text = f"{n} original(s), {size(bytes_)}, were compared with the archive. All of them can be restored exactly.\n\n" + (f"This folder with everything in it:\n{self.top}" if self.top else "\n".join(go[:6]) + (f"\n... and {len(go) - 6} more" if len(go) > 6 else ""))
+        text += (f"\n\n{len(stay)} file(s) stay: {why}" if stay else "") + f"\n\nMove them to the Recycle Bin? " + (f"After that, they are in the archive and in its second copy, which was read back and is identical:\n{self.made}\n{self.second_there}" if self.second_there else f"After that, the archive is your only copy, unless you have a backup:\n{self.made}") + "\n\nYou gain the space when you empty the Recycle Bin."
         if style.ask(self, TITLE, text, ["Move to the Recycle Bin"]) != 0:
             self.status.set(f"Your originals stay where they are.\n{self.made}")
             return
         now = self.as_now()
         changed = {p for p in now.keys() | before.keys() if now.get(p, 0) != before.get(p, 0)}
         if long(self.made) in changed or self.second_there and long(self.second_there) in changed or self.top and changed:
-            self.status.set("Your originals stay where they are: files were changed just now. Try again.")
+            self.status.set("Your originals stay where they are: something has changed in the meantime. Try again.")
             return
         go = [p for p in go if long(p) not in changed]
         gone = tools.recycle(go, int(self.wm_frame(), 16))
         left = len(go) - len(gone) + len(changed)
-        self.status.set((f"{n if self.top else len(gone)} original(s) are in the Recycle Bin. The space is free when you empty it." if gone else "Your originals are still there.")
-                        + (f" {left + len(stay)} could not be moved, or stay." if left + len(stay) else "") + f"\nThe archive: {self.made}" + (f"\nIts second copy: {self.second_there}" if self.second_there else ""))
+        self.status.set((f"{n if self.top else len(gone)} original(s) are now in the Recycle Bin. You gain the space when you empty it." if gone else "Your originals are still there.")
+                        + (f" {left + len(stay)} stayed where they were." if left + len(stay) else "") + f"\nThe archive: {self.made}" + (f"\nIts second copy: {self.second_there}" if self.second_there else ""))
         if gone and not left and not stay:
             self.keys[2].configure(state="disabled")
 
@@ -345,7 +345,7 @@ class Make(Work):
         self.made, self.doing, self.top, self.convert = None, "Working", top, bool(convert)
         self.bar.configure(value=0, maximum=1)
         self.working(True)
-        self.status.set("Looking what is in the folder...")
+        self.status.set("Looking at what is in the folder...")
         self.begin(self.work, top, self.out.get().strip().strip('"'), convert)
 
     def work(self, top, out, convert):
@@ -382,7 +382,7 @@ class Make(Work):
             return
         self.title(f"{percent}% {self.called}")
         self.facts.show(str(self.files), time.time() - self.began, min(n, self.whole), self.whole, read, made)
-        self.status.set(f"Working: {percent}%" if n < self.whole else "Everything is packed. The finished archive is checked now...")
+        self.status.set(f"Working: {percent}%" if n < self.whole else "Everything is packed. Checking the finished archive...")
 
     def working(self, on):
         super().working(on)
@@ -449,10 +449,10 @@ class Make(Work):
             self.made = e[5]
             a, b = int(e[2]), int(e[3])
             self.bar.configure(value=float(self.bar["maximum"]))
-            self.status.set(f"Done, and checked: {size(a)} became {size(b)}" + (f" ({100 * b / a:.1f}%)" if a else "") + f".\n{self.made}\nYour folder is still there. Before you delete it, restore the archive once and open what came out.")
+            self.status.set(f"Done, and checked: {size(a)} became {size(b)}" + (f" ({100 * b / a:.1f}%)" if a else "") + f".\n{self.made}\nYour folder is still there. Before you delete it, restore the archive once and check the result.")
         elif e[0] == "skip":
             self.made = os.path.join(self.out.get().strip().strip('"') or os.path.dirname(e[1]), os.path.basename(e[1]) + ".fka")
-            self.status.set("This archive exists already, and has exactly these files.")
+            self.status.set("This archive already exists and contains exactly these files.")
         else:
             self.status.set("Not archived: " + e[2])
         self.finished()
@@ -464,16 +464,16 @@ class Make(Work):
 
 class Join(Make):
     """Puts chosen files in one new archive: photos, videos and others, and .fka files as what they were made of."""
-    called = "One archive from chosen files"
+    called = "One archive from selected files"
 
     def __init__(self, root, exe, values, paths, out=""):
         Work.__init__(self, root, self.called, "760x330")
         self.exe, self.values, self.made, self.paths = exe, values, None, paths
         self.single = len([p for p in paths if options.packed(p)])  # .fka files
-        self.note("Packs these files, and puts them in one archive. " + ("The .fka files among them go in as the files that they were made of, without packing them again. " if self.single else "")
-                  + "Every file is restored and compared before the archive counts as done, and your files stay where they are." if self.single < len(paths) else
-                  "Puts these .fka files in one archive. Each of them is in it as the file that it was made of: photo.jpg.fka becomes photo.jpg. Nothing is packed again, so this is quick, and no quality is lost. "
-                  "Every file is restored and compared before the archive counts as done, and the single .fka files stay where they are.")
+        self.note("Packs these files into one archive. " + ("Any .fka files among them are stored as their original files, without being packed again. " if self.single else "")
+                  + "Every file is restored and compared before the archive is saved, and your files stay where they are." if self.single < len(paths) else
+                  "Puts these .fka files into one archive. Each of them is stored as its original file: photo.jpg.fka becomes photo.jpg. Nothing is packed again, so this is quick, and no quality is lost. "
+                  "Every file is restored and compared before the archive is saved, and the single .fka files stay where they are.")
         try:
             base = os.path.commonpath([os.path.dirname(p) for p in paths])
         except ValueError:  # on several drives
@@ -484,13 +484,13 @@ class Join(Make):
         r = self.row()
         ttk.Label(r, text="Archive:", width=9).pack(side="left")
         e = ttk.Entry(r, textvariable=self.out)
-        e.access_name = "Name and place of the new archive"
+        e.access_name = "Name and location of the new archive"
         e.pack(side="left", fill="x", expand=True, padx=6)
         style.path_field(e, self.out)
         ttk.Button(r, text="Choose...", command=self.choose_out).pack(side="left")
         self.ending()
         n = len([p for p in paths if is_archive(p)])
-        self.status.set(f"{len(paths)} file(s), {size(sum(os.path.getsize(p) for p in paths if os.path.exists(p)))}." + (f" {n} of them are archives themselves, and go in as they are." if n else ""))
+        self.status.set(f"{len(paths)} file(s), {size(sum(os.path.getsize(p) for p in paths if os.path.exists(p)))}." + (f" Archives among them are stored unchanged ({n})." if n else ""))
         self.fit()
 
     def choose_out(self):
@@ -503,7 +503,7 @@ class Join(Make):
         if self.busy:
             return
         if not os.path.isabs(out) or not os.path.basename(out):
-            messagebox.showinfo(TITLE, "Choose a name and a place for the archive first.", parent=self)
+            messagebox.showinfo(TITLE, "Choose a name and a location for the archive first.", parent=self)
             return
         if not out.lower().endswith(".fka"):
             out += ".fka"
@@ -544,8 +544,8 @@ class Join(Make):
         if e[0] == "ok":
             self.made = e[5]
             self.bar.configure(value=float(self.bar["maximum"]))
-            self.status.set(f"Done, and checked: {len(self.paths)} file(s) in one archive of {size(int(e[3]))}. " + (f"Before they had {size(int(e[2]))}" + (f" ({100 * int(e[3]) / int(e[2]):.1f}% is left)." if int(e[2]) else ".") if self.single < len(self.paths) else f"Their originals have {size(int(e[2]))}.") + f"\n{self.made}\n"
-                            f"{'Your files' if self.single < len(self.paths) else 'The single .fka files'} are still there. Before you delete them, open the archive once and look at what is in it.")
+            self.status.set(f"Done, and checked: {len(self.paths)} file(s) in one archive of {size(int(e[3]))}. " + (f"Before, they took up {size(int(e[2]))}" + (f" ({100 * int(e[3]) / int(e[2]):.1f}% is left)." if int(e[2]) else ".") if self.single < len(self.paths) else f"Their originals take up {size(int(e[2]))}.") + f"\n{self.made}\n"
+                            f"{'Your files' if self.single < len(self.paths) else 'The single .fka files'} are still there. Before you delete them, open the archive once and check what is in it.")
         else:
             self.status.set("No archive was made: " + e[2])
         self.finished()
@@ -571,7 +571,7 @@ class Contents(Work):
         l = ttk.Label(self.side, textvariable=self.caption, justify="left", wraplength=260)
         l.pack(anchor="w", fill="x", pady=(4, 0))
         l.bind("<Configure>", lambda e: l.configure(wraplength=max(120, e.width - 4)))
-        self.canvas.access_name = "Picture of the chosen file"
+        self.canvas.access_name = "Picture of the selected file"
         self.canvas.bind("<Configure>", lambda e: self.draw())
         self.canvas.bind("<Double-1>", lambda e: self.at and self.open(self.at))
         self.reader, self.at, self.quiet, self.times = pictures.Reader(exe, path), "", 0, {}
@@ -600,12 +600,12 @@ class Contents(Work):
         self.tree.bind("<ButtonRelease-1>", self.released)
         self.tree.bind("<Double-1>", self.double)
         self.tree.bind("<Return>", lambda e: [self.open(self.paths[r]) for r in self.tree.selection()[:1] if self.kinds[self.paths[r]] == "file"] and "break")
-        self.foot(("Restore everything...", self.everything), ("Restore the chosen files...", self.some), ("Check", self.check))
+        self.foot(("Restore everything...", self.everything), ("Restore the selected files...", self.some), ("Check", self.check))
         r = self.row()
-        for text, action in (("Add files...", self.add_files), ("Add a folder...", self.add_folder), ("Delete the chosen...", self.remove)):
+        for text, action in (("Add files...", self.add_files), ("Add a folder...", self.add_folder), ("Delete the selected files...", self.remove)):
             self.keys.append(ttk.Button(r, text=text, command=action))
             self.keys[-1].pack(side="left", padx=(0, 6))
-        ttk.Label(r, text="or drop files here. Drag files out to restore them, double-click to open.", style="Grey.TLabel").pack(side="left", padx=6)
+        ttk.Label(r, text="or drop files here. Drag files out to restore them, or double-click to open them.", style="Grey.TLabel").pack(side="left", padx=6)
         ttk.Checkbutton(r, text="Pictures", variable=self.with_pictures, onvalue="1", offvalue="0", command=self.pictures_changed).pack(side="right")
         self.facts = small.Facts(self.body)
         self.tree.bind("<Delete>", lambda e: self.remove())
@@ -709,8 +709,8 @@ class Contents(Work):
             self.photo = ImageTk.PhotoImage(pictures.flat(new, style.C["field"]), master=self)
             c.create_image(wide // 2, high // 2, image=self.photo)
             return
-        text = "Choose a photo in the list to see it here." if not p or self.kinds.get(p) != "file" else "Loading..." if p not in self.large and self.can(p) else \
-            "Videos are not shown here.\nDouble-click to open." if sizes.kind(p) == 1 else "This file has no picture.\nDouble-click to open."
+        text = "Select a photo in the list to see it here." if not p or self.kinds.get(p) != "file" else "Loading..." if p not in self.large and self.can(p) else \
+            "Videos are not shown here.\nDouble-click to open them." if sizes.kind(p) == 1 else "This file has no picture.\nDouble-click to open it."
         c.create_text(wide // 2, high // 2, text=text, fill=style.C["grey"], width=max(60, wide - 20), justify="center", font="TkDefaultFont")
 
     def destroy(self):
@@ -759,7 +759,7 @@ class Contents(Work):
         self.bars.soon()
         if self.map:
             self.map.show(self.sums)
-        self.summary = f"{len(files)} file(s), {size(sum(int(e[1]) for e in files))}. They take {size(os.path.getsize(self.path))} here."
+        self.summary = f"{len(files)} file(s), {size(sum(int(e[1]) for e in files))}. They take up {size(os.path.getsize(self.path))} here."
         if self.news:  # it stays until something else is chosen or done
             self.summary = f"{self.news}\n{self.summary}"
         self.status.set(self.summary)
@@ -825,7 +825,7 @@ class Contents(Work):
             self.map.mark(self.paths[r] for r in self.tree.selection())
         if not self.busy and self.rows:
             n = len(self.tree.selection())
-            self.status.set(f"{n} chosen. A folder stands for all that is in it." if n else self.summary)
+            self.status.set(f"{n} selected. A folder includes everything in it." if n else self.summary)
 
     def ready(self, doing, paths=()):
         """`paths`: only these are restored. The numbers of fka.exe are for the whole archive."""
@@ -848,7 +848,7 @@ class Contents(Work):
     def some(self):
         paths = [self.paths[r] for r in self.tree.selection()]
         if not paths:
-            messagebox.showinfo(TITLE, "Choose files or folders in the list first.", parent=self)
+            messagebox.showinfo(TITLE, "Select files or folders in the list first.", parent=self)
         elif d := self.place():
             self.wanted = os.path.join(d, options.plain(os.path.basename(self.path)))
             self.ready("Restoring", paths)
@@ -887,7 +887,7 @@ class Contents(Work):
     def drag(self, paths):
         """Other programs can't read an archive. Empty files with the same names are dragged, and when they are let go somewhere the real ones take their place."""
         if self.busy:
-            self.status.set("Drag again when the current work is done.")
+            self.status.set("Drag again when the current work is finished.")
             return
         paths = tuple(sorted(p for p in paths if not any(p.startswith(q + "\\") for q in paths)))
         if self.there(paths):
@@ -900,7 +900,7 @@ class Contents(Work):
                 if self.kinds[p] == "file":
                     open(top, "xb").close()
         except OSError as e:
-            self.status.set(f"The files can't be restored for dragging: {e.strerror}")
+            self.status.set(f"The files can't be restored to be dragged: {e.strerror}")
             return
         self.drag_now(paths, tops, lambda: self.dropped_there(paths, d, tops))
         if not self.copies.get(paths, ("",))[0] == d:  # not dropped, or not restored
@@ -1001,7 +1001,7 @@ class Contents(Work):
             if self.winfo_exists():
                 self.after(500, lambda: setattr(self, "sending", False))  # a drop on our own window arrives a little later
         if self.winfo_exists() and taken:
-            self.status.set(f"{len(tops)} file(s) or folder(s) handed over, bit for bit the same as they were.")
+            self.status.set(f"{len(tops)} file(s) or folder(s) handed over, bit for bit identical to the originals.")
 
     def fetched(self, e):
         then, self.helping = self.helping, None
@@ -1023,10 +1023,10 @@ class Contents(Work):
     def open(self, path):
         """A temporary copy opens in the program that Windows uses for it."""
         if self.busy:
-            self.status.set("Open it again when the current work is done.")
+            self.status.set("Open it again when the current work is finished.")
             return
         name = path.rpartition("\\")[2]
-        if name.lower().endswith(self.PROGRAMS) and style.ask(self, TITLE, f'"{name}" is a program or can start one. Open it only if you know where it comes from.', ["Open it"]) != 0:
+        if name.lower().endswith(self.PROGRAMS) and style.ask(self, TITLE, f'"{name}" is a program or can start one. Only open it if you know where it comes from.', ["Open it"]) != 0:
             return
         if self.there((path,)):
             self.start_file(path)
@@ -1042,7 +1042,7 @@ class Contents(Work):
         top = self.copies[(path,)][1][0]
         try:
             os.startfile(top)
-            self.status.set(f"Opened a temporary copy: {top}\nWhat you change in it stays in the copy. To keep that, add the file to the archive again.")
+            self.status.set(f"Opened a temporary copy: {top}\nYour changes are only saved in this copy. To keep them, add the file to the archive again.")
         except OSError as e:
             self.status.set(f"Windows can't open this file: {e.strerror}. It is here: {top}")
 
@@ -1055,10 +1055,10 @@ class Contents(Work):
         left = {f: s for f, s in there.items() if self.same(f, s)}
         if len(there) > len(left):
             new = [f.removeprefix("\\\\?\\") for f in there if f not in left]
-            messagebox.showinfo(TITLE, f"{len(new)} temporary copies were changed. They are not in the archive, and stay where they are:\n\n" + "\n".join(new[:5]) + ("\n..." if len(new) > 5 else ""), parent=self)
+            messagebox.showinfo(TITLE, f"Some temporary copies were changed ({len(new)}). The changes are not in the archive, and the copies stay where they are:\n\n" + "\n".join(new[:5]) + ("\n..." if len(new) > 5 else ""), parent=self)
         if left:
-            k = style.ask(self, TITLE, f"{len(left)} temporary copies, {size(sum(s[0] for s in left.values()))}, are still in\n{os.path.dirname(self.made[0][0])}\n\n"
-                          "Keep them if a program still has them open or works with them, or if copying isn't finished yet. The archive has all of them in any case.", ["Keep them", "Delete the copies"])
+            k = style.ask(self, TITLE, f"There are still temporary copies ({len(left)}, {size(sum(s[0] for s in left.values()))}) in\n{os.path.dirname(self.made[0][0])}\n\n"
+                          "Keep them if a program is still using them, or if copying isn't finished yet. All of these files are still in the archive in any case.", ["Keep them", "Delete the copies"])
             if k is None:
                 return
             if k == 1:
@@ -1095,7 +1095,7 @@ class Contents(Work):
             if self.sending:  # our own files
                 continue
             if self.busy:
-                self.status.set("Drop these again when the current work is done.")
+                self.status.set("Drop these again when the current work is finished.")
                 continue
             x, y = self.winfo_pointerxy()
             self.add(paths, self.folder_of(self.tree.identify_row(y - self.tree.winfo_rooty()) if self.winfo_containing(x, y) is self.tree else ""))
@@ -1133,8 +1133,8 @@ class Contents(Work):
         return hasattr(self, "kinds")
 
     def promise(self):
-        return "The changed archive is written next to this one and checked. Only then it takes its place, and the archive from before goes to the Recycle Bin." if tools.has_bin(self.path) else \
-            "The changed archive is written next to this one and checked. Only then it takes its place. You are asked what to do with the archive from before, because this drive has no Recycle Bin."
+        return "The changed archive is written next to this one and checked. Only then does it replace this one, which goes to the Recycle Bin." if tools.has_bin(self.path) else \
+            "The changed archive is written next to this one and checked. Only then does it replace this one. You are asked what to do with the old archive, because this drive has no Recycle Bin."
 
     def remove(self):
         if self.busy:
@@ -1142,7 +1142,7 @@ class Contents(Work):
         paths = {self.paths[r] for r in self.tree.selection()}
         paths = sorted(p for p in paths if not any(p.startswith(q + "\\") for q in paths))  # what is in a chosen folder goes with it
         if not paths:
-            messagebox.showinfo(TITLE, "Choose files or folders in the list first.", parent=self)
+            messagebox.showinfo(TITLE, "Select files or folders in the list first.", parent=self)
             return
         gone = [p for p, k in self.kinds.items() if k == "file" and any(p == q or p.startswith(q + "\\") for q in paths)]
         names = "\n".join(paths[:6]) + (f"\n... and {len(paths) - 6} more" if len(paths) > 6 else "")
@@ -1190,7 +1190,7 @@ class Contents(Work):
             return
         self.bar.configure(value=n)
         self.facts.show(f"{self.count} new" if self.count else "-", time.time() - self.began, min(n, self.whole), self.whole)
-        self.status.set(f"{self.doing}: {min(99, 100 * n // self.whole)}%" if n < self.whole * .995 else "Everything is written. The changed archive is checked now...")
+        self.status.set(f"{self.doing}: {min(99, 100 * n // self.whole)}%" if n < self.whole * .995 else "Everything is written. Checking the changed archive...")
 
     def working(self, on):
         super().working(on)
@@ -1208,7 +1208,7 @@ class Contents(Work):
                 self.add(self.files, self.into, None, k == 0)
             return
         if e[0] == "skip" and len(e) > 3:
-            k = style.ask(self, TITLE, f"{e[2]} of these files are in the archive already:\n\n" + e[3].replace("; ", "\n") + ("\n..." if int(e[2]) > 5 else "") + "\n\nThe other files are added in any case.", ["Replace them", "Leave those in the archive"])
+            k = style.ask(self, TITLE, f"Some of these files are already in the archive ({e[2]}):\n\n" + e[3].replace("; ", "\n") + ("\n..." if int(e[2]) > 5 else "") + "\n\nThe other files are added in any case.", ["Replace them", "Keep the ones in the archive"])
             if k is None:
                 self.status.set("Nothing was changed.")
             else:
@@ -1220,14 +1220,14 @@ class Contents(Work):
         before = e[5]
         self.news = "Added, and checked." if mode == "add" else "Deleted from the archive, and the rest was checked."
         if tools.has_bin(before):
-            self.news += " The archive from before is in the Recycle Bin." if tools.recycle([before], int(self.wm_frame(), 16)) else f" The archive from before is still there: {before}"
-        elif style.ask(self, TITLE, f"The changed archive is checked and in its place.\n\nThe archive from before is {before}. It takes {size(os.path.getsize(before))}, and this drive has no Recycle Bin.", ["Keep it", "Delete it for good"]) == 1:
+            self.news += " The old archive is in the Recycle Bin." if tools.recycle([before], int(self.wm_frame(), 16)) else f" The old archive is still there: {before}"
+        elif style.ask(self, TITLE, f"The changed archive has been checked and is in place.\n\nThe old archive is {before}. It takes up {size(os.path.getsize(before))}, and this drive has no Recycle Bin.", ["Keep it", "Delete it permanently"]) == 1:
             try:
                 os.unlink(before)
             except OSError as x:
-                self.news += f" The archive from before can't be deleted: {x.strerror}"
+                self.news += f" The old archive can't be deleted: {x.strerror}"
         else:
-            self.news += f" The archive from before is {before}"
+            self.news += f" The old archive is {before}"
         self.working(True)
         self.stopper.configure(state="disabled")
         self.begin(self.look)
@@ -1253,8 +1253,8 @@ class Contents(Work):
             return
         if e[0] == "ok":
             self.bar.configure(value=float(self.bar["maximum"]))
-            self.status.set(f"Restored, bit for bit the same: {self.wanted}" if self.wanted else "Everything in this archive is good.")
+            self.status.set(f"Restored, bit for bit identical: {self.wanted}" if self.wanted else "Everything in this archive is good.")
         elif e[0] == "mend":
-            self.status.set(f"{e[2]} Add this file to the list of Fotarka, then Tools, Repair.")
+            self.status.set(f"{e[2]} Add this file to the list in Fotarka, then use Tools > Repair damaged .fka files.")
         else:
             self.status.set(e[2])
