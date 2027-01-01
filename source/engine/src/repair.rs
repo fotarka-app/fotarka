@@ -8,7 +8,7 @@ use crate::{coder::Tables, format, sha256::sha256};
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
-use std::os::windows::fs::FileExt;
+use crate::system;
 use std::path::Path;
 
 const GROUP: u64 = 128;
@@ -210,14 +210,14 @@ pub fn protect(z: &mut Vec<u8>) -> bool {
 
 fn read_at(f: &File, mut at: u64, mut b: &mut [u8]) -> bool {
     while !b.is_empty() {
-        match f.seek_read(b, at) { Ok(n) if n > 0 => { at += n as u64; b = &mut b[n..] } _ => return false }
+        match system::read_at(f, b, at) { Ok(n) if n > 0 => { at += n as u64; b = &mut b[n..] } _ => return false }
     }
     true
 }
 
 fn write_at(f: &File, mut at: u64, mut b: &[u8]) -> bool {
     while !b.is_empty() {
-        match f.seek_write(b, at) { Ok(n) if n > 0 => { at += n as u64; b = &b[n..] } _ => return false }
+        match system::write_at(f, b, at) { Ok(n) if n > 0 => { at += n as u64; b = &b[n..] } _ => return false }
     }
     true
 }
@@ -426,7 +426,7 @@ impl Read for Healed {
             }
         }
         if let Some((at, _)) = self.patches.range(self.at..).next() { n = n.min((at - self.at) as usize) }
-        let n = self.file.seek_read(&mut b[..n], self.at)?;
+        let n = system::read_at(&self.file, &mut b[..n], self.at)?;
         self.at += n as u64;
         Ok(n)
     }

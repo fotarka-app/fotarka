@@ -392,7 +392,8 @@ class Options(tk.Toplevel):
         progress.turn(self.card, lambda: self.card["text"].endswith("..."))
         self.card_row, self.cards = ttk.Frame(page), {}  # a box for every card, if there are several
         self.found = queue.Queue()
-        threading.Thread(target=lambda: self.found.put(cards(os.path.join(os.path.dirname(opener), "fka.exe"))), daemon=True).start()
+        found = self.found  # (not self: the search may take longer than the window is open, and would keep it in memory)
+        threading.Thread(target=lambda: found.put(cards(os.path.join(os.path.dirname(opener), "fka.exe"))), daemon=True).start()
         self.look = self.after(100, self.show_card)
         row = ttk.Frame(page)
         row.pack(fill="x", pady=(10, 0))

@@ -1,4 +1,4 @@
-//! Options shared by the window and the opener: "name=value" lines in %APPDATA%\Fotarka\settings.txt.
+//! Options shared by the window and the opener: "name=value" lines in %APPDATA%\Fotarka\settings.txt (~/.config/fotarka on Linux).
 use std::path::{Component, Path, PathBuf, Prefix};
 
 /// The folder next to packed files with copies for programs that can't read .fka.
@@ -11,8 +11,9 @@ pub fn is_cache(name: &std::ffi::OsStr) -> bool { name.eq_ignore_ascii_case(CACH
 /// The folder of our settings and lists.
 pub fn folder() -> Option<PathBuf> {
     if let Some(f) = std::env::var_os("FOTARKA_SETTINGS") { return Some(f.into()) }
-    let all = PathBuf::from(std::env::var_os("APPDATA")?);
-    let (ours, old) = (all.join("Fotarka"), all.join("ARW Packer"));
+    let ours = crate::system::settings()?;
+    let all = ours.parent()?;
+    let old = all.join("ARW Packer");
     if !ours.exists() && old.is_dir() {
         // The first time: begin with the options and lists of ARW Packer, which keeps its own.
         let new = all.join(format!("Fotarka.{}.tmp", std::process::id()));

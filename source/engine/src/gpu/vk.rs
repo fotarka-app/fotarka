@@ -1,4 +1,4 @@
-//! The little of Vulkan that is needed to calculate on a graphics card. vulkan-1.dll comes with the driver of the card;
+//! The little of Vulkan that is needed to calculate on a graphics card. vulkan-1.dll (libvulkan.so.1 on Linux) comes with the driver of the card;
 //! without it, or with an old card, everything is done by the processor.
 #![allow(non_snake_case)]
 use std::ffi::{c_char, c_void};
@@ -6,12 +6,6 @@ use std::ptr::{null, null_mut};
 
 type Pfn = unsafe extern "system" fn();
 type P = *const c_void;
-
-#[link(name = "kernel32")]
-extern "system" {
-    fn LoadLibraryExW(name: *const u16, file: *mut c_void, flags: u32) -> *mut c_void;
-    fn GetProcAddress(module: *mut c_void, name: *const c_char) -> Option<Pfn>;
-}
 
 macro_rules! functions { ($($name:ident($($t:ty),*) $(-> $r:ty)?;)*) => {
     struct Functions { $($name: unsafe extern "system" fn($($t),*) $(-> $r)?),* }
@@ -129,15 +123,12 @@ unsafe fn instance() -> Option<(Functions, Vec<Found>)> {
     // that Vulkan (since 1.3.234) and OBS have for this. Somebody who set the first one has a reason.
     static ALONE: std::sync::Once = std::sync::Once::new();
     ALONE.call_once(|| if std::env::var_os("VK_LOADER_LAYERS_DISABLE").is_none() {
-        // SAFETY: on Windows, any thread may change them at any time.
+        // SAFETY: on Windows, any thread may change them at any time. Elsewhere Rust has a lock for it, and no other library runs here yet.
         unsafe { std::env::set_var("VK_LOADER_LAYERS_DISABLE", "~implicit~"); std::env::set_var("DISABLE_VULKAN_OBS_CAPTURE", "1") }
     });
     hang("list");
     unsafe {
-        let name: Vec<u16> = "vulkan-1.dll\0".encode_utf16().collect();
-        let dll = LoadLibraryExW(name.as_ptr(), null_mut(), 0x800); // only from the folder of Windows
-        if dll.is_null() { return None }
-        let get: unsafe extern "system" fn(usize, *const c_char) -> Option<Pfn> = std::mem::transmute(GetProcAddress(dll, c"vkGetInstanceProcAddr".as_ptr())?);
+        let get: unsafe extern "system" fn(usize, *const c_char) -> Option<Pfn> = std::mem::transmute(crate::system::vulkan(c"vkGetInstanceProcAddr")?);
         let create: unsafe extern "system" fn(P, P, *mut usize) -> i32 = std::mem::transmute(get(0, c"vkCreateInstance".as_ptr())?);
         let app = Application { kind: 0, next: null(), name: c"Fotarka".as_ptr().cast(), version: 1, engine: null(), engine_version: 0, api: 1 << 22 | 1 << 12 };
         let info = InstanceInfo { kind: 1, next: null(), flags: 0, app: &app, layers: 0, layer: null(), extensions: 0, extension: null() };

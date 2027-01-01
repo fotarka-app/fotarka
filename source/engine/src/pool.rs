@@ -41,14 +41,7 @@ pub fn hold() {
 
 static FREE: Condvar = Condvar::new();
 
-/// Processor threads of this computer, also beyond the first 64.
-pub fn processors() -> usize {
-    #[link(name = "kernel32")]
-    extern "system" {
-        fn GetActiveProcessorCount(group: u16) -> u32;
-    }
-    match unsafe { GetActiveProcessorCount(0xFFFF) } { 0 => 8, n => n as usize }
-}
+pub use crate::system::processors;
 
 /// 0 means all of them.
 pub fn set_limit(n: usize) {
@@ -167,8 +160,9 @@ fn the_crew() {
         assert!(parallel(own.iter().enumerate().map(|(i, v)| move || { let more = parallel(vec![|| i]); *v * 1000 + more[0] }).collect()) == (0..n).map(|i| k * 1000 + i).collect::<Vec<_>>());
         assert!(std::panic::catch_unwind(|| parallel((0..n).map(|i| move || assert!(i != n / 2)).collect())).is_err());
     }); });
-    let c = CREW.lock().unwrap();
-    assert!(c.jobs.is_empty() && c.threads <= processors());
+    // Other tests use the same crew meanwhile.
+    assert!((0..600).any(|_| { std::thread::sleep(std::time::Duration::from_millis(100)); CREW.lock().unwrap().jobs.is_empty() }));
+    assert!(CREW.lock().unwrap().threads <= processors());
 }
 
 /// Work in rounds: the parts of a round are done side by side, and all of them are finished before the next round

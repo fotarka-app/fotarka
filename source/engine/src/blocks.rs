@@ -1,8 +1,9 @@
-//! Videos and all other files: large blocks, each made smaller by LZMS, the strongest method that is part of Windows.
+//! Videos and all other files: large blocks, each made smaller by LZMS, the strongest method that is part of Windows. (Elsewhere: lzms.rs.)
 //! Video that is already packed (R3D) has its own method, in smaller blocks: bits.rs.
 //! Works from disk to disk, so that the size of a file doesn't matter.
 use crate::{any, bits, video, watch, coder::Tables, format::Kind, pool::{ahead, begin, first, limit, stopped, STOPPED}, sha256::Sha256};
 use std::collections::VecDeque;
+#[cfg(windows)]
 use std::ffi::c_void;
 use std::io::{Read, Seek, SeekFrom, Write};
 
@@ -12,6 +13,7 @@ pub const MIXED_BLOCK: usize = 2 << 20;
 /// The model for any kind of bytes needs a second for a megabyte. Larger files get it with "Smallest files".
 const MIXED_MOST: u64 = 64 << 20;
 const STORED: u32 = 1 << 31;
+#[cfg(windows)]
 const LZMS: u32 = 5 | 1 << 29; // without a frame of its own
 pub const NO_GAIN: &str = "It can't be made smaller.";
 /// The start of the message for videos that have no method of their own.
@@ -23,6 +25,7 @@ fn no_method(codec: &[u8; 4]) -> String {
 }
 pub(crate) const DAMAGED: &str = "This file is incomplete or damaged.";
 
+#[cfg(windows)]
 #[link(name = "cabinet", kind = "raw-dylib")]
 extern "system" {
     fn CreateCompressor(kind: u32, memory: *const c_void, handle: *mut isize) -> i32;
@@ -33,12 +36,15 @@ extern "system" {
     fn Decompress(handle: isize, from: *const u8, size: usize, to: *mut u8, room: usize, used: *mut usize) -> i32;
     fn CloseDecompressor(handle: isize) -> i32;
 }
-#[link(name = "kernel32")]
-extern "system" {
-    fn GlobalMemoryStatusEx(info: *mut [u64; 8]) -> i32;
-}
 
 /// None if it doesn't get smaller.
+#[cfg(not(windows))]
+pub fn squeeze(d: &[u8]) -> Option<Vec<u8>> { crate::lzms::pack(d).filter(|z| z.len() + z.len() / 64 < d.len()) }
+#[cfg(not(windows))]
+pub(crate) fn expand(z: &[u8], size: usize) -> Option<Vec<u8>> { crate::lzms::unpack(z, size) }
+
+/// None if it doesn't get smaller.
+#[cfg(windows)]
 pub fn squeeze(d: &[u8]) -> Option<Vec<u8>> {
     let (mut h, mut n) = (0isize, 0usize);
     let mut out = vec![0u8; d.len()];
@@ -56,6 +62,7 @@ pub fn squeeze(d: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
+#[cfg(windows)]
 pub(crate) fn expand(z: &[u8], size: usize) -> Option<Vec<u8>> {
     let (mut h, mut n) = (0isize, 0usize);
     let mut out = vec![0u8; size];
@@ -133,9 +140,7 @@ fn block(kind: Kind) -> usize { match kind { Kind::Bits => BITS_BLOCK, Kind::Mix
 /// The free memory of this computer. (FOTARKA_FREE: for the tests.)
 pub fn free() -> u64 {
     if let Some(n) = std::env::var("FOTARKA_FREE").ok().and_then(|v| v.parse().ok()) { return n }
-    let mut m = [0u64; 8];
-    m[0] = 64;
-    if unsafe { GlobalMemoryStatusEx(&mut m) } != 0 { m[2] } else { 4 << 30 }
+    crate::system::memory().unwrap_or(4 << 30)
 }
 
 /// Blocks in progress: enough for all threads, but never more than half of the free memory.

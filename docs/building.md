@@ -32,6 +32,21 @@
 
 You will find the program in `dist\Fotarka` (start `Fotarka.exe`) and the installer in `setup`.
 
+## Linux
+
+On Linux, only the command-line program `fka` exists so far. There is no window yet. [What is different there](guide.md#linux)
+
+1. Install [Rust](https://rustup.rs) and a C compiler, which is only used for linking. On Ubuntu: `sudo apt install gcc git`
+2. Build:
+
+   ```sh
+   git clone https://github.com/fotarka-app/fotarka.git
+   cd fotarka
+   sh build.sh
+   ```
+
+You will find the program in `dist`. Copy `fka` to a folder in your `PATH`, such as `~/.local/bin`. To test it, run `python3 tests/test_linux.py`.
+
 ## How the source code is organized
 
 | Folder | What it contains |

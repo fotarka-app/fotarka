@@ -22,11 +22,7 @@ pub struct Gpu { /** Which of the cards in use this is. */ pub place: usize, car
 
 /// This thread goes before others as long as it exists: it has little to do itself, but keeps the card at work. That is
 /// also why it does everything alone: new threads would have to wait for a free processor first.
-struct First(i32);
-#[link(name = "kernel32")]
-extern "system" { fn GetCurrentThread() -> isize; fn GetThreadPriority(t: isize) -> i32; fn SetThreadPriority(t: isize, p: i32) -> i32; }
-impl First { fn new() -> First { unsafe { let p = GetThreadPriority(GetCurrentThread()); SetThreadPriority(GetCurrentThread(), 2); First(p) } } }
-impl Drop for First { fn drop(&mut self) { unsafe { SetThreadPriority(GetCurrentThread(), self.0); } } }
+use crate::system::First;
 
 fn geometry(all: &[Pass]) -> Vec<i32> {
     all.iter().flat_map(|p| {

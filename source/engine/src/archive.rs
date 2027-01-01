@@ -2,14 +2,13 @@
 //! Layout: the header that every large .fka has, then the files one after the other, then the list of all of them.
 //! In front of every file is its own line of that list, so the list can be made again should its end be lost.
 //! A file inside is a complete .fka of its own, or the bytes as they are when it doesn't get smaller.
-use crate::{any, blocks, coder::Tables, format::{self, Kind}, kinds::*, pool::{self, stopped, STOPPED}, repair::Healed, sha256::{sha256, Sha256}};
+use crate::{any, blocks, coder::Tables, format::{self, Kind}, kinds::*, pool::{self, stopped, STOPPED}, repair::Healed, sha256::{sha256, Sha256}, system::{self, space, unwide, wide}};
 use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom, Write};
-use std::os::windows::{ffi::{OsStrExt, OsStringExt}, fs::{FileTimesExt, MetadataExt, OpenOptionsExt}};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Component, Path, PathBuf, MAIN_SEPARATOR};
 use std::sync::{atomic::{AtomicU64, AtomicUsize, Ordering::SeqCst}, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, UNIX_EPOCH};
 
 const BEFORE: &[u8; 8] = b"FKAENTRY";
 const END: &[u8; 8] = b"FKALIST1";
@@ -45,7 +44,7 @@ pub struct Entry {
 impl Entry {
     pub fn is_folder(&self) -> bool { self.kind == FOLDER }
     pub fn is_packed(&self) -> bool { self.kind == PACKED }
-    pub fn path(&self) -> PathBuf { std::ffi::OsString::from_wide(&self.path).into() }
+    pub fn path(&self) -> PathBuf { unwide(&self.path) }
     fn write(&self) -> Vec<u8> {
         let mut o = vec![self.kind];
         o.extend(self.attributes.to_le_bytes());
@@ -99,15 +98,18 @@ fn note(n: News) { if let Some(l) = NEWS.lock().unwrap_or_else(|e| e.into_inner(
 /// Names that end with a space or a dot can come from other systems. Without the first characters added here, Windows leaves that end out, and
 /// would silently open "a.txt" instead of "a.txt ". A file with the name of a device, such as nul, needs them too.
 pub fn exact(p: &Path) -> PathBuf {
+    if !cfg!(windows) { return p.to_path_buf() }
     let device = |n: &str| ["CON", "PRN", "AUX", "NUL", "CLOCK$", "CONIN$", "CONOUT$"].contains(&n) || (n.starts_with("COM") || n.starts_with("LPT")) && n.chars().count() == 4;
-    let odd = |c: Component| matches!(c, Component::Normal(n) if n.encode_wide().last().is_some_and(|c| c == b' ' as u16 || c == b'.' as u16)
+    let odd = |c: Component| matches!(c, Component::Normal(n) if n.as_encoded_bytes().last().is_some_and(|c| [b' ', b'.'].contains(c))
         || device(n.to_string_lossy().split('.').next().unwrap_or_default().trim_end().to_uppercase().as_str()));
-    let w: Vec<u16> = p.as_os_str().encode_wide().collect();
+    let w = wide(p);
     let slash = b'\\' as u16;
     let start = if w.starts_with(&[slash, slash, b'?' as u16]) || w.starts_with(&[slash, slash, b'.' as u16]) || !p.components().any(odd) { return p.to_path_buf() }
         else if w.starts_with(&[slash, slash]) { ("\\\\?\\UNC\\", 2) } else if w.get(1..3) == Some(&[b':' as u16, slash]) { ("\\\\?\\", 0) } else { return p.to_path_buf() };
-    PathBuf::from(std::ffi::OsString::from_wide(&start.0.encode_utf16().chain(w[start.1..].iter().map(|c| if *c == b'/' as u16 { slash } else { *c })).collect::<Vec<_>>()))
+    unwide(&start.0.encode_utf16().chain(w[start.1..].iter().map(|c| if *c == b'/' as u16 { slash } else { *c })).collect::<Vec<_>>())
 }
+
+fn twice(p: &Path) -> String { format!("{} exists twice, with different capital letters. Rename one of the two.", p.display()) }
 
 /// What a folder has. Links are refused: what they lead to belongs somewhere else, and to leave them out in silence would be wrong.
 fn look(top: &Path) -> Result<Vec<(PathBuf, Entry)>, String> {
@@ -118,8 +120,9 @@ fn look(top: &Path) -> Result<Vec<(PathBuf, Entry)>, String> {
         let m = fs::symlink_metadata(&p).map_err(no)?;
         if m.file_type().is_symlink() && p != top { return Err(format!("{} is a link to another place. An archive can't contain links: put the real files there, or remove the link.", p.display())) }
         let folder = fs::metadata(&p).map_err(no)?.is_dir();
-        let path: Vec<u16> = inside.as_os_str().encode_wide().collect();
-        let e = Entry { kind: if folder { FOLDER } else { PLAIN }, attributes: m.file_attributes() & 0x2027, created: m.creation_time(), modified: m.last_write_time(), size: if folder { 0 } else { m.len() }, hash: [0; 32], at: 0, len: 0, skip: 0, sum: [0; 32], path };
+        if !folder && !fs::metadata(&p).map_err(no)?.is_file() { return Err(format!("{} is neither a file nor a folder. An archive can't contain it.", p.display())) } // (a pipe, or a device)
+        let (path, k) = (wide(&inside), system::kept(&m));
+        let e = Entry { kind: if folder { FOLDER } else { PLAIN }, attributes: k.attributes, created: k.created, modified: k.modified, size: if folder { 0 } else { m.len() }, hash: [0; 32], at: 0, len: 0, skip: 0, sum: [0; 32], path };
         if !e.path.is_empty() && !e.safe() { return Err(format!("The name of {} can't be kept in an archive.", p.display())) }
         all.push((p.clone(), e));
         if folder { for i in fs::read_dir(&p).map_err(no)? { let n = i.map_err(no)?.file_name(); todo.push((exact(&p.join(&n)), inside.join(&n))) } }
@@ -127,7 +130,7 @@ fn look(top: &Path) -> Result<Vec<(PathBuf, Entry)>, String> {
     }
     // A few folders of Windows (for Linux programs) can hold A.txt and a.txt. Most others can't, so they could not come back everywhere.
     let mut names = std::collections::HashSet::new();
-    if let Some((p, _)) = all.iter().find(|a| !names.insert(a.1.path().to_string_lossy().to_lowercase())) { return Err(format!("{} exists twice, with different capital letters. Rename one of the two.", p.display())) }
+    if let Some((p, _)) = all.iter().find(|a| !names.insert(a.1.path().to_string_lossy().to_lowercase())) { return Err(twice(p)) }
     all.sort_by(|a, b| a.1.path.split(|c| *c == 92).cmp(b.1.path.split(|c| *c == 92)));
     Ok(all)
 }
@@ -304,7 +307,7 @@ impl Pen<'_> {
 }
 
 /// Has the file changed since we looked at the folder?
-fn same_as(p: &Path, e: &Entry) -> bool { fs::symlink_metadata(p).is_ok_and(|m| m.len() == e.size && m.last_write_time() == e.modified) }
+fn same_as(p: &Path, e: &Entry) -> bool { fs::symlink_metadata(p).is_ok_and(|m| m.len() == e.size && system::kept(&m).modified == e.modified) }
 fn changed(p: &Path) -> String { format!("{} was changed while the archive was being made. Close the programs that use this folder, then try again.", p.display()) }
 
 /// Packs the folder. Returns the bytes of all its files, and the list. `step` hears how many of these bytes are done.
@@ -331,7 +334,7 @@ fn gather(files: &[PathBuf], now: u64, c: &Convert) -> Result<Look, String> {
     let mut base = files.first().and_then(|p| p.parent()).ok_or("A whole drive can't be put in an archive.")?.to_path_buf();
     for p in files {
         let up = p.parent().ok_or("A whole drive can't be put in an archive.")?;
-        while !base.as_os_str().is_empty() && !up.ancestors().any(|a| a.as_os_str().eq_ignore_ascii_case(base.as_os_str())) { if !base.pop() { base = PathBuf::new() } }
+        while !base.as_os_str().is_empty() && !up.ancestors().any(|a| if cfg!(windows) { a.as_os_str().eq_ignore_ascii_case(base.as_os_str()) } else { a == base }) { if !base.pop() { base = PathBuf::new() } }
     }
     // On several drives: a folder for each of them.
     let inside = |p: &Path| -> PathBuf {
@@ -339,23 +342,26 @@ fn gather(files: &[PathBuf], now: u64, c: &Convert) -> Result<Look, String> {
         if !base.as_os_str().is_empty() { for _ in base.components() { c.next(); } return c.as_path().into() }
         c.map(|c| match c { Component::Prefix(p) => p.as_os_str().to_string_lossy().trim_matches(['\\', '?', '.', ':']).replace([':', '\\', '?'], " ").into(), c => c.as_os_str().to_owned() }).filter(|c| c.as_os_str() != "\\").collect()
     };
-    let wide = |p: &Path| -> Vec<u16> { p.as_os_str().encode_wide().collect() };
     {
         let mut all: Look = vec![(base.clone(), Entry { kind: FOLDER, attributes: 0, created: now, modified: now, size: 0, hash: [0; 32], at: 0, len: 0, skip: 0, sum: [0; 32], path: Vec::new() })];
         let mut there: std::collections::HashSet<String> = [String::new()].into();
+        let mut paths = std::collections::HashSet::new(); // elsewhere, A.txt and a.txt are two files
         for r in files {
             if fs::symlink_metadata(r).is_ok_and(|m| m.file_type().is_symlink()) { return Err(format!("{} is a link to another place. An archive can't contain links: use the real file or folder.", r.display())) }
             let root = inside(r);
             for (a, b) in r.ancestors().zip(root.ancestors()).skip(1).take_while(|a| !a.1.as_os_str().is_empty()) {
-                if !there.insert(b.to_string_lossy().to_lowercase()) { break }
-                let m = fs::metadata(a).map_err(|e| format!("Can't read {}: {e}", a.display()))?;
-                all.push((a.into(), Entry { attributes: if a.parent().is_some() { m.file_attributes() & 0x2027 } else { 0 }, created: m.creation_time(), modified: m.last_write_time(), path: wide(b), ..all[0].1.clone() }));
+                if !there.insert(b.to_string_lossy().to_lowercase()) { if cfg!(windows) || paths.contains(b) { break } return Err(twice(a)) }
+                let k = system::kept(&fs::metadata(a).map_err(|e| format!("Can't read {}: {e}", a.display()))?);
+                paths.insert(b.to_path_buf());
+                all.push((a.into(), Entry { attributes: if a.parent().is_some() { k.attributes } else { 0 }, created: k.created, modified: k.modified, path: wide(b), ..all[0].1.clone() }));
             }
             for (p, mut e) in look(r)? {
                 let b = if e.path.is_empty() { root.clone() } else { root.join(e.path()) };
                 e.path = wide(&b);
                 if !e.safe() { return Err(format!("The name of {} can't be kept in an archive.", p.display())) }
+                let new = paths.insert(b.clone());
                 if there.insert(b.to_string_lossy().to_lowercase()) { all.push((p, e)) } // a file and its folder may both be chosen
+                else if new && !cfg!(windows) { return Err(twice(&p)) }
             }
         }
         c.run(&mut all)?;
@@ -619,7 +625,7 @@ pub fn change(t: &Tables, path: &Path, what: &Change, f: &mut File, target: &Pat
         Change::Remove(gone) => {
             let gone: Vec<(String, &PathBuf)> = gone.iter().map(|p| (lower(p), p)).collect();
             if let Some(g) = gone.iter().find(|g| g.0.is_empty() || !old.iter().any(|e| lower(&e.path()) == g.0)) { return Err(format!("{} is not in this archive.", g.1.display())) }
-            old.retain(|e| { let p = lower(&e.path()); !gone.iter().any(|(g, _)| p == *g || p.strip_prefix(g.as_str()).is_some_and(|r| r.starts_with('\\'))) });
+            old.retain(|e| { let p = lower(&e.path()); !gone.iter().any(|(g, _)| p == *g || p.strip_prefix(g.as_str()).is_some_and(|r| r.starts_with(MAIN_SEPARATOR))) });
             if old.len() < 2 { return Err("This would leave nothing in the archive. Delete the .fka file itself instead.".into()) }
         }
         Change::Add { files, into, replace, convert } => {
@@ -632,7 +638,7 @@ pub fn change(t: &Tables, path: &Path, what: &Change, f: &mut File, target: &Pat
             for r in files.iter() {
                 if fs::symlink_metadata(r).is_ok_and(|m| m.file_type().is_symlink()) { return Err(format!("{} is a link to another place. An archive can't contain links: add the real file or folder.", r.display())) }
                 let Some(name) = r.file_name() else { return Err("A whole drive can't be added.".into()) };
-                let root = join(&base, &name.encode_wide().collect::<Vec<_>>());
+                let root = join(&base, &wide(name.as_ref()));
                 for (p, mut e) in look(r)? {
                     e.path = join(&root, &e.path);
                     if !e.safe() { return Err(format!("The name of {} can't be kept in an archive.", p.display())) }
@@ -644,9 +650,9 @@ pub fn change(t: &Tables, path: &Path, what: &Change, f: &mut File, target: &Pat
             {
                 for (p, mut e) in coming {
                     // A folder that is there already keeps the way its name is written, and its date.
-                    let whole: PathBuf = std::ffi::OsString::from_wide(&e.path).into();
+                    let whole: PathBuf = e.path();
                     let up = names[&lower(whole.parent().unwrap_or(Path::new("")))].0.clone();
-                    e.path = join(&up, &whole.file_name().unwrap_or_default().encode_wide().collect::<Vec<_>>());
+                    e.path = join(&up, &wide(whole.file_name().unwrap_or_default().as_ref()));
                     if !e.safe() { return Err(format!("The name of {} can't be kept in an archive.", p.display())) }
                     let key = lower(&whole);
                     match names.get(&key) {
@@ -677,7 +683,7 @@ pub fn change(t: &Tables, path: &Path, what: &Change, f: &mut File, target: &Pat
     let count: Vec<usize> = roots.iter().map(|r| look(r.0).map(|l| l.len())).collect::<Result<_, _>>()?;
     let again = || {
         for (r, n) in roots.iter().zip(&count) { if look(r.0)?.len() != *n { return Err(changed(r.0)) } }
-        before.iter().map(|(p, e)| { let m = fs::symlink_metadata(p).map_err(|_| changed(p))?; if e.kind == TAKEN { return Ok((p.clone(), Entry { len: m.len(), ..e.clone() })) } Ok((p.clone(), Entry { size: if e.kind == FOLDER { 0 } else { m.len() }, modified: m.last_write_time(), ..e.clone() })) }).collect()
+        before.iter().map(|(p, e)| { let m = fs::symlink_metadata(p).map_err(|_| changed(p))?; if e.kind == TAKEN { return Ok((p.clone(), Entry { len: m.len(), ..e.clone() })) } Ok((p.clone(), Entry { size: if e.kind == FOLDER { 0 } else { m.len() }, modified: system::kept(&m).modified, ..e.clone() })) }).collect()
     };
     build(t, all, Some(&mut z), &again, &|| "Files were added or removed in the folder during the work. Try again.".into(), f, target, step).map(Some)
 }
@@ -824,24 +830,8 @@ pub fn picture(t: &Tables, z: &mut Healed, e: &Entry) -> Result<Vec<u8>, String>
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| format::preview(t, &d, e.len))).unwrap_or(Err(DAMAGED.into()))
 }
 
-fn time(v: u64) -> SystemTime {
-    const BASE: u64 = 116_444_736_000_000_000;
-    let part = |n: u64| Duration::new(n / 10_000_000, (n % 10_000_000) as u32 * 100);
-    if v >= BASE { UNIX_EPOCH + part(v - BASE) } else { UNIX_EPOCH - part(BASE - v) }
-}
 /// Dates and attributes as they were.
-fn dress(p: &Path, e: &Entry) -> std::io::Result<()> {
-    #[link(name = "kernel32")]
-    extern "system" { fn SetFileAttributesW(path: *const u16, attributes: u32) -> i32; }
-    let f = fs::OpenOptions::new().access_mode(0x100).custom_flags(0x0200_0000).open(p)?;
-    f.set_times(fs::FileTimes::new().set_modified(time(e.modified)).set_created(time(e.created)))?;
-    drop(f);
-    let mut w: Vec<u16> = std::path::absolute(p)?.as_os_str().encode_wide().collect();
-    if w.len() > 240 && !w.starts_with(&[92, 92]) { w.splice(0..0, "\\\\?\\".encode_utf16()); }
-    w.push(0);
-    if unsafe { SetFileAttributesW(w.as_ptr(), if e.attributes == 0 { 0x80 } else { e.attributes }) } == 0 { return Err(std::io::Error::last_os_error()) }
-    Ok(())
-}
+fn dress(p: &Path, e: &Entry) -> std::io::Result<()> { system::dress(p, &system::Kept { attributes: e.attributes, created: e.created, modified: e.modified }) }
 
 /// Restores one file of the archive. With `to` = None it is only checked.
 fn restore(t: &Tables, z: &mut Healed, e: &Entry, to: Option<&Path>, step: &dyn Fn(u64) -> bool) -> Result<(), String> {
@@ -904,7 +894,7 @@ pub fn unpack(t: &Tables, path: &Path, to: Option<&Path>, only: &[PathBuf], step
     let wanted: Vec<String> = only.iter().map(|p| lower(p)).collect();
     // The path itself, or a folder that it is in.
     let names: std::collections::HashSet<&str> = wanted.iter().map(|w| w.as_str()).collect();
-    let chosen: Vec<&Entry> = all.iter().filter(|e| wanted.is_empty() || { let p = lower(&e.path()); names.contains(p.as_str()) || p.match_indices('\\').any(|(k, _)| names.contains(&p[..k])) }).collect();
+    let chosen: Vec<&Entry> = all.iter().filter(|e| wanted.is_empty() || { let p = lower(&e.path()); names.contains(p.as_str()) || p.match_indices(MAIN_SEPARATOR).any(|(k, _)| names.contains(&p[..k])) }).collect();
     let there: std::collections::HashSet<String> = if only.is_empty() { Default::default() } else { all.iter().map(|e| lower(&e.path())).collect() };
     if let Some(w) = wanted.iter().zip(only).find(|w| !there.contains(w.0)) { return Err(format!("{} is not in this archive.", w.1.display())) }
     let total: u64 = chosen.iter().map(|e| e.size).sum();
@@ -963,15 +953,4 @@ pub fn unpack(t: &Tables, path: &Path, to: Option<&Path>, only: &[PathBuf], step
     if let Some(to) = to { for e in chosen.iter().rev().filter(|e| e.kind == FOLDER) { dress(&exact(&to.join(e.path())), e).map_err(write)? } }
     let healed = good.into_inner().unwrap().1;
     Ok(Done { files: files.into_inner(), bytes: total, healed, lost: lost.into_inner().unwrap() })
-}
-
-/// Free bytes at this place. None if Windows doesn't know.
-fn space(p: &Path) -> Option<u64> {
-    #[link(name = "kernel32")]
-    extern "system" { fn GetDiskFreeSpaceExW(path: *const u16, free: *mut u64, all: *mut u64, left: *mut u64) -> i32; }
-    let p = std::path::absolute(p).ok()?;
-    let p = p.ancestors().find(|p| p.exists())?;
-    let w: Vec<u16> = p.as_os_str().encode_wide().chain([0]).collect();
-    let mut n = 0;
-    (unsafe { GetDiskFreeSpaceExW(w.as_ptr(), &mut n, std::ptr::null_mut(), std::ptr::null_mut()) } != 0).then_some(n)
 }

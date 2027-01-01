@@ -1,10 +1,9 @@
 //! Fotarka: packs photos and videos without losing anything.
 mod reuse;
-use fotarka::{archive, camera, repair::{self, Healed}, watch, blocks, coder::Tables, format, look, kinds::*, pool::{self, STOP}, settings::{self, Settings}, sha256::Sha256};
+use fotarka::{archive, camera, repair::{self, Healed}, watch, blocks, coder::Tables, format, look, kinds::*, pool::{self, STOP}, settings::{self, Settings}, sha256::Sha256, system::{has_bin, low_priority, rename_new, same_dates, Lock}};
 use std::fs;
 use std::io::{Read, Seek, SeekFrom, Write};
-use std::os::windows::fs::FileTimesExt;
-use std::path::{Path, PathBuf};
+use std::path::{Path, PathBuf, MAIN_SEPARATOR};
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 use std::time::Instant;
 
@@ -100,7 +99,7 @@ fn collect(p: &Path, base: &Path, take: &dyn Fn(&Path) -> bool, out: &mut Vec<(P
         if kind.is_dir() && e.file_name().eq_ignore_ascii_case(settings::CACHE) { continue } // restored copies
         // Windows would open another folder or file instead, so nothing here may be packed under this name.
         let name = e.file_name().to_string_lossy().into_owned();
-        if name.ends_with([' ', '.']) && (kind.is_dir() || take(Path::new(name.trim_end_matches([' ', '.'])))) {
+        if cfg!(windows) && name.ends_with([' ', '.']) && (kind.is_dir() || take(Path::new(name.trim_end_matches([' ', '.'])))) {
             say!("fail\t{}\tIts name ends with a space or a dot, so Windows programs can't open it. Rename it first.", e.path().display());
             *failed += 1;
             continue;
@@ -253,27 +252,16 @@ const OTHER: &str = "changed by another program in the meantime. Nothing was don
 
 /// As long as it exists, no other Fotarka program on this computer puts something in the place of this file. The look
 /// whether it is still the same file, and the exchange, have to be one step.
-struct Alone(isize);
-#[link(name = "kernel32")]
-extern "system" { fn CreateMutexW(rights: *const u8, mine: i32, name: *const u16) -> isize; fn WaitForSingleObject(h: isize, ms: u32) -> u32; fn ReleaseMutex(h: isize) -> i32; fn CloseHandle(h: isize) -> i32; }
+struct Alone(#[allow(dead_code)] Lock);
 impl Alone {
     fn on(p: &Path) -> Result<Alone, String> {
         let p = std::path::absolute(p).unwrap_or_else(|_| p.into());
         let whole = p.parent().and_then(|d| fs::canonicalize(d).ok()).map_or(p.clone(), |d| d.join(p.file_name().unwrap_or_default()));
         let sum = fotarka::sha256::sha256(whole.to_string_lossy().to_lowercase().as_bytes());
-        let name: Vec<u16> = format!("Global\\fotarka_{}\0", sum[..16].iter().map(|b| format!("{b:02x}")).collect::<String>()).encode_utf16().collect();
-        // SAFETY: the name ends with a zero, and the handle is only used here.
-        unsafe {
-            let h = CreateMutexW(std::ptr::null(), 0, name.as_ptr());
-            if h == 0 { return Ok(Alone(0)) } // (it belongs to another user of this computer)
-            // 0: it is free. 0x80: the program that had it was ended.
-            if matches!(WaitForSingleObject(h, 60_000), 0 | 0x80) { return Ok(Alone(h)) }
-            CloseHandle(h);
-        }
-        Err("Another program is changing this file now. Nothing was done.".into())
+        let name = format!("fotarka_{}", sum[..16].iter().map(|b| format!("{b:02x}")).collect::<String>());
+        fotarka::system::lock(&name).map(Alone).ok_or_else(|| "Another program is changing this file now. Nothing was done.".into())
     }
 }
-impl Drop for Alone { fn drop(&mut self) { if self.0 != 0 { unsafe { ReleaseMutex(self.0); CloseHandle(self.0); } } } }
 
 fn change_folder(t: &Tables, source: &Path, what: &archive::Change) -> Result<(usize, usize, PathBuf), String> {
     let no = |e: std::io::Error| format!("Can't read this file: {e}");
@@ -391,13 +379,12 @@ fn cached(source: &Path, place: &Path) -> Option<bool> {
     Some(b > a && m.len() > 0).filter(|&later| later).map(|_| false)
 }
 
-/// A name for a file that is not finished: next to the final one, and never longer than Windows allows.
+/// A name for a file that is not finished: next to the final one, and never longer than the system allows.
 fn unfinished(target: &Path) -> Result<PathBuf, String> {
-    use std::os::windows::ffi::OsStrExt;
+    use fotarka::system::long;
     static COUNT: AtomicUsize = AtomicUsize::new(0);
-    let long = |n: &std::ffi::OsStr| n.encode_wide().count();
     let mut name = target.file_name().unwrap_or_default().to_owned();
-    if long(&name) > 255 { return Err(format!("This name is too long: with its new ending it would have {} characters, and Windows allows 255.", long(&name))) }
+    if long(&name) > 255 { return Err(format!("This name is too long: with its new ending it would have {} {}, and {} 255.", long(&name), if cfg!(windows) { "characters" } else { "bytes" }, if cfg!(windows) { "Windows allows" } else { "there can be at most" })) }
     clear_away(target);
     name.push(format!(".{}.tmp", std::process::id()));
     if long(&name) > 255 { name = format!("fotarka {} {}.tmp", std::process::id(), COUNT.fetch_add(1, SeqCst)).into() }
@@ -408,8 +395,6 @@ fn unfinished(target: &Path) -> Result<PathBuf, String> {
 /// our name for that is removed, when nothing was written to it for a day and its program doesn't run any more.
 fn clear_away(target: &Path) {
     static SEEN: std::sync::Mutex<Vec<(PathBuf, Vec<String>)>> = std::sync::Mutex::new(Vec::new());
-    #[link(name = "kernel32")]
-    extern "system" { fn OpenProcess(access: u32, inherit: i32, id: u32) -> isize; fn CloseHandle(h: isize) -> i32; }
     let (Some(folder), Some(name)) = (target.parent(), target.file_name().and_then(|n| n.to_str())) else { return };
     let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
     if !seen.iter().any(|s| s.0 == folder) {
@@ -423,8 +408,7 @@ fn clear_away(target: &Path) {
         let p = folder.join(n);
         let old = fs::symlink_metadata(&p).ok().filter(|m| m.is_file()).and_then(|m| m.modified().ok()?.elapsed().ok()).is_some_and(|t| t.as_secs() > 24 * 3600);
         if !old { continue }
-        let h = unsafe { OpenProcess(0x1000, 0, id) };
-        if h != 0 { unsafe { CloseHandle(h); } } else { let _ = fs::remove_file(&p); }
+        if !fotarka::system::runs(id) { let _ = fs::remove_file(&p); }
     }
 }
 
@@ -439,23 +423,6 @@ impl Drop for Unfinished<'_> {
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
     }
-}
-
-/// Gives a file or folder its final name. Unlike `fs::rename`, it never replaces a file, even one that appears at the last moment.
-fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
-    use std::os::windows::ffi::OsStrExt;
-    #[link(name = "kernel32")]
-    extern "system" { fn MoveFileExW(from: *const u16, to: *const u16, flags: u32) -> i32; }
-    let long = |p: &Path| -> std::io::Result<Vec<u16>> {
-        let p = std::path::absolute(p)?;
-        let w: Vec<u16> = p.as_os_str().encode_wide().collect();
-        let start = |s: &str| w.starts_with(&s.encode_utf16().collect::<Vec<_>>());
-        let mut out: Vec<u16> = if start(r"\\?\") || start(r"\\.\") { w } else if start(r"\\") { r"\\?\UNC\".encode_utf16().chain(w[2..].iter().copied()).collect() } else { r"\\?\".encode_utf16().chain(w).collect() };
-        out.push(0);
-        Ok(out)
-    };
-    let (a, b) = (long(from)?, long(to)?);
-    if unsafe { MoveFileExW(a.as_ptr(), b.as_ptr(), 0) } != 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) }
 }
 
 /// Writes next to the final name first, checks what is on the disk, then renames. Never overwrites.
@@ -474,10 +441,7 @@ fn save(source: &Path, target: &Path, write: impl FnOnce(&mut fs::File) -> Resul
     let run = move || {
         write(&mut f)?;
         if let Ok(m) = fs::metadata(source) {
-            let mut times = fs::FileTimes::new();
-            if let Ok(t) = m.modified() { times = times.set_modified(t) }
-            if let Ok(t) = m.created() { times = times.set_created(t) }
-            let _ = f.set_times(times);
+            same_dates(&m, &f);
         }
         f.sync_all().map_err(text)?;
         drop(f);
@@ -717,10 +681,7 @@ fn protect_one(t: &Tables, source: &Path) -> Result<(usize, usize, PathBuf), Str
         let mut to = fs::OpenOptions::new().read(true).write(true).create_new(true).open(&tmp).map_err(no)?;
         std::io::copy(&mut fs::File::open(source).map_err(no)?, &mut to).map_err(no)?;
         if !repair::protect_file(&to).map_err(no)? { return Err(format!("{KEEP}made by a very old version: to add repair data, restore it and pack it again")) }
-        let mut times = fs::FileTimes::new();
-        if let Ok(d) = m.modified() { times = times.set_modified(d) }
-        if let Ok(d) = m.created() { times = times.set_created(d) }
-        let _ = to.set_times(times);
+        same_dates(&m, &to);
         to.sync_all().map_err(no)?;
         drop(to);
         damage(&tmp)?;
@@ -775,16 +736,6 @@ fn estimate(t: &Tables, list: &[(PathBuf, PathBuf)]) {
     let _ = fs::remove_dir(&folder);
 }
 
-/// Network drives and memory cards have none: Windows would delete for good.
-fn has_bin(p: &Path) -> bool {
-    #[link(name = "kernel32")]
-    extern "system" { fn GetDriveTypeW(root: *const u16) -> u32; }
-    let full = std::path::absolute(p).unwrap_or_else(|_| p.into());
-    let Some(std::path::Component::Prefix(d)) = full.components().next() else { return false };
-    let root: Vec<u16> = format!("{}\\\0", d.as_os_str().to_string_lossy()).encode_utf16().collect();
-    matches!(d.kind(), std::path::Prefix::Disk(_) | std::path::Prefix::VerbatimDisk(_)) && unsafe { GetDriveTypeW(root.as_ptr()) } == 3
-}
-
 fn camera_of(p: &Path) -> String {
     let mut b = Vec::new();
     if is_video(p) || fs::File::open(p).and_then(|f| f.take(64 << 10).read_to_end(&mut b)).is_err() { return String::new() }
@@ -806,6 +757,7 @@ fn by_card(p: &Path) -> bool {
 
 fn one(t: &Tables, mode: &str, source: &Path, relative: &Path, folder: Option<&Path>) -> Result<(usize, usize, PathBuf), String> {
     watch::set_name(&source.to_string_lossy());
+    if fs::metadata(source).is_ok_and(|m| !m.is_file() && !m.is_dir()) { return Err("This is neither a file nor a folder.".into()) } // a pipe would make us wait forever
     let target = |name: &Path| match folder {
         Some(f) => f.join(name),
         None => source.with_file_name(name.file_name().unwrap_or_default()),
@@ -944,16 +896,6 @@ fn one(t: &Tables, mode: &str, source: &Path, relative: &Path, folder: Option<&P
     Ok((data.len(), out.len(), place))
 }
 
-/// Below normal: the computer stays quick for everything else.
-fn low_priority() {
-    #[link(name = "kernel32")]
-    extern "system" {
-        fn GetCurrentProcess() -> isize;
-        fn SetPriorityClass(process: isize, class: u32) -> i32;
-    }
-    unsafe { SetPriorityClass(GetCurrentProcess(), 0x4000) };
-}
-
 /// Works on a file only for the window: nothing is saved but the recording. It is made with the method that the file gets, and the program ends then.
 fn watch_one(t: &Tables, source: &Path, to: &Path) -> Result<(), String> {
     let no = |e: std::io::Error| format!("Can't read this file: {e}");
@@ -999,6 +941,7 @@ static MEMORY: reuse::Reuse = reuse::Reuse::new();
 fn has_groups(p: &Path) -> bool { p.extension().is_some_and(|e| ["r3d", "mov", "mxf"].iter().any(|n| e.eq_ignore_ascii_case(n))) && fs::metadata(p).is_ok_and(|m| m.len() > 100 << 20) }
 
 fn main() {
+    fotarka::system::on_stop(&STOP);
     let mut args: Vec<_> = std::env::args_os().skip(1).collect();
     let mode = args.first().and_then(|a| a.to_str()).unwrap_or("").to_string();
     let t = Tables::new();
@@ -1085,7 +1028,8 @@ fn main() {
     }
     // Names that end with a space or a dot stay as they are, if there is such a file.
     let given = |a: &std::ffi::OsStr| { let p = archive::exact(&std::env::current_dir().unwrap_or_default().join(a)); if p.to_string_lossy().starts_with("\\\\?\\") && p.exists() { p } else { std::path::absolute(a).unwrap_or_else(|_| a.into()) } };
-    let inner = |a: &std::ffi::OsStr| { let t = a.to_string_lossy().replace('/', "\\"); PathBuf::from(t.strip_prefix(".\\").unwrap_or(&t).trim_matches('\\')) };
+    let inside = |a: &std::ffi::OsStr| if cfg!(windows) { a.to_string_lossy().replace('/', "\\") } else { a.to_string_lossy().into_owned() };
+    let inner = |a: &std::ffi::OsStr| { let t = inside(a); PathBuf::from(t.strip_prefix('.').filter(|t| t.starts_with(MAIN_SEPARATOR)).unwrap_or(&t).trim_matches(MAIN_SEPARATOR)) };
     while i < args.len() {
         if args[i] == if mode == "cache" { "--cache" } else { "-o" } && i + 1 < args.len() {
             folder = Some(PathBuf::from(&args[i + 1]));
@@ -1104,7 +1048,7 @@ fn main() {
             match fs::read_to_string(&args[i + 1]) { Ok(text) => only.extend(text.lines().filter(|l| !l.is_empty()).map(PathBuf::from)), Err(e) => { eprintln!("Can't read the list: {e}"); std::process::exit(2) } }
             i += 1;
         } else if args[i] == "--into" && i + 1 < args.len() {
-            into = PathBuf::from(args[i + 1].to_string_lossy().replace('/', "\\").trim_matches('\\'));
+            into = PathBuf::from(inside(&args[i + 1]).trim_matches(MAIN_SEPARATOR));
             i += 1;
         } else if args[i] == "--replace" || args[i] == "--leave" {
             replace = Some(args[i] == "--replace");
@@ -1182,7 +1126,7 @@ fn main() {
         // The same folder twice, or once more with a \ at its end.
         for f in &mut files { *f = f.components().collect() }
         let mut seen = std::collections::HashSet::new();
-        files.retain(|f| seen.insert(f.to_string_lossy().to_lowercase()));
+        files.retain(|f| seen.insert(if cfg!(windows) { f.to_string_lossy().to_lowercase().into() } else { f.clone().into_os_string() }));
     }
     if list.is_empty() && failed == 0 { eprintln!("Nothing to do: there are no {} here.", if ["pack", "compare", "estimate"].contains(&mode.as_str()) { "photos or videos" } else if mode == "archive" { "folders" } else { ".fka files" }) }
     if lines {
@@ -1305,5 +1249,5 @@ fn main() {
     if card && mode != "repair" { let all = fotarka::gpu::done(); if all.len() > 1 { for (n, k) in all { say!("card\t{n}\t{k}") } } }
     say!("end\t{a}\t{b}\t{:.1}\t{:.2}%", start.elapsed().as_secs_f32(), if a > 0 { 100.0 * b as f64 / a as f64 } else { 0.0 });
     if let Some(w) = warm { let _ = w.join(); } // never leave while the driver of the card is still starting
-    std::process::exit((bad.into_inner() > 0) as i32);
+    std::process::exit(if fotarka::system::was_stopped() { 130 } else { (bad.into_inner() > 0) as i32 });
 }

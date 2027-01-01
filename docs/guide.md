@@ -250,6 +250,17 @@ fka estimate D:\Photos               # packs a few files to see how much you wou
 
 Run `fka` without arguments to see all commands and options.
 
+### Linux
+
+On Linux, only the command line exists so far, and you have to [build it yourself](building.md#linux). It needs a 64-bit Intel or AMD processor. The commands and options are the same, and the files are too: what you pack on one system can be restored exactly on the other.
+
+- **Names:** Linux allows names that Windows doesn't, such as `a:b.jpg`, or `A.jpg` and `a.jpg` in the same folder. Single files with such names can be packed. Archives of folders can't contain them, because they couldn't be restored on Windows. Fotarka tells you which name is the problem, and makes no archive.
+- **Dates:** the date of the last change is kept and restored. The date on which a file was created is stored in archives, but Linux can't set it.
+- **Rights:** a read-only file is read-only again after restoring it from an archive. Other rights are not kept, such as the right to run a script. Links are refused.
+- **Stopping:** press <kbd>Ctrl</kbd>+<kbd>C</kbd>. Fotarka removes what is unfinished and then ends. The exit code is 130.
+- The settings are in `~/.config/fotarka`.
+- **The graphics card** uses Vulkan, as on Windows. This has not been tested with a real card on Linux yet.
+
 ## Options
 
 - **Options...** sets the viewer, quick previews, how many photos are prepared in advance, thumbnails, processor use, disk space, the file types to take from folders, and light or dark colours.
