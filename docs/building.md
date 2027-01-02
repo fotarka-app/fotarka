@@ -55,6 +55,23 @@ On other systems, the command-line program is in `dist`: copy `fka` to a folder 
 
 To test it, run `python3 tests/test_linux.py` and `python3 tests/test_linux_window.py`. To run one of the Windows tests on Linux, use `python3 tests/on_linux.py test_backup.py`: it skips what only Windows has.
 
+## macOS
+
+This makes the command-line program, for Apple and Intel processors in one file. There is no window for macOS yet. [What is different on macOS](guide.md#macos)
+
+1. Install [Rust](https://rustup.rs) and Apple's command-line tools: `xcode-select --install`
+2. Build:
+
+   ```sh
+   git clone https://github.com/fotarka-app/fotarka.git
+   cd fotarka
+   sh build.sh
+   ```
+
+3. Copy `fka` from `dist` to a folder in your `PATH`, such as `/usr/local/bin`.
+
+To test it, run `python3 tests/test_linux.py`, which also has the tests for macOS. GitHub runs it on Macs with both kinds of processors, and checks that Windows, Linux and macOS restore each other's files: [systems.yml](../.github/workflows/systems.yml).
+
 ## How the source code is organized
 
 | Folder | What it contains |

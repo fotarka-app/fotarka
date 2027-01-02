@@ -375,7 +375,9 @@ fn pack_once<const AVX: bool, const G: usize>(hevc: bool, setup: &Setup, across:
                 side.extend_from_slice(&p[..k]);
                 v.extend_from_slice(&p[k..]);
             }
-            let good = n % step == 0 && m.pack(&v);
+            // A header of 4 bytes at the very end of the list can't be read back, not by older versions either. Then this frame, the last one, is kept as it is.
+            let short = at == d.len() && n >= step && video_part(&d[at - 188..at], across as u16) == 4;
+            let good = n % step == 0 && !short && m.pack(&v);
             if m.failed { return None }
             notes.push(if good { 0 } else { n as u32 + 1 });
             if good { notes.push((n / step) as u32) } else { side.truncate(was); side.extend_from_slice(&d[a..at]) }

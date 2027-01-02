@@ -200,7 +200,7 @@ Many cameras already compress their photos. If yours lets you choose between unc
 <details>
 <summary><b>Does it work on macOS or Linux?</b></summary>
 
-There is [a beta for Ubuntu and Debian](#linux-beta), in which [a few things are missing](docs/guide.md#linux). There is no version for macOS yet.
+There is [a beta for Ubuntu and Debian](#linux-beta), in which [a few things are missing](docs/guide.md#linux). There is no version for macOS to download yet, but you can [build the command-line program](docs/building.md#macos).
 </details>
 
 <details>

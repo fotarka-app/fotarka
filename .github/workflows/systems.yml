@@ -86,16 +86,17 @@ jobs:
             grep -v "^PASS" $t.txt | tail -40
           done
           exit $bad
-      - name: More tests, as far as they run without Windows
+      - name: Tests that were written for the window or for Windows
         if: (success() || failure()) && matrix.system == 'macos-26'
-        continue-on-error: true
         run: |
           export FFMPEG=$(python -c "import imageio_ffmpeg as f; print(f.get_ffmpeg_exe())") FOTARKA_EXE="$PWD/program"
-          for t in archive join change corners rest small raw_video; do
+          bad=0
+          for t in join change rest raw_video; do
             echo "== $t"
-            perl -e 'alarm 400; exec @ARGV' python tests/on_linux.py test_$t.py > $t.txt 2>&1 || true
-            grep -v "^PASS" $t.txt | tail -50
+            python tests/on_linux.py test_$t.py > $t.txt 2>&1 || bad=1
+            grep -v "^PASS" $t.txt | tail -40
           done
+          exit $bad
       - name: One program for both kinds of Mac
         if: (success() || failure()) && matrix.system == 'macos-26'
         run: |

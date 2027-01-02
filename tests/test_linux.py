@@ -228,8 +228,9 @@ for name, args in (("pack", ("pack", "-o", p("stopped"), p("large"))), ("archive
     check(f"Ctrl+C while it works ({name}): it ends soon, and leaves nothing unfinished", running and time.time() - t < 5 and q.returncode == 130 and not [k for k in left if k.endswith(".tmp")], (running, time.time() - t, q.returncode, list(left)[-3:]))
 if MAC:
     # -- a USB disk and a memory card, as images
+    place = tempfile.mkdtemp(prefix="fotarka_disks_", dir="/tmp")  # not WORK: that may be on an image itself
     for kind in ("ExFAT", "MS-DOS FAT32"):
-        disk, image = p("disk " + kind[:2]), p(kind[:2] + ".dmg")
+        disk, image = os.path.join(place, kind[:2]), os.path.join(place, kind[:2] + ".dmg")
         os.makedirs(disk)
         q = subprocess.run(["hdiutil", "create", "-size", "300m", "-fs", kind, "-volname", "TEST", image], capture_output=True, text=True)
         q = q.returncode and q or subprocess.run(["hdiutil", "attach", "-nobrowse", "-mountpoint", disk, image], capture_output=True, text=True)
@@ -258,6 +259,7 @@ if MAC:
             check(f"{kind}: too little space is said, and nothing unfinished is left", code == 1 and "space" in str(said) and not any("photos" not in a and f.endswith((".tmp", "large.fka")) for a, _, fs in os.walk(d("too much")) for f in fs), (code, said[-3:]))
         finally:
             subprocess.run(["hdiutil", "detach", "-force", disk], capture_output=True)
+    shutil.rmtree(place, ignore_errors=True)
 shutil.rmtree(WORK, ignore_errors=True)
 print(f"{good} passed, {bad} failed")
 sys.exit(bad > 0)

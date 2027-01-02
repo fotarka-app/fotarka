@@ -33,6 +33,35 @@ for f in os.listdir(src):  # some bits are wrong, and a piece is missing: such v
     with open(os.path.join(src, "damaged " + f), "wb") as h:
         h.write(d)
 
+
+
+def full_packets(film, path, pid=256):
+    """A transport stream in which the last packet of every frame is full, so that its header has only 4 bytes. That happens by chance in others."""
+    with open(film, "rb") as h:
+        d = h.read()
+    starts = [i for i in range(len(d) - 5) if d[i] == 0 and d[i:i + 5] == b"\0\0\0\1\x09"] + [len(d)]
+    count = {}
+
+    def packet(who, first, more, content):
+        count[who] = count.get(who, -1) + 1
+        return bytes([0x47, first << 6 | who >> 8, who & 255, (0x30 if more else 0x10) | count[who] & 15]) + more + content
+    table = lambda t: (b"\0" + t + bytes(4)).ljust(184, b"\xff")
+    out = packet(0, 1, b"", table(bytes.fromhex("00b00d0001c100000001f000"))) + packet(4096, 1, b"", table(bytes.fromhex("02b0120001c10000e100f000") + bytes.fromhex("1be100f000")))
+    for a, b in zip(starts, starts[1:]):
+        v = bytes.fromhex("000001e000008080052100010001") + d[a:b]
+        n = len(v) % 184
+        if n:  # what is missing is filled up in the first packet
+            gap = 184 - n
+            out += packet(pid, 1, bytes([gap - 1]) + (b"\0" + b"\xff" * (gap - 2) if gap > 1 else b""), v[:n])
+        for k in range(n, len(v), 184):
+            out += packet(pid, k == 0, b"", v[k:k + 184])
+    with open(path, "wb") as h:
+        h.write(out)
+
+
+film = os.path.join(WORK, "film.h264")
+clip(film, "-c:v", "libx264", "-x264-params", "aud=1", "-b:v", "12M")
+full_packets(film, os.path.join(src, "full packets.ts"))
 NAMES = sorted(os.listdir(src))
 sizes = {}
 for name, flags in (("fast", []), ("smallest", ["--smallest"]), ("fast, without AVX2", [])):

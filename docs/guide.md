@@ -272,6 +272,20 @@ Also different on Linux:
 - The settings are in `~/.config/fotarka`.
 - **The graphics card** uses Vulkan, as on Windows. This has not been tested with a real card on Linux yet.
 
+### macOS
+
+There is no version to download yet. You can [build the command-line program yourself](building.md#macos), for Apple and Intel processors. It needs macOS 11 or later on Apple processors, and 10.15 or later on Intel. The files are the same as on Windows and Linux: what you pack on one system can be restored exactly on the others.
+
+What is different on macOS:
+
+- **Names:** archives of folders can't contain names that Windows doesn't allow, such as `a:b.jpg`. Fotarka tells you which name is the problem, and makes no archive.
+- **Dates:** the date of the last change and the date on which a file was created are both kept and restored.
+- **Rights:** a read-only file is read-only again after restoring it from an archive. Other rights, tags and comments from the Finder are not kept. Links are refused.
+- **Stopping:** press <kbd>Ctrl</kbd>+<kbd>C</kbd>. Fotarka removes what is unfinished and then ends. The exit code is 130.
+- **Speed:** on Apple processors, Fotarka doesn't use their fastest instructions yet.
+- **The graphics card** is not used.
+- The settings are in `~/Library/Application Support/Fotarka`.
+
 ## Options
 
 - **Options...** sets the viewer, quick previews, how many photos are prepared in advance, thumbnails, processor use, disk space, the file types to take from folders, and light or dark colours.
