@@ -1,5 +1,5 @@
 """Drag and drop for Linux, as dnd.py does it for Windows. It needs the package tkdnd; without it, files are added with the buttons."""
-import re, tkinter as tk
+import os, re, tkinter as tk
 
 _known = {}
 OUT = False  # dragging files out of the window is not possible yet
@@ -16,11 +16,22 @@ def there(window):
     return _known["there"]
 
 
+def right(path):
+    """tkdnd 2.6 takes each byte of a name for a letter, so names with accents have to be put together again."""
+    if not os.path.lexists(path):
+        try:
+            p = os.fsdecode(path.encode("latin-1"))
+            return p if os.path.lexists(p) else path
+        except UnicodeError:
+            pass
+    return path
+
+
 def accept_files(window, on_drop):
     """Calls on_drop(paths) when files are dropped on this window."""
     if there(window):
         def dropped(data):
-            on_drop([p for p in window.tk.splitlist(data) if p])
+            on_drop([right(p) for p in window.tk.splitlist(data) if p])
             return "copy"
         command = window.register(dropped)
 

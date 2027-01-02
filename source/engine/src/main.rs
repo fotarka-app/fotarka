@@ -88,7 +88,7 @@ const KEEP: char = '\u{2}'; // marks a file that is left as it is
 
 /// Files to work on, with their path relative to the folder that was given. What can't be read is named, and the rest goes on.
 fn collect(p: &Path, base: &Path, take: &dyn Fn(&Path) -> bool, out: &mut Vec<(PathBuf, PathBuf)>, failed: &mut usize) {
-    let no = |p: &Path, e: std::io::Error, failed: &mut usize| { say!("fail\t{}\tCan't read this: {e}", p.display()); *failed += 1 };
+    let no = |p: &Path, e: std::io::Error, failed: &mut usize| { say!("fail\t{}\tCan't read this: {e}{}", p.display(), renamed(p)); *failed += 1 };
     let folder = match fs::metadata(p) { Ok(m) => m.is_dir(), Err(e) => return no(p, e, failed) };
     if !folder { return out.push((p.to_path_buf(), p.strip_prefix(base).unwrap_or(p).to_path_buf())) }
     let mut items = Vec::new();
@@ -215,7 +215,7 @@ fn holds(t: &Tables, source: &Path, files: &[PathBuf]) -> Result<(usize, usize, 
 }
 
 fn contents(t: &Tables, p: &Path) -> Result<(repair::Healed, Vec<archive::Entry>), String> {
-    let mut z = repair::Healed::open(p).map_err(|e| format!("Can't read this file: {e}"))?;
+    let mut z = repair::Healed::open(p).map_err(|e| format!("Can't read this file: {e}{}", renamed(p)))?;
     let n = z.size();
     let all = archive::list(t, &mut z, n).or_else(|e| if z.heal() { let n = z.size(); archive::list(t, &mut z, n) } else { Err(e) })?;
     Ok((z, all))
@@ -305,6 +305,12 @@ fn change_folder(t: &Tables, source: &Path, what: &archive::Change) -> Result<(u
         Ok((total as usize, n as usize, aside))
     };
     run()
+}
+
+/// What to say when an archive isn't there because everything ended at the moment when its changed version was about to take its place.
+fn renamed(p: &Path) -> String {
+    let old = p.with_file_name(format!("{} (before).fka", p.file_stem().unwrap_or_default().to_string_lossy()));
+    if is_packed(p) && !p.exists() && old.is_file() { format!(". If its last change was interrupted, the archive as it was before that is intact, and is now called {}", old.display()) } else { String::new() }
 }
 
 /// And back. The folder gets its name only when everything is in it.

@@ -188,6 +188,11 @@ h = open(file, "rb")  # Python's files can't be renamed while they are open
 code, said = fka("add", file, os.path.join(WORK, "more.jpg"))
 h.close()
 check("the archive is open in another program: said, and it is as it was", code and words(said, "fail") and sha(file) == state and os.listdir(box) == ["Film.dra.fka"], said)
+os.rename(file, file[:-4] + " (before).fka")  # everything ended between the two new names
+code, said = fka("list", file)
+code2, said2 = fka("check", file)
+check("the archive only has its other name: that one is told", code and code2 and "now called" in str(said) and "(before).fka" in str(said2), (said, said2))
+os.rename(file[:-4] + " (before).fka", file)
 older = os.environ.get("OLDER")
 if older:
     p = subprocess.run([older, "unpack", "-o", os.path.join(WORK, "older"), file], capture_output=True)
