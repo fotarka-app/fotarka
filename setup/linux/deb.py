@@ -11,9 +11,10 @@ with open(os.path.join(source, "app.pyw"), encoding="utf-8") as f:
     assert f'TITLE = "Fotarka {version}"' in f.read(), "app.pyw and Cargo.toml have different versions"
 machine = subprocess.run(["dpkg", "--print-architecture"], capture_output=True, text=True, check=True).stdout.strip()
 ONLY_WINDOWS = ("dnd.py",)
+REVISION = 2  # of the package for the same version of Fotarka; 1 again for a new version
 
 CONTROL = """Package: fotarka
-Version: {version}
+Version: {version}-{revision}
 Architecture: {machine}
 Maintainer: Fotarka <fotarka-app@users.noreply.github.com>
 Installed-Size: {size}
@@ -73,10 +74,10 @@ with tempfile.TemporaryDirectory() as d:
     put(text(os.path.join(here, "fotarka.thumbnailer")), "usr", "share", "thumbnailers", "fotarka.thumbnailer")
     put(b"Fotarka is free software: GPL-3.0-only. The full text is in /usr/share/common-licenses/GPL-3\nSource: https://github.com/fotarka-app/fotarka\n", "usr", "share", "doc", "fotarka", "copyright")
     size = sum(os.lstat(os.path.join(a, f)).st_size for a, _, fs in os.walk(d) for f in fs) // 1024
-    put(CONTROL.format(version=version, machine=machine, size=size).encode(), "DEBIAN", "control")
+    put(CONTROL.format(version=version, revision=REVISION, machine=machine, size=size).encode(), "DEBIAN", "control")
     put(AFTER.encode(), "DEBIAN", "postinst", mode=0o755)
     put(BEFORE.encode(), "DEBIAN", "prerm", mode=0o755)
     for a, ds, _ in os.walk(d):
         os.chmod(a, 0o755)
     os.makedirs(out, exist_ok=True)
-    subprocess.run(["dpkg-deb", "--root-owner-group", "-Zxz", "--build", d, os.path.join(out, f"fotarka_{version}_{machine}.deb")], check=True)
+    subprocess.run(["dpkg-deb", "--root-owner-group", "-Zxz", "--build", d, os.path.join(out, f"fotarka_{version}-{REVISION}_{machine}.deb")], check=True)

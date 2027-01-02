@@ -202,6 +202,11 @@ for name, make in checks.items():
     bad = [x for x in texts(w) if "Windows" in x or "Recycle" in x or "Explorer" in x or "fka.exe" in x]
     check(f"{name}: no words about Windows", not bad, bad)
     x, y = w.winfo_rootx() + w.winfo_width() / 2, w.winfo_rooty() + w.winfo_height() / 2
+    if root.winfo_screenwidth() < 1700 or root.winfo_screenheight() < 1000:  # the main window of this test doesn't fit, so the others make way
+        sx, sy, sw, sh = w.winfo_rootx(), w.winfo_rooty(), root.winfo_screenwidth(), root.winfo_screenheight()
+        check(f"{name}: all of it is on the screen", sx >= 0 and sy >= 0 and sx + w.winfo_width() <= sw and sy + w.winfo_height() <= sh, (w.geometry(), sw, sh))
+        w.destroy()
+        continue
     check(f"{name}: opens over the main window", abs(x - root.winfo_rootx() - root.winfo_width() / 2) < 60 and root.winfo_rooty() - 300 < y < root.winfo_rooty() + root.winfo_height(), (w.geometry(), root.geometry()))
     w.destroy()
 
@@ -256,6 +261,44 @@ backup.Work(EXE, b, lambda *e: heard.append(e)).begin("back_up").join(60)
 look = heard[-1][2][0]
 check("backup: a link is named and not followed, a broken name is named", any("link" in e and "skipped" in e for e in look.errors) and any("invalid character" in e for e in look.errors) and not os.path.exists(W("Copy", "link")), look.errors)
 check("backup: everything else is there, the same", all(read(W("Copy", f"P{k}.JPG.fka")) == read(os.path.join(photos, f"P{k}.JPG.fka")) for k in range(3)))
+
+# -- a narrow screen
+check("the main window fits on this screen", root.minsize()[0] <= root.winfo_screenwidth(), (root.minsize(), root.winfo_screenwidth()))
+p = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "linux_narrow.py")], capture_output=True, text=True)
+check("on a narrow screen the buttons are in two rows, and all can be seen", p.stdout.strip() == "good", p.stdout + p.stderr)
+
+# -- files that are dropped, as the file manager does it
+def drop(title, *paths):
+    p = subprocess.Popen([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "linux_drop.py"), title, *paths], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    wait(lambda: p.poll() is not None, 15)
+    return p.communicate()[0]
+
+
+if linux_dnd.there(root):
+    names = ["a.jpg", "été n°3 & co.jpg", "100% #1 {x} [y] $z.jpg", "日本 🎞.jpg", "quote ' \" \\ ;.jpg"]
+    os.makedirs(W("drop", "Folder"))
+    for k, n in enumerate([*names, "Folder/b.jpg"]):
+        noisy(300, 200, k=k).save(W("drop", n), quality=90)
+    title = root.title()
+    root.title("Fotarka drop test")
+    app.clear(), root.update()
+    r = drop("Fotarka drop test", *[W("drop", n) for n in names])
+    wait(lambda: len(app.items) == 5 and not app.adding, 10)
+    check("files with all kinds of names are dropped", sorted(map(os.path.basename, app.items)) == sorted(names), (r, list(app.items)))
+    r = drop("Fotarka drop test", W("drop", "Folder"))
+    wait(lambda: len(app.items) == 6 and not app.adding, 10)
+    check("and a folder", len(app.items) == 6, (r, list(app.items)))
+    root.title(title)
+    fka("archive", "-o", W("dropped"), W("drop", "Folder"))
+    c = folders.Contents(root, EXE, app.set, W("dropped", "Folder.fka"))
+    wait(lambda: c.rows and not c.busy, 15), wait(lambda: False, .5)
+    got, c.add = [], lambda paths, into: got.append(paths)
+    r = drop("Folder.fka", W("drop", "a.jpg"))
+    wait(lambda: got, 10)
+    check("on an archive too", got == [[W("drop", "a.jpg")]], (r, got))
+    c.destroy(), app.clear()
+else:
+    print("SKIP   dropping files: tkdnd is not installed")
 
 # -- what can't be read is named, and the rest is done
 p = W("rights")

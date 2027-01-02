@@ -237,6 +237,14 @@ class App:
         self.name_buttons(9999)
         root.update_idletasks()  # all buttons must fit, whatever the scale of the screen
         wide = bar.winfo_reqwidth()
+        if not WINDOWS and (area := style.screen(*root.winfo_pointerxy())) and wide + 20 > area[2] - area[0]:  # the letters are wider there: two rows
+            low = ttk.Frame(bar)
+            low.pack(side="bottom", fill="x", pady=(6, 0), before=self.buttons[0])
+            for b in (self.stop_button, self.pause_button, *self.buttons[3:6]):
+                b.pack(in_=low, side="right", padx=(0, 0 if b is self.stop_button else 6))
+                b.lift()
+            root.update_idletasks()
+            wide = max(bar.winfo_reqwidth(), 880)  # the other rows need this
         self.name_buttons()
         root.minsize(wide, 400)
         self.place(max(980, wide + 20), 580)
