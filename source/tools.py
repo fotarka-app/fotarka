@@ -171,10 +171,11 @@ class Window(tk.Toplevel):
         look()
 
 
-def free_space(app, found, failed, kept=0):
-    """`found`: (path, bytes, packed bytes, state before the test, what looks damaged) of originals that were just compared with what is packed."""
+def free_space(app, found, failed, kept=0, away=0):
+    """`found`: (path, bytes, packed bytes, state before the test, what looks damaged) of originals that were just compared with what is packed.
+    `away`: how many weren't compared, because their drive has no Recycle Bin."""
     here = [f for f in found if has_bin(f[0])]
-    away = len(found) - len(here)
+    away += len(found) - len(here)
     if not here:
         messagebox.showinfo("Free up space", "None of the originals can be removed." + (f"\n\n{failed} file(s) are different from the packed version, or their .fka file has a problem." if failed else "")
                             + (f"\n\n{kept} file(s) stay because they are not packed yet, or because packing doesn't make them smaller. The list shows which ones." if kept else "")

@@ -11,6 +11,7 @@ else:
         import mac_dnd as dnd
     else:
         import linux_dnd as dnd
+from backup import long
 from survey import HIDE, Stopped, Worker
 
 size = style.size
@@ -52,11 +53,6 @@ def about(n):
 def project(path):
     """An archive of a DaVinci Resolve project is a folder that ends in .dra. It is only of use as a whole."""
     return path.lower().rstrip("\\/").endswith(".dra") and os.path.isdir(path)
-
-
-def long(path):
-    p = options.exact(path)
-    return p if p.startswith("\\\\") or not WINDOWS else "\\\\?\\" + p
 
 
 def write(paths):
@@ -1128,7 +1124,7 @@ class Contents(Work):
         there = {f: s for _, files in self.made for f, s in files.items() if os.path.exists(f)}
         left = {f: s for f, s in there.items() if self.same(f, s)}
         if len(there) > len(left):
-            new = [f.removeprefix("\\\\?\\") for f in there if f not in left]
+            new = [progress.bare(f) for f in there if f not in left]
             messagebox.showinfo(TITLE, f"Some temporary copies were changed ({len(new)}). The changes are not in the archive, and the copies stay where they are:\n\n" + "\n".join(new[:5]) + ("\n..." if len(new) > 5 else ""), parent=self)
         if left:
             k = style.ask(self, TITLE, f"There are still temporary copies ({len(left)}, {size(sum(s[0] for s in left.values()))}) in\n{os.path.dirname(self.made[0][0])}\n\n"

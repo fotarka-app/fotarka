@@ -1000,7 +1000,7 @@ class App:
             self.results.pop(i[0], None)
         self.speed = progress.Speed()
         self.mode, self.began, self.total = mode, time.time(), sum(i[2] for i in todo.values())
-        self.done = self.before = self.after = self.bad = self.good = self.skipped = self.kept = self.by_card = self.copied = 0
+        self.done = self.before = self.after = self.bad = self.good = self.skipped = self.kept = self.by_card = self.copied = self.binless = 0
         self.cards = []  # what each of several graphics cards did
         self.read_now, self.stayed_here, self.passed = {}, set(), [0, 0, 0]  # bytes of files in progress that are packed, and what became of them; files left as they are; the same sums of finished files, and bytes that needed no work
         self.parts, self.job, self.active = {}, set(todo), set()  # large files in progress: bytes done; all files in progress
@@ -1299,6 +1299,7 @@ class App:
                 self.tree.item(row, values=(size(n), "", "", {"repair": "not damaged", "protect": "already has repair data"}.get(self.mode, "already done") + (f", but {look}" if look else "")), tags=("warn",) if look else ())
             elif e[0] == "keep":
                 self.kept += 1
+                self.binless += self.mode == "compare" and "has no Recycle Bin" in e[2]
                 copied = len(e) > 3  # to the folder for packed files, as it is
                 self.copied += copied
                 if not copied:
@@ -1380,7 +1381,7 @@ class App:
             self.hint_after_packing()
         if self.mode == "compare":
             matches, self.matches = self.matches, []
-            gone = tools.free_space(self, matches, self.bad, self.kept)
+            gone = tools.free_space(self, matches, self.bad, self.kept - self.binless, self.binless)
             for p in gone:
                 self.problems.pop(p, None)
                 self.tree.item(self.items.pop(p)[0], values=("", "", "", f"original in the {system.BIN}"), tags=())

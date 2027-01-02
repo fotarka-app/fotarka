@@ -29,6 +29,12 @@ def done():
     sys.exit(bool(failed))
 
 
+def verbatim(path):
+    """The name as Windows takes it when it is very long, or ends with a dot or a space."""
+    path = os.path.abspath(path)
+    return "\\\\?\\UNC" + path[1:] if path.startswith("\\\\") else "\\\\?\\" + path
+
+
 def sha(path):
     with open(path, "rb") as f:
         return hashlib.file_digest(f, "sha256").hexdigest()

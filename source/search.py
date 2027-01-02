@@ -315,7 +315,7 @@ class Twice(folders.Work):
                     bad += 1
                     continue
             if there := by[of].get(h):
-                out.append((p.removeprefix("\\\\?\\") if not p.startswith("\\\\?\\UNC") else p, n, *there[0]))
+                out.append((progress.bare(p), n, *there[0]))
         return "found", out, seen, bad, len(all)
 
     def on_seen(self, n):

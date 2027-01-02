@@ -3,7 +3,7 @@ import ctypes, random, sqlite3, subprocess, threading, time
 from common import *
 
 ROOT = os.path.join(WORK, "in")
-long = lambda p: "\\\\?\\" + os.path.abspath(p)
+long = verbatim
 
 
 def facts(top):
