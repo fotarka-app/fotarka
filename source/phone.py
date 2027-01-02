@@ -24,7 +24,7 @@ COMING = "Fotarka incoming"  # the folder for what isn't complete yet, in the fo
 WORDS, DATA = 1 << 20, 16 << 20  # the largest message
 WAIT = 600  # seconds that a code for pairing works
 SORTS = {"month": "A folder for each month", "day": "A folder for each day", "one": "All in one folder"}
-SETTINGS = dict(folder="", keep="fka", sort="month", also=[], always=0, port=PORT, copy="", both=1, recent=[], favourites=[])
+SETTINGS = dict(folder="", keep="fka", sort="month", also=[], always=0, port=PORT, copy="", both=1, recent=[], favourites=[], camera=0, camera_port=2121, camera_password="", camera_name="")
 CAN = ["folders", "put", "copy"]  # what older versions don't do. The phone asks before it uses them
 RECENT = 10
 
@@ -62,6 +62,11 @@ def _whole(v):
     return _der(2, v.to_bytes(v.bit_length() // 8 + 1))
 
 
+def pem(kind, b):
+    t = base64.b64encode(b).decode()
+    return f"-----BEGIN {kind}-----\n" + "\n".join(t[k:k + 64] for k in range(0, len(t), 64)) + f"\n-----END {kind}-----\n"
+
+
 def certificate():
     """A new private key and its certificate, as the text that Python's ssl reads. OpenSSL uses the key; here it only signs this one certificate."""
     key = secrets.randbelow(N - 1) + 1
@@ -79,7 +84,6 @@ def certificate():
             break
     whole = _der(0x30, body, sign, _der(3, b"\0" + _der(0x30, _whole(r), _whole(s))))
     private = _der(0x30, _whole(1), _der(4, key.to_bytes(32)), _der(0xA0, curve), _der(0xA1, _der(3, point)))
-    pem = lambda kind, b: f"-----BEGIN {kind}-----\n" + "\n".join(t[k:k + 64] for t in [base64.b64encode(b).decode()] for k in range(0, len(t), 64)) + f"\n-----END {kind}-----\n"
     return pem("EC PRIVATE KEY", private) + pem("CERTIFICATE", whole)
 
 
@@ -302,6 +306,8 @@ class Server:
         self.socket = self.listen(host)
         self.port = self.socket.getsockname()[1]
         self.came, self.second = copies.Places(CAME), copies.Second(self)
+        self.host, self.camera, self.camera_wrong = host, None, ""
+        self.cameras()
         self.socket.settimeout(.2)  # closing it doesn't wake a thread that waits for it on every system
         self.door = threading.Thread(target=self.accept, daemon=True)
         self.door.start()
@@ -324,6 +330,8 @@ class Server:
         self.open, self.index.stop = False, True
         self.halt.set()
         self.second.wake.set(), self.second.again.set()
+        if self.camera:
+            self.camera.close()
         self.door.join(2)
         with self.lock:
             links, procs = list(self.links), list(self.procs)
@@ -359,10 +367,27 @@ class Server:
             self.keep()
         if "copy" in values:
             self.second.change()
+        if {"camera", "camera_port", "camera_password"} & set(values):
+            self.cameras()
         if again:
             self.index.stop = True
             self.index = Index(lambda n: self.tell("looking", n))
             threading.Thread(target=self.index_all, daemon=True).start()
+
+    def cameras(self):
+        """Listens for cameras too, or doesn't any more."""
+        import camera
+        old, self.camera, self.camera_wrong = self.camera, None, ""
+        if old:
+            old.close()
+        if self.values["camera"]:
+            if not self.values["camera_password"]:
+                self.values["camera_password"] = camera.password()
+                self.keep()
+            try:
+                self.camera = camera.Cameras(self, self.host)
+            except (OSError, OverflowError) as e:
+                self.camera_wrong = f"Port {self.values['camera_port']} can't be used, probably because another program uses it. ({getattr(e, 'strerror', None) or e})"
 
     # -- pairing
     def pair(self, name=None):
@@ -987,7 +1012,7 @@ class Secure:
     def __init__(self, raw, context, server):
         self.raw, self.came, self.goes, self.turn, self.sending = raw, ssl.MemoryBIO(), ssl.MemoryBIO(), threading.Lock(), threading.Lock()
         self.tls, self.over = context.wrap_bio(self.came, self.goes, server_side=server), False
-        self.clean = False  # did the other side end it properly?
+        self.clean = self.sudden = False  # did the other side end it properly? Or did it just end?
         while True:
             try:
                 self.tls.do_handshake()
@@ -1011,6 +1036,7 @@ class Secure:
                     raise ConnectionError
         b = self.raw.recv(1 << 18)
         if not b:
+            self.sudden = True
             raise ConnectionError
         with self.turn:
             self.came.write(b)

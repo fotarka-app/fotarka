@@ -153,6 +153,45 @@ ANSWER["value"] = True
 w.stop_second()
 check("then it ends", not hub.values["copy"] and not hub.server.second.todo and wait(lambda: not w.copying["text"], 5))
 
+# -- a camera
+import ftplib, io
+phone.addresses = lambda: ["192.0.2.7", "192.0.2.8"]
+w.camera()
+c = w.about
+check("without being asked nothing listens for a camera", "Off" in c.status["text"] and hub.server.camera is None and not c.fields["Password"].get())
+c.fields["Port"].set("80"), warned.clear(), c.other_port()
+check("a port that can't be used is refused", len(warned) == 1 and c.fields["Port"].get() == "2121", warned)
+with __import__("socket").create_server(("127.0.0.1", 0)) as s:
+    free = s.getsockname()[1]
+c.fields["Port"].set(str(free)), c.other_port()
+c.on.set("1")
+f = {k: x.get() for k, x in c.fields.items()}
+check("switched on, it says what to type", f == {"Host name": "192.0.2.7", "Port": str(free), "User": "fotarka", "Password": phone.settings()[0]["camera_password"]} and len(f["Password"]) == 8 and "Waiting" in c.status["text"], (f, c.status["text"]))
+
+
+def snap(word, *names):
+    try:
+        with ftplib.FTP(timeout=20) as t:
+            t.connect("127.0.0.1", free), t.login("fotarka", word)
+            return [t.storbinary("STOR " + n, io.BytesIO(open(files[0], "rb").read() + n.encode())) for n in names]
+    except ftplib.Error as e:
+        return str(e)
+
+
+phoned(lambda: snap("wrong"))
+check("a wrong password is said", wait(lambda: "wrong user name or password" in c.status["text"], 5) and str(c.status["style"]) == "Warn.TLabel", c.status["text"])
+r = phoned(lambda: snap(f["Password"], "DSC00001.JPG"))
+check("a photo from the camera arrives and is in the list", len(r) == 1 and wait(lambda: "DSC00001" in w.tree.item(w.tree.get_children()[0])["text"] and not hub.busy(), 20) and w.tree.item(w.tree.get_children()[0])["values"][0] == "Camera", (r, w.tree.item(w.tree.get_children()[0])))
+w.camera()
+check("the button shows the same window again", w.about is c)
+ANSWER["value"] = True
+c.renew()
+check("a new password", c.fields["Password"].get() not in ("", f["Password"]) and "530" in phoned(lambda: snap(f["Password"], "DSC00002.JPG")))
+c.on.set("0")
+check("and off again", wait(lambda: "Off" in c.status["text"], 5) and hub.server.camera is None and not hub.values["camera"])
+c.destroy()
+ANSWER["value"] = False
+
 x = phoned(lambda: p.begin(b"z" * 1000, "z.txt"))
 ANSWER["value"] = False
 asked.clear(), w.destroy()

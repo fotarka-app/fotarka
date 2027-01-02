@@ -1,15 +1,19 @@
-"""The window that receives files from the iPhone and iPad app. phone.py does the work."""
+"""The window that receives files from the iPhone and iPad app, and from a camera. phone.py and camera.py do the work."""
 import collections, os, queue, sys, threading, time, tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 from PIL import ImageTk
-import backup, phone, progress, qr, style, system
+import backup, camera, phone, progress, qr, style, system
 from tools import Tip, Window
 
 size = style.size
 KEEP = {"fka": "Packed .fka files (smaller, can be restored exactly)", "plain": "The original files, unchanged"}
 TWICE = ", in both folders"
 NOWHERE = "nowhere: received files are only in the folder above"
-TITLE = "Receive from an iPhone or iPad"
+TITLE = "Receive from a phone or camera"
+SAID = {"here": "A camera is connected.", "gone": "The camera isn't connected now. What it sent is here.",
+        "hidden": "The camera sends, and the connection is encrypted.", "open": "The camera sends, but the connection isn't encrypted. Switch \"Secure Protocol\" on in the camera.",
+        "wrong": "A camera tried to connect with a wrong user name or password. Compare both with the ones above.",
+        "secure": "A camera connected, but the encryption didn't work. Set \"Root Certificate Error\" to \"Connect\" in the camera."}
 
 
 def first_folder():
@@ -25,6 +29,7 @@ class Hub:
         self.values["folder"] = self.values["folder"] or first_folder()
         self.here, self.files, self.total, self.came, self.saved, self.looked, self.now = collections.Counter(), [], 0, 0, 0, 0, ""
         self.problems, self.timer, self.last, self.twice, self.copies = [], None, 0, set(), 0
+        self.camera = ""  # what was heard last about a camera
         if self.values["always"]:
             root.after(1500, self.start)
 
@@ -84,6 +89,8 @@ class Hub:
                 self.copies += bool(a[1])
                 if self.window:
                     self.window.copied(a[0])
+            elif what == "camera":
+                self.camera = a[0]
             elif what == "looking":
                 self.looked = a[0]
             elif what == "paired" and self.window:
@@ -111,6 +118,7 @@ class Receive(Window):
     def __init__(self, hub):
         super().__init__(hub.root, TITLE, "900x700")
         self.hub, self.speed, self.began, self.code, self.picture, self.looking = hub, progress.Speed(), time.monotonic(), "", None, None
+        self.about = None
         self.minsize(760, 560)
         self.status = ttk.Label(self.body, font=(style.FONT, system.points(13)))
         self.status.live = True
@@ -223,6 +231,8 @@ class Receive(Window):
         row = self.row()
         self.always = tk.StringVar(self, str(hub.values["always"]))
         ttk.Checkbutton(row, text="Receive whenever Fotarka is open, also without this window", variable=self.always, onvalue="1", offvalue="0").pack(side="left")
+        self.lens = ttk.Button(row, text="Camera...", command=self.camera)
+        self.lens.pack(side="left", padx=12)
         ttk.Button(row, text="Close", command=self.destroy).pack(side="right")
 
         for var, do in ((self.keep, lambda: dict(keep=self.keep.get())), (self.sort, lambda: dict(sort=next(k for k, v in phone.SORTS.items() if v == self.sort.get()))),
@@ -233,7 +243,7 @@ class Receive(Window):
         self.show_second()
         self.list_devices()
         self.ask_windows()
-        if hub.phones:
+        if hub.phones or hub.values["camera"]:
             self.refresh(True)
         else:
             self.pair()
@@ -244,6 +254,13 @@ class Receive(Window):
         else:
             self.hub.values.update(values)
         self.show_also()
+
+    def camera(self):
+        """The window about the camera, once."""
+        if self.about and self.about.winfo_exists():
+            self.about.lift()
+        else:
+            self.about = Camera(self)
 
     # -- the network
     def ask_windows(self):
@@ -274,7 +291,7 @@ class Receive(Window):
         self.picture = ImageTk.PhotoImage(qr.picture(self.code, system.points(230)), master=self)
         self.square.configure(image=self.picture)
         self.pairing.pack(fill="x", before=self.where)
-        self.hide.configure(state="normal" if self.hub.phones else "disabled")
+        self.hide.configure(state="normal" if self.hub.phones or self.hub.values["camera"] else "disabled")
         self.refresh(True)
 
     def unpair(self):
@@ -437,7 +454,8 @@ class Receive(Window):
         elif h.here:
             text = f"{', '.join(h.here)}: " + (f"receiving at {rate}" if moving else "checking" if s.busy else "packing" if s.packs else "connected")
         else:
-            text = f"Packing {s.packs} received file(s)" if s.packs else "Ready. Open Fotarka on your phone." if h.phones else "Ready for a phone to pair."
+            text = f"Packing {s.packs} received file(s)" if s.packs else ("Ready for your phone and your camera." if s.camera else "Ready. Open Fotarka on your phone.") if h.phones else \
+                "Ready for your camera." if s.camera else "Ready for a phone to pair."
         if self.status["text"] != text:
             self.status["text"] = text
         text, bad = "", False
@@ -459,7 +477,7 @@ class Receive(Window):
 
     def destroy(self):
         h = self.hub
-        if not h.values["always"] and h.busy() and not messagebox.askyesno(TITLE, "Files are still arriving, or being packed or copied.\n\nStop receiving? The phone keeps what hasn't arrived, and continues from there the next time. "
+        if not h.values["always"] and h.busy() and not messagebox.askyesno(TITLE, "Files are still arriving, or being packed or copied.\n\nStop receiving? The phone or camera keeps what hasn't arrived, and sends it the next time. "
                                                                            "Files that arrived and aren't packed or copied yet are safe here, and that is done the next time.", parent=self):
             return
         h.window = None
@@ -468,3 +486,108 @@ class Receive(Window):
         if not h.values["always"]:
             h.stop()
         super().destroy()
+
+
+class Camera(Window):
+    """What has to be set in the camera, and whether it works."""
+    def __init__(self, parent):
+        super().__init__(parent, "Receive from a camera", "760x590")
+        self.hub = parent.hub
+        self.minsize(640, 590)
+        v = self.hub.values
+        self.note("Many cameras can send each photo over Wi-Fi as soon as it is taken. They call this FTP. The photos go to the same folder as those of your phone, and are checked, packed and copied in the same way.")
+        self.on = tk.StringVar(self, str(v["camera"]))
+        ttk.Checkbutton(self.body, text="Receive photos from a camera", variable=self.on, onvalue="1", offvalue="0").pack(anchor="w", pady=(10, 6))
+        self.status = ttk.Label(self.body, justify="left", wraplength=700)
+        self.status.live = True
+        self.status.pack(anchor="w", fill="x")
+        self.status.bind("<Configure>", lambda e: self.status.configure(wraplength=max(200, e.width - 4)))
+
+        f = self.facts = ttk.Frame(self.body)
+        f.pack(fill="x", pady=(10, 4))
+        ttk.Label(f, text="Type this in the camera", font=(style.FONT, system.points(13))).grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, 6))
+        self.fields = {}
+        for k, name in enumerate(("Host name", "Port", "User", "Password"), 1):
+            ttk.Label(f, text=name + ":").grid(row=k, column=0, sticky="w", padx=(0, 14), pady=2)
+            self.fields[name] = x = tk.StringVar(self)
+            e = ttk.Entry(f, textvariable=x, state="normal" if name == "Port" else "readonly", width=26, font=(style.MONO, system.points(12)))
+            e.access_name = name + " for the camera"
+            e.grid(row=k, column=1, sticky="w", pady=2)
+            if name == "Port":
+                self.port = e
+                e.bind("<Return>", lambda e: self.other_port()), e.bind("<FocusOut>", lambda e: self.other_port())
+        ttk.Button(f, text="New password", command=self.renew).grid(row=4, column=2, sticky="w", padx=8)
+        self.others = ttk.Label(f, style="Grey.TLabel")
+        self.others.live = True
+        self.others.grid(row=1, column=2, sticky="w", padx=8)
+
+        steps = ttk.Frame(self.body)
+        steps.pack(fill="both", expand=True, pady=(8, 0))
+        ttk.Label(steps, text="Where that is in a Sony camera", font=(style.FONT, system.points(13))).pack(anchor="w", pady=(0, 4))
+        self.steps = ttk.Label(steps, justify="left", wraplength=700, text=(
+            "1.  Connect the camera to the same Wi-Fi as this computer: MENU > Network > Wi-Fi Settings.\n"
+            "2.  MENU > Network > FTP Transfer Func. > Server Setting > Server 1. Type what is above.\n"
+            "3.  In there, switch \"Secure Protocol\" on, and set \"Root Certificate Error\" to \"Connect\". The photos are encrypted then.\n"
+            "4.  Go back, and switch \"FTP Function\" on.\n"
+            "5.  Switch the automatic transfer on. It is called \"Auto Trans When Shot\" or \"Automatic Transfer\".\n"
+            "6.  If you take RAW and JPEG together, choose under \"RAW+J Trans. Trgt.\" which of them it sends.\n\n"
+            "These are the names in an A7 III. Other cameras with FTP have similar ones. Sony cameras send photos this way, but no videos."))
+        self.steps.pack(anchor="w", fill="x")
+        self.steps.bind("<Configure>", lambda e: self.steps.configure(wraplength=max(200, e.width - 4)))
+        row = self.row()
+        self.when = ttk.Label(row, style="Grey.TLabel", justify="left", wraplength=560)
+        self.when.live = True
+        self.when.pack(side="left", fill="x", expand=True)
+        ttk.Button(row, text="Close", command=self.destroy).pack(side="right")
+        style.follow(self, self.on, lambda *_: self.switch())
+        self.show()
+
+    def switch(self):
+        self.hub.camera = ""
+        self.change(camera=int(self.on.get()))
+
+    def change(self, **values):
+        """(The settings of the receiving, which makes a password the first time.)"""
+        if not self.hub.server:
+            self.hub.start()
+        if self.hub.server:
+            self.hub.server.change(**values)
+        else:
+            self.hub.values.update(values)
+        self.show(False)
+
+    def renew(self):
+        if messagebox.askyesno("Receive from a camera", "Make a new password?\n\nThe camera can't send anything until you type the new one there.", parent=self):
+            self.hub.camera = ""
+            self.change(camera_password=camera.password())
+
+    def other_port(self):
+        p, now = self.fields["Port"].get().strip(), self.hub.values["camera_port"]
+        if p == str(now):
+            return
+        if p.isdecimal() and 1024 <= int(p) < 65536 and int(p) != (self.hub.server.port if self.hub.server else 0):
+            self.change(camera_port=int(p))
+        else:
+            self.fields["Port"].set(str(now))
+            messagebox.showwarning("Receive from a camera", "The port must be a number between 1024 and 65535 that nothing else uses.", parent=self)
+
+    def show(self, again=True):
+        """Looked at again and again, as long as the window is there."""
+        h, s, v = self.hub, self.hub.server, self.hub.values
+        on, all_ = bool(v["camera"]), phone.addresses()
+        now = {"Host name": (all_[0] if all_ else "no network") if on else "", "Port": str(v["camera_port"]), "User": camera.USER if on else "", "Password": v["camera_password"] if on else ""}
+        for k, x in self.fields.items():
+            if x.get() != now[k] and not (k == "Port" and self.focus_get() is self.port):
+                x.set(now[k])
+        bad = bool(on and (s and s.camera_wrong or h.camera in ("wrong", "secure", "open") or not all_))
+        text = "Off. Nothing listens for a camera." if not on else s.camera_wrong if s and s.camera_wrong else h.error if not s else "This computer isn't connected to a network." if not all_ else \
+            SAID.get(h.camera) or "Ready. Waiting for the camera to connect."
+        if self.status["text"] != text:
+            self.status.configure(text=text, style="Warn.TLabel" if bad else "TLabel")
+        other = f"If that doesn't work: {', '.join(all_[1:3])}" if on and len(all_) > 1 else ""
+        when = "Photos arrive whenever Fotarka is open." if v["always"] else "Photos arrive while the window for receiving is open. To receive without it, switch on \"Receive whenever Fotarka is open\" there."
+        for l, t in ((self.others, other), (self.when, when + " If the camera was switched off before it had sent everything, choose \"FTP Transfer\" in its menu. Photos that are here already aren't kept twice.")):
+            if l["text"] != t:
+                l["text"] = t
+        if again:
+            self.after(500, self.show)

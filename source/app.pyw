@@ -17,7 +17,7 @@ HERE = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
 EXE = os.path.join(HERE, system.FKA)
 DRAGGER = os.path.join(HERE, "fotarka-drag.exe")
 OPENER = os.path.join(HERE, "fotarka-open.exe")
-TITLE = "Fotarka 1.20.0"
+TITLE = "Fotarka 1.21.0"
 PHOTOS = (*options.RAWS, *options.KINDS["take_jpeg"], *options.KINDS["take_other"])
 VIDEOS = options.KINDS["take_video"]
 DOWNLOADS = "https://github.com/fotarka-app/fotarka/releases/latest"
@@ -162,7 +162,7 @@ class App:
         self.hub = receive.Hub(root, EXE)
         more = ttk.Menubutton(bar, text="Tools")
         menu = tk.Menu(more, tearoff=False)
-        menus = (("Receive from an iPhone or iPad...", lambda: self.hub.show()), None, ("Archive a whole folder...", self.archive), ("Put selected files in one archive...", self.join), ("Put selected files in an existing archive...", self.join_known), ("Open an archive of a folder...", self.open_archive), None,
+        menus = (("Receive from a phone or camera...", lambda: self.hub.show()), None, ("Archive a whole folder...", self.archive), ("Put selected files in one archive...", self.join), ("Put selected files in an existing archive...", self.join_known), ("Open an archive of a folder...", self.open_archive), None,
                              ("Search all archives...", lambda: search.Search(root, EXE, self.set)), ("Known archives...", lambda: search.Known(root, EXE, self.set)), ("Find files that are already archived...", lambda: search.Twice(root, EXE, self.set)), None,
                              ("Free up space: remove packed originals...", lambda: self.begin("compare")), ("Backup to a server or drive...", lambda: backup.Backups(root, EXE)), ("Cache manager...", lambda: tools.Cache(root, EXE)), None,
                              ("What isn't packed yet...", self.overview),
@@ -1402,7 +1402,7 @@ class App:
         if self.helper:
             options.hush(self.helper)
         if not self.proc:
-            if self.hub.busy() and not messagebox.askyesno(TITLE, "Files from a phone are still arriving, or being packed or copied.\n\nStop and close? The phone continues from there the next time. Files that arrived are safe."):
+            if self.hub.busy() and not messagebox.askyesno(TITLE, "Files from a phone or camera are still arriving, or being packed or copied.\n\nStop and close? What hasn't arrived is sent the next time. Files that arrived are safe."):
                 return
             self.leave()
         elif not self.closing and messagebox.askyesno(TITLE, self.close_text()):
