@@ -90,7 +90,7 @@ See [all measurements](docs/savings.md), made with about 1,300 files, including 
 
 You need 64-bit Windows 10 or 11. For Ubuntu and Debian, there is [a beta](#linux-beta).
 
-1. Download `Fotarka-Setup-1.19.0.exe` from the [latest release](https://github.com/fotarka-app/fotarka/releases/latest).
+1. Download `Fotarka-Setup-1.19.1.exe` from the [latest release](https://github.com/fotarka-app/fotarka/releases/latest).
 2. Run it. The installer is not signed, so Windows may warn you about an unknown publisher. If it does, choose "More info", then "Run anyway".
 3. Choose what you want: opening `.fka` files with a double-click, dragging them into other programs, a desktop icon, or `fka` on the command line.
 4. The first time you open Fotarka, a short setup asks where packed files should go, what to pack, and what to set up in Windows.

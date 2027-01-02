@@ -199,7 +199,7 @@ After that, choose what to send in the app. The window has to be open, or **Rece
 | Least data | Packs on the phone everything that gets smaller, before it is sent |
 | Fastest for the phone | Sends the files as they are, and the computer packs them. This saves the battery |
 
-Two switches can be combined with each of them. **Let the computer do the checking** saves time on the phone. If it is off, the phone also checks what it packed. **Skip what the computer already has** compares contents, so a file that you copied earlier under another name isn't sent again. With **Add a folder...**, Fotarka also looks for those files in other folders, and in `.fka` files.
+Two switches can be combined with each of them. **Let the computer do the checking** saves time on the phone. If it is off, the phone also checks what it packed. **Skip what the computer already has** compares contents, so a file that you copied earlier under another name isn't sent again. With **Add a folder...**, Fotarka also looks for those files in other folders, and in `.fka` files. Several devices can send at the same time: a photo that is on both is then only sent by one of them.
 
 - **Nothing counts as safe before it is checked.** The computer compares the checksum of every file that arrives. It restores a file that was packed on the phone, compares it with the checksum of the original, and only then tells the phone that it is safe. If the computer packs a file, the original stays until the `.fka` file is restored and compared.
 - **Interrupted?** If the Wi-Fi fails or the app is closed, the transfer continues where it stopped, in the middle of a large video too.

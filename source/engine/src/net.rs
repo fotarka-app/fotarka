@@ -21,6 +21,8 @@ impl<const G: usize> Net<G> {
         #[cfg(target_arch = "x86_64")]
         // SAFETY: only a hint for the processor.
         for k in p.iter().flatten() { unsafe { std::arch::x86_64::_mm_prefetch::<3>(self.slots.as_ptr().add(*k as usize).cast()) } }
+        #[cfg(target_arch = "aarch64")]
+        for k in p.iter().flatten() { crate::mix::soon(self.slots.as_ptr().wrapping_add(*k as usize)) }
         p
     }
     /// `node` is below 16; `set` and `set2` are below the numbers given to `new`.
@@ -30,7 +32,51 @@ impl<const G: usize> Net<G> {
         #[cfg(target_arch = "x86_64")]
         // SAFETY: AVX is only true after a check of the processor, `place` keeps to the size of the table, and the sets were checked.
         if AVX { return unsafe { self.quick(c, t, set, set2, p, node, bit) } }
+        #[cfg(target_arch = "aarch64")]
+        // SAFETY: every ARM processor with 64 bits has these instructions; the rest as above.
+        return unsafe { self.arm(c, t, set, set2, p, node, bit) };
+        #[cfg(not(target_arch = "aarch64"))]
         self.plain(c, t, set, set2, p, node, bit)
+    }
+    #[cfg(target_arch = "aarch64")]
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn arm<C: Coder>(&mut self, c: &mut C, t: &Tables, set: usize, set2: usize, p: &Lines<G>, node: usize, bit: bool) -> bool {
+        use crate::mix::{gather, scatter, total};
+        use std::arch::aarch64::*;
+        let node = node & 15;
+        unsafe {
+            let w1 = self.w1.as_mut_ptr().add(set * 16 + node).cast::<f32>();
+            let w2 = self.w2.as_mut_ptr().add(set2 * 16 + node).cast::<f32>();
+            let s = self.slots.as_mut_ptr().cast::<u32>();
+            let (z, one) = (vdupq_n_f32(0.0), vdupq_n_f32(1.0));
+            let at: [[*mut u32; 8]; G] = std::array::from_fn(|g| std::array::from_fn(|k| s.add(p[g][k] as usize * 16 + node)));
+            let (mut qs, mut ns, mut xs, mut ys) = ([[z; 2]; G], [[vdupq_n_u32(0); 2]; G], [[z; 2]; G], [[z; 2]; G]);
+            let mut sum = [z; 2];
+            for g in 0..G { for h in 0..2 {
+                let v = gather(&at[g], h * 4);
+                let q = vmulq_n_f32(vcvtq_f32_u32(vshrq_n_u32::<10>(v)), 1.0 / 4194304.0);
+                let q = vminq_f32(vmaxq_f32(q, vdupq_n_f32(0.0002)), vdupq_n_f32(0.9998));
+                let n = vandq_u32(v, vdupq_n_u32(1023));
+                let x = vmulq_n_f32(vcvtq_f32_s32(vsubq_s32(vreinterpretq_s32_f32(q), vreinterpretq_s32_f32(vsubq_f32(one, q)))), STRETCH);
+                let y = vdivq_f32(x, vaddq_f32(vcvtq_f32_u32(n), vdupq_n_f32(1.5)));
+                let (a, b) = (16 * g + 4 * h, 16 * g + 8 + 4 * h);
+                sum[h] = vaddq_f32(sum[h], vaddq_f32(vmulq_f32(x, vaddq_f32(vld1q_f32(w1.add(a)), vld1q_f32(w2.add(a)))), vmulq_f32(y, vaddq_f32(vld1q_f32(w1.add(b)), vld1q_f32(w2.add(b))))));
+                (qs[g][h], ns[g][h], xs[g][h], ys[g][h]) = (q, n, x, y);
+            } }
+            let dot = total(sum[0], sum[1]).clamp(-7.9, 7.9);
+            let (bit, e) = Self::last(self.fix.get_unchecked_mut(set * 16 + node), c, t, dot, bit);
+            let (e, goal) = (e * self.rate, vdupq_n_f32(if bit { 1.0 } else { 0.0 }));
+            for g in 0..G { for h in 0..2 {
+                let (ux, uy) = (vmulq_n_f32(xs[g][h], e), vmulq_n_f32(ys[g][h], e));
+                let (a, b) = (16 * g + 4 * h, 16 * g + 8 + 4 * h);
+                for (w, u) in [(w1.add(a), ux), (w1.add(b), uy), (w2.add(a), ux), (w2.add(b), uy)] { vst1q_f32(w, vaddq_f32(vld1q_f32(w), u)) }
+                let (q, n) = (qs[g][h], ns[g][h]);
+                let q = vaddq_f32(q, vdivq_f32(vsubq_f32(goal, q), vaddq_f32(vcvtq_f32_u32(n), vdupq_n_f32(1.6))));
+                let n = vminq_u32(vaddq_u32(n, vdupq_n_u32(1)), vdupq_n_u32(self.limit));
+                scatter(&at[g], h * 4, vorrq_u32(vshlq_n_u32::<10>(vcvtq_u32_f32(vmulq_n_f32(q, 4194304.0))), n));
+            } }
+            bit
+        }
     }
     #[allow(clippy::too_many_arguments)]
     fn plain<C: Coder>(&mut self, c: &mut C, t: &Tables, set: usize, set2: usize, p: &Lines<G>, node: usize, bit: bool) -> bool {
@@ -141,9 +187,9 @@ fn both_ways_are_the_same() {
             let h: [[u32; 8]; 2] = std::array::from_fn(|g| std::array::from_fn(|j| (r >> 20) % (j as u32 * 7 + 2) + g as u32 * 99));
             let p = n.place(h);
             let bit = (r >> 20) % 7 < 3 || k % 5 == 0;
-            if quick { n.bit::<_, true>(&mut c, &t, k % 3, k % 5, &p, k & 15, bit) } else { n.bit::<_, false>(&mut c, &t, k % 3, k % 5, &p, k & 15, bit) };
+            if quick { n.bit::<_, true>(&mut c, &t, k % 3, k % 5, &p, k & 15, bit) } else { n.plain(&mut c, &t, k % 3, k % 5, &p, k & 15, bit) };
         }
         c.finish()
     };
-    if crate::mix::quick() { assert!(run(true) == run(false)) }
+    if crate::mix::quick() || cfg!(target_arch = "aarch64") { assert!(run(true) == run(false)) }
 }

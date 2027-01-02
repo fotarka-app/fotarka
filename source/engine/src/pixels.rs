@@ -41,7 +41,10 @@ impl Ols {
             // SAFETY: only called when the processor has AVX2; all places are inside the arrays.
             unsafe { self.learn_avx(x, &v, y * weight) };
         }
-        if !AVX || cfg!(not(target_arch = "x86_64")) {
+        #[cfg(target_arch = "aarch64")]
+        // SAFETY: every ARM processor with 64 bits has these instructions; all places are inside the arrays.
+        unsafe { self.learn_arm(x, &v, y * weight) };
+        if !AVX && cfg!(not(target_arch = "aarch64")) {
             // Only half of the symmetric matrix is needed: a[j][i] with i >= j, in blocks of 8.
             for j in 0..N {
                 for i in j & !7..N {
@@ -94,6 +97,42 @@ impl Ols {
         _mm256_storeu_ps(c.as_mut_ptr().add(16), c2);
         c
     }
+    #[cfg(target_arch = "aarch64")]
+    #[inline(always)]
+    unsafe fn learn_arm(&mut self, x: &[f32; N], v: &[f32; N], yw: f32) {
+        use std::arch::aarch64::*;
+        unsafe {
+            let d = self.decay;
+            let v: [float32x4_t; N / 4] = std::array::from_fn(|b| vld1q_f32(v.as_ptr().add(b * 4)));
+            for j in 0..N {
+                let (p, c) = (self.a[j].as_mut_ptr(), x[j]);
+                for b in j / 4..N / 4 {
+                    let p = p.add(b * 4);
+                    vst1q_f32(p, vaddq_f32(vmulq_n_f32(vld1q_f32(p), d), vmulq_n_f32(v[b], c)));
+                }
+            }
+            for b in 0..N / 4 {
+                let p = self.b.as_mut_ptr().add(b * 4);
+                vst1q_f32(p, vaddq_f32(vmulq_n_f32(vld1q_f32(p), d), vmulq_n_f32(vld1q_f32(x.as_ptr().add(b * 4)), yw)));
+            }
+        }
+    }
+    /// As `column_avx`, for a column in the block B of four.
+    #[cfg(target_arch = "aarch64")]
+    #[inline(always)]
+    unsafe fn column_arm<const B: usize>(&self, l: &[[f32; N]; N], j: usize) -> [f32; N] {
+        use std::arch::aarch64::*;
+        unsafe {
+            let mut c: [float32x4_t; N / 4] = std::array::from_fn(|b| vld1q_f32(self.a[j].as_ptr().add(b * 4)));
+            for k in 0..j {
+                let (p, f) = (l[k].as_ptr(), l[k][j]);
+                for b in B..N / 4 { c[b] = vsubq_f32(c[b], vmulq_n_f32(vld1q_f32(p.add(b * 4)), f)) }
+            }
+            let mut o = [0f32; N];
+            for b in 0..N / 4 { vst1q_f32(o.as_mut_ptr().add(b * 4), c[b]) }
+            o
+        }
+    }
     /// The best weights (Cholesky). Every number is calculated in the same order as in the first version of the format,
     /// so that the results are the same to the last bit; the order of the loops only suits the processor better.
     #[inline(always)]
@@ -109,7 +148,15 @@ impl Ols {
             let mut c = self.a[j];
             #[cfg(target_arch = "x86_64")]
             if AVX { c = unsafe { self.column_avx(&l, j) } }
-            if !AVX || cfg!(not(target_arch = "x86_64")) {
+            #[cfg(target_arch = "aarch64")]
+            // SAFETY: as in `update`.
+            unsafe {
+                c = match j / 4 {
+                    0 => self.column_arm::<0>(&l, j), 1 => self.column_arm::<1>(&l, j), 2 => self.column_arm::<2>(&l, j),
+                    3 => self.column_arm::<3>(&l, j), 4 => self.column_arm::<4>(&l, j), _ => self.column_arm::<5>(&l, j),
+                }
+            }
+            if !AVX && cfg!(not(target_arch = "aarch64")) {
                 for k in 0..j {
                     for i in j..N {
                         c[i] -= l[k][i] * l[k][j];

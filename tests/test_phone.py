@@ -178,8 +178,20 @@ check("and none of them stays behind", wait(lambda: len(s.links) == 1, 5), len(s
 threading.excepthook = threading.__excepthook__
 x = p.begin(b"twice", "t.bin")
 q2 = Phone(s.pair(), device="d7", name="Another one")
-check("the same file can't come twice at the same time", x["ok"] and not q2.begin(b"twice", "t.bin")["ok"])
+y = q2.begin(b"twice", "t.bin")
+check("another device with the same file at the same time needn't send it", x["ok"] and y["ok"] and y["at"] == 5, (x, y))
+y = q2.send(do="end", id=y["id"])
+p.ask(b"twi", do="data", id=x["id"], at=0)
+time.sleep(.2)
+early = not y.empty()
 p.ask(do="drop", id=x["id"])
+check("if the first one gives up it hears that, and sends it itself", not early and not y.get(timeout=5)["ok"])
+x = p.begin(b"both", "b.bin")
+y = q2.begin(b"both", "b.bin")
+y = q2.send(do="end", id=y["id"])
+p.ask(b"both", do="data", id=x["id"], at=0)
+u, v = p.ask(do="end", id=x["id"]), y.get(timeout=5)
+check("otherwise both hear that it is there, once", u["ok"] and not u.get("have") and v["ok"] and v["have"] and sum(k.endswith("b.bin") for k in tree()) == 1, (u, v, list(tree())))
 check("two phones with the same name get a folder each", phone.settings()[1] and Phone(s.pair(), name="Test iPhone", device="d8").hi["ok"] and [q["name"] for q in s.phones if q["id"] == "d8"] == ["Test iPhone 2"], s.phones)
 check("until it is given up", q2.give(b"twice", "t.bin")["ok"])
 q2.sock.sendall(struct.pack(">II", 1 << 30, 5))
@@ -251,6 +263,42 @@ check("but not about a damaged .fka", not p.ask(do="sure", size=len(b), sha=sha(
 check("the statistics count them", len([l for l in read(os.path.join(options.FOLDER, "history.tsv")).decode().splitlines() if "in2" in l]) == 3)
 check("nothing is left to do, and no list of it", not os.path.exists(phone.TODO) and s.packs == 0)
 
+# -- the connection is lost while the computer still checks a file, or before the phone has heard that it is safe
+fka, d = s.fka, picture(17)
+s.fka = lambda *x: (time.sleep(1.5), fka(*x))[1]
+e = packed(d, "L.JPG")
+x = p.begin(d, "L.JPG", e, date=WHEN)
+p.ask(e, do="data", id=x["id"], at=0)
+p.send(do="end", id=x["id"])
+time.sleep(.3)
+p.close()
+p = Phone(link, name="iPad", device="e1", key=p.key)
+x = p.begin(d, "L.JPG", e, date=WHEN)
+t = time.monotonic()
+y = p.ask(do="end", id=x["id"])
+check("the phone comes back during that, and only waits for the answer", x["at"] == len(e) and y["ok"] and not y.get("have") and time.monotonic() - t > .4 and "iPad/L.JPG.fka" in tree("in2"), (x, y))
+p.close()
+p = Phone(link, name="iPad", device="e1", key=p.key)
+x = p.begin(d, "L.JPG", e, date=WHEN)
+check("or afterwards: nothing is sent again", x["at"] == len(e) and p.ask(do="end", id=x["id"])["ok"], x)
+s.fka = fka
+p.close()
+p = Phone(link, name="iPad", device="e1", key=p.key)
+os.unlink(tree("in2")["iPad/L.JPG.fka"])
+x = p.begin(d, "L.JPG", e, date=WHEN)
+check("unless it is gone again", x["ok"] and x["at"] == 0, x)
+p.ask(do="drop", id=x["id"])
+p.give(d, "L.JPG", e, date=WHEN)
+try:
+    p.sock.tls.unwrap()
+except OSError:
+    p.sock.flush()
+wait(lambda: not any(l.phone and l.phone["id"] == "e1" for l in s.links))
+p = Phone(link, name="iPad", device="e1", key=p.key)
+x = p.begin(d, "L.JPG", e, date=WHEN)
+check("a phone that had heard everything sends it again if it wants to", x["ok"] and x["at"] == 0, x)
+p.ask(do="drop", id=x["id"])
+
 # -- closed in the middle, and opened again
 fka = s.fka
 s.fka = lambda *x: (time.sleep(1), fka(*x))[1]
@@ -272,6 +320,24 @@ p = Phone(s2.pair(), name="iPad", device="e1", key=p.key)
 check("photos in other folders count too", p.hi["ok"] and p.ask(do="have", files=[dict(size=len(x), sha=sha(x)) for x in (e1, e2, d, b"no")])["have"] == [True, True, True, False])
 
 # -- many at the same time
+left, who = [], dict(id="x", name="P0")
+
+
+def in_and_out(k):
+    for n in range(300):
+        h = sha(b"%d %d" % (k, n))
+        try:
+            c = s2.begin(who, dict(name="x", size=9, bytes=9, sha=h))
+            c.close()
+            os.unlink(c.part)
+            s2.leave(c.part)
+        except OSError as e:
+            left.append(e)
+
+
+ts = [threading.Thread(target=in_and_out, args=(k,)) for k in range(4)]
+[x.start() for x in ts], [x.join() for x in ts]
+check("a file can start at the moment when another one ends", not left, (len(left), left[:2]))
 ps = [Phone(s2.pair(), name=f"P{k}", device=f"m{k}") for k in range(4)]
 lot = [[picture(100 + 10 * k + n, side=300) for n in range(6)] for k in range(4)]
 bad_ones = []

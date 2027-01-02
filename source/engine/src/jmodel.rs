@@ -40,6 +40,8 @@ impl Net {
         #[cfg(target_arch = "x86_64")]
         // SAFETY: only a hint for the processor, and the places are inside.
         for k in p { unsafe { std::arch::x86_64::_mm_prefetch::<3>(self.slots.as_ptr().add(k as usize).cast()) } }
+        #[cfg(target_arch = "aarch64")]
+        for k in p { crate::mix::soon(self.slots.as_ptr().wrapping_add(k as usize)) }
         p
     }
     #[inline(always)]

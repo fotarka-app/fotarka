@@ -556,7 +556,20 @@ impl Model {
                 _mm256_storeu_si256(sum.as_mut_ptr().cast(), s);
             }
         }
-        if !AVX {
+        #[cfg(target_arch = "aarch64")]
+        // SAFETY: every ARM processor with 64 bits has these instructions; every place is 32 bytes.
+        unsafe {
+            use std::arch::aarch64::*;
+            for h in 0..2 {
+                let mut s = vreinterpretq_s16_u16(vld1q_u16(LEAST.as_ptr().add(h * 8)));
+                for k in 0..WAYS { // 2 * u * part >> 16; for a `part` of 32768 and more, which is negative here, 2 * u is missing
+                    let u = vld1q_s16(d[k].upto.as_ptr().cast::<i16>().add(h * 8));
+                    s = vmlaq_s16(vaddq_s16(s, vqdmulhq_n_s16(u, part[k] as i16)), u, vdupq_n_s16((part[k] >> 15 << 1) as i16));
+                }
+                vst1q_u16(sum.as_mut_ptr().add(h * 8), vreinterpretq_u16_s16(s));
+            }
+        }
+        if !AVX && cfg!(not(target_arch = "aarch64")) {
             sum = LEAST;
             for k in 0..WAYS { for i in 0..16 { sum[i] += ((d[k].upto[i] as i32 * 2 * part[k]) >> 16) as u16 } }
         }
@@ -587,6 +600,17 @@ impl Model {
                 }
                 continue;
             }
+            #[cfg(target_arch = "aarch64")]
+            // SAFETY: as above.
+            unsafe {
+                use std::arch::aarch64::*;
+                for h in 0..2 {
+                    let at = d[k].upto.as_mut_ptr().cast::<i16>().add(h * 8);
+                    let u = vld1q_s16(at);
+                    vst1q_s16(at, vaddq_s16(u, vqrdmulhq_n_s16(vsubq_s16(vld1q_s16(goal.as_ptr().cast::<i16>().add(h * 8)), u), s as i16)));
+                }
+            }
+            #[cfg(not(target_arch = "aarch64"))]
             for i in 0..16 { d[k].upto[i] += (((((goal[i] as i32 - d[k].upto[i] as i32) * s) >> 14) + 1) >> 1) as i16 }
         }
         if n == 0 { return 0 }

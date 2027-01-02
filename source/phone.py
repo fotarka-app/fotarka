@@ -266,7 +266,7 @@ class Server:
         self.exe, self.values, self.phones, self.tell, self.lock = exe, values or v, p if phones is None else phones, tell, threading.RLock()
         self.context, self.print = identity()
         self.code, self.until, self.wrong = "", 0, 0
-        self.links, self.open, self.coming, self.taken, self.stems, self.busy = set(), True, {}, set(), {}, set()
+        self.links, self.open, self.coming, self.taken, self.stems, self.busy, self.told = set(), True, {}, set(), {}, {}, collections.OrderedDict()
         self.index = Index(lambda n: tell("looking", n))
         self.work, self.packing, self.halt = queue.Queue(), queue.Queue(), threading.Event()
         self.procs, self.packs, self.turn = set(), 0, threading.Lock()  # turn: one check at a time uses all threads
@@ -411,16 +411,21 @@ class Server:
     def worker(self):
         while job := self.work.get():
             link, n, do = job
-            try:
-                out = do()
-            except Refused as e:
-                out = dict(ok=False, why=str(e))
-            except OSError as e:
-                out = dict(ok=False, why=f"The computer can't save it: {e.strerror or e}", stop=getattr(e, "errno", 0) == 28)
-            except Exception as e:
-                self.tell("problem", f"{type(e).__name__}: {e}")
-                out = dict(ok=False, why="The computer had an unexpected problem with this file.")
-            link.answer(n, out)
+            link.answer(n, self.said(do))
+
+    def said(self, do):
+        """What the phone hears about this."""
+        try:
+            return do()
+        except Again as e:
+            return dict(ok=False, why=str(e), again=True)
+        except Refused as e:
+            return dict(ok=False, why=str(e))
+        except OSError as e:
+            return dict(ok=False, why=f"The computer can't save it: {e.strerror or e}", stop=getattr(e, "errno", 0) == 28)
+        except Exception as e:
+            self.tell("problem", f"{type(e).__name__}: {e}")
+            return dict(ok=False, why="The computer had an unexpected problem with this file.")
 
     def fka(self, *args):
         """Runs the engine, and gives its lines. Closing its input stops it."""
@@ -483,7 +488,7 @@ class Server:
             self.taken.discard(system.loose(path))
 
     # -- a file
-    def begin(self, phone, m, over=lambda: False):
+    def begin(self, phone, m, over=lambda: False, link=None):
         """What the phone wants to send: {name, group, date, size, sha: of the original, packed, bytes, sum: of what is sent}."""
         sha, total, size, packed = str(m.get("sha", "")), m.get("bytes"), m.get("size"), bool(m.get("packed"))
         whole = str(m.get("sum", "")) if packed else sha
@@ -492,19 +497,27 @@ class Server:
         if not self.there():
             raise Refused("The folder for received files can't be reached on the computer.")
         place = os.path.join(self.folder, COMING)
-        os.makedirs(long(place), exist_ok=True)
         part = os.path.join(place, whole + (".fka" if packed else ".part"))
+        with self.lock:
+            job = self.told.get(part)
+        if job and job.phone == phone["id"] and job.link is not link and not job.link.sock.clean and self.index.find(size, sha):
+            return Waiting(m, job)  # everything had come, but the connection was lost before the phone heard of it
+        mine = False
         for _ in range(100):  # an old connection of this phone may just be ending
             with self.lock:
-                if mine := part not in self.busy:
-                    self.busy.add(part)
+                job = self.busy.get(part)
+                if mine := not job:
+                    self.busy[part] = Job(phone["id"], link)
                     break
+                if job.ending or job.phone != phone["id"]:
+                    return Waiting(m, job)
             if over():
                 break
             time.sleep(.05)
         if not mine:
             raise Refused("This file is being received already.")
         try:
+            os.makedirs(long(place), exist_ok=True)  # after this file counts as busy: `leave` keeps the folder then
             c = Coming(phone, dict(m, sha=sha, size=size, bytes=total, packed=packed, sum=whole), part, self.halt)
             if shutil.disk_usage(long(place)).free < total - c.at + (size if packed and self.values["keep"] == "plain" else 0) + (200 << 20):
                 c.close()
@@ -514,34 +527,50 @@ class Server:
             self.leave(part)
             raise
 
-    def leave(self, part):
+    def leave(self, part, out=None):
+        """This file isn't coming any more: it is complete, or its phone is gone. `out`: how it ended."""
+        if part is None:  # (see Waiting)
+            return
         with self.lock:
-            self.busy.discard(part)
-        with contextlib.suppress(OSError):
-            os.rmdir(long(os.path.dirname(part)))  # only if it is empty
+            if job := self.busy.pop(part, None):
+                job.out = out or dict(ok=False, why="Another device has stopped sending this file.")
+                if job.out["ok"] and job.link:
+                    self.told[part] = job
+                    while len(self.told) > 200:
+                        self.told.popitem(False)
+                job.done.set()
+            if not self.busy:
+                with contextlib.suppress(OSError):
+                    os.rmdir(long(os.path.dirname(part)))  # only if it is empty
 
     def finish(self, c):
-        """Everything of a file has arrived. Checks it, and gives it its name. Only then the phone hears that it is safe."""
-        m, done = c.m, None
+        """Everything of a file has arrived."""
+        out = None
         try:
-            if c.finish() != m["sum"]:
-                options.gone(long(c.part))
-                raise Refused("What arrived is not what the phone sent. It has to be sent again.")
-            to, there = self.name(c.phone, m)
-            if there:
-                options.gone(long(c.part))
-                self.tell("file", c.phone["name"], there, m["size"], m["bytes"], "have")
-                return dict(ok=True, have=True, name=os.path.basename(there))
-            try:
-                os.makedirs(long(os.path.dirname(to)), exist_ok=True)
-                done = self.store_packed(c, to) if m["packed"] else self.store_plain(c, to)
-            finally:
-                self.free(to)
-            self.tell("file", c.phone["name"], done, m["size"], m["bytes"], "new")
-            return dict(ok=True, name=os.path.basename(done))
+            out = self.said(lambda: self.store(c))
         finally:
             c.close()
-            self.leave(c.part)
+            self.leave(c.part, out)
+        return out
+
+    def store(self, c):
+        """Checks it, and gives it its name. Only then the phone hears that it is safe."""
+        m, done = c.m, None
+        if c.finish() != m["sum"]:
+            options.gone(long(c.part))
+            raise Refused("What arrived is not what the phone sent. It has to be sent again.")
+        to, there = self.name(c.phone, m)
+        if there:
+            options.gone(long(c.part))
+            self.tell("file", c.phone["name"], there, m["size"], m["bytes"], "have")
+            return dict(ok=True, have=True, name=os.path.basename(there))
+        try:
+            os.makedirs(long(os.path.dirname(to)), exist_ok=True)
+            done = self.store_packed(c, to) if m["packed"] else self.store_plain(c, to)
+        finally:
+            self.free(to)
+        self.tell("file", c.phone["name"], done, m["size"], m["bytes"], "new")
+        return dict(ok=True, name=os.path.basename(done))
 
     def dated(self, path, m):
         with contextlib.suppress(OSError, ValueError, TypeError, OverflowError):
@@ -687,6 +716,26 @@ class Again(Refused):
     """What the phone packed is no good. The original has to come."""
 
 
+class Job:
+    """What is known of a file that is arriving, for others who want to send the same one."""
+    def __init__(self, phone, link):
+        self.phone, self.link, self.ending, self.done, self.out = phone, link, False, threading.Event(), None
+
+
+class Waiting:
+    """A file that needn't be sent, because it is arriving already: from another device, or it was complete when the connection was lost."""
+    part = None
+
+    def __init__(self, m, job):
+        self.m, self.job, self.at = m, job, m["bytes"]
+
+    def add(self, at, data):
+        raise Refused("This part doesn't fit.")
+
+    def close(self):
+        pass
+
+
 class Coming:
     """A file that is arriving. What came before the connection was lost is read again, and it goes on from there."""
     def __init__(self, phone, m, part, halt):
@@ -787,6 +836,7 @@ class Secure:
     def __init__(self, raw, context, server):
         self.raw, self.came, self.goes, self.turn, self.sending = raw, ssl.MemoryBIO(), ssl.MemoryBIO(), threading.Lock(), threading.Lock()
         self.tls, self.over = context.wrap_bio(self.came, self.goes, server_side=server), False
+        self.clean = False  # did the other side end it properly?
         while True:
             try:
                 self.tls.do_handshake()
@@ -818,12 +868,15 @@ class Secure:
         while True:
             try:
                 with self.turn:
-                    return self.tls.read(len(room), room)
+                    n = self.tls.read(len(room), room)
+                    self.clean = not n
+                    return n
             except ssl.SSLWantReadError:
                 if self.goes.pending:
                     self.flush()
                 self.more()
             except ssl.SSLZeroReturnError:
+                self.clean = True
                 return 0
 
     def sendall(self, b):
@@ -943,14 +996,19 @@ class Link:
                 s.tell("bytes", len(data))
                 self.answer(n, dict(ok=True, at=c.at))
             elif what == "begin":
-                c = s.begin(self.phone, m, lambda: self.sock.over)
+                c = s.begin(self.phone, m, lambda: self.sock.over, self)
                 self.count += 1
                 self.files[self.count] = c
                 s.tell("coming", self.phone["name"], str(m["name"]), c.m["size"])
                 self.answer(n, dict(ok=True, id=self.count, at=c.at))
             elif what == "end":
                 c = self.files.pop(m["id"])
-                later(lambda: self.finish(c))
+                if isinstance(c, Waiting):
+                    threading.Thread(target=self.wait, args=(n, c.job), daemon=True).start()
+                else:
+                    with s.lock:
+                        s.busy[c.part].ending = True
+                    later(lambda: s.finish(c))
             elif what == "drop":  # the phone gives it up; what has come stays for the next time
                 if c := self.files.pop(m.get("id"), None):
                     c.close()
@@ -971,11 +1029,11 @@ class Link:
         except OSError as e:
             self.answer(n, dict(ok=False, why=f"The computer can't save it: {e.strerror or e}", stop=e.errno == 28))
 
-    def finish(self, c):
-        try:
-            return self.server.finish(c)
-        except Again as e:
-            return dict(ok=False, why=str(e), again=True)
+    def wait(self, n, job):
+        while not job.done.wait(.5):
+            if self.sock.over or self.server.halt.is_set():
+                return
+        self.answer(n, dict(job.out, have=True) if job.out["ok"] and (job.link is self or job.phone != self.phone["id"]) else job.out)
 
     def have(self, wanted):
         s = self.server
