@@ -211,7 +211,7 @@ def many(k):
 
 ts = [threading.Thread(target=many, args=(k,)) for k in range(4)]
 [x.start() for x in ts], [x.join() for x in ts]
-quiet(s)
+check("all of them are packed after a while", wait(lambda: not s.packs and not s.busy, 300), s.packs)
 have = {original(p) for p in tree("in").values() if p.endswith(".fka")} | {(os.path.getsize(p), sha(read(p))) for p in tree("in").values() if not p.endswith(".fka")}
 check("four cameras at the same time", not wrong and all((len(b), sha(b)) in have for b in (jpeg(400 + 10 * k + n) for k in range(4) for n in range(5))), wrong)
 check("and the large photo", (len(large), sha(large)) in have)

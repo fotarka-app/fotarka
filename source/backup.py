@@ -205,15 +205,17 @@ def unbuffered(path):
 
 def make(top, folder):
     """Makes a folder in another one. That one isn't made: if it isn't there, its drive or server is away, and the files would go to a wrong place."""
-    if not os.path.isdir(long(top)):
+    at, folder = long(top), long(folder)  # both the same way, also where a name ends with a space
+    if not os.path.isdir(at):
         raise FileNotFoundError(2, f"{top} can't be reached")
-    at = top
-    for part in filter(None, folder[len(top):].split(os.sep)):
+    if not system.same(os.path.join(folder, "")).startswith(system.same(os.path.join(at, ""))):
+        raise ValueError(folder)
+    for part in filter(None, folder[len(at):].split(os.sep)):
         at = os.path.join(at, part)
         try:
-            os.mkdir(long(at))
+            os.mkdir(at)
         except FileExistsError:
-            if not os.path.isdir(long(at)):
+            if not os.path.isdir(at):
                 raise
 
 
