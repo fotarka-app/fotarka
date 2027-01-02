@@ -1289,7 +1289,7 @@ class App:
                 elif self.mode != "check" and self.mode != "repair":
                     self.results[row] = (b, -1)
                 if self.mode == "compare":
-                    self.matches.append((e[1], a, b, self.states.get(e[1]), look))
+                    self.matches.append((e[1], a, b, self.states.get(e[1]), look, e[5], tools.states(e[5:6]).get(e[5])))
                 self.tree.item(row, values=(size(a), size(b) if self.mode not in ("check", "repair") else "", f"{100 * b / a:.1f}%" if self.mode in ("pack", "compare") else "",
                                             f"{word} ({e[4]} s)" + (f", but {look}" if look else "")), tags=("warn" if look else "good",))
             elif e[0] == "skip":

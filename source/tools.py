@@ -172,7 +172,7 @@ class Window(tk.Toplevel):
 
 
 def free_space(app, found, failed, kept=0, away=0):
-    """`found`: (path, bytes, packed bytes, state before the test, what looks damaged) of originals that were just compared with what is packed.
+    """`found`: (path, bytes, packed bytes, state before the test, what looks damaged, packed file, its state after the test) of originals that were just compared with what is packed.
     `away`: how many weren't compared, because their drive has no Recycle Bin."""
     here = [f for f in found if has_bin(f[0])]
     away += len(found) - len(here)
@@ -191,8 +191,16 @@ def free_space(app, found, failed, kept=0, away=0):
                                + (f"\n\n{away} file(s) on drives without a {system.BIN} stay too." if away else "")
                                + "\n\nLightroom shows photos as missing when their originals are gone. For photos that are in a catalog, use the Lightroom plug-in instead (Tools).", default="no", icon="warning"):
         return []
-    now = states(f[0] for f in here)
-    return recycle([f[0] for f in here if now.get(f[0]) == f[3]], int(app.root.wm_frame(), 16))
+    gone, changed = [], 0
+    for k in range(0, len(here), 200):  # Windows can take long for each, so everything is looked at again right before
+        part = here[k:k + 200]
+        now = states(p for f in part for p in (f[0], f[5]))
+        good = [f[0] for f in part if f[3] and f[6] and now.get(f[0]) == f[3] and now.get(f[5]) == f[6]]  # the test may have been hours ago, and a server can be off by now
+        changed += len(part) - len(good)
+        gone += recycle(good, int(app.root.wm_frame(), 16)) if good else []
+    if changed:
+        messagebox.showinfo("Free up space", f"{changed} original(s) stay: the photo or its .fka file was changed after the test, or the .fka file can't be reached anymore. To remove them, use Free up space again.")
+    return gone
 
 
 # -- cache
