@@ -129,6 +129,16 @@ x = held.begin(big, "big.bin", date=WHEN)
 held.send(big[x["at"]:x["at"] + 1000], do="data", id=x["id"], at=x["at"])
 p = Phone(link, key=p.key)
 check("a phone that comes back takes the place of its old connection", wait(lambda: held.waiting is None, 10))
+slow = 0
+for _ in range(20):  # again and again, in the middle of a file
+    x = p.begin(big, "big.bin", date=WHEN)
+    p.send(big[x["at"]:x["at"] + 1000], do="data", id=x["id"], at=x["at"]) if x["ok"] else None
+    t = time.monotonic()
+    p = Phone(link, key=p.key)
+    x = p.begin(big, "big.bin", date=WHEN)
+    p.ask(do="drop", id=x.get("id"))
+    slow = max(slow, time.monotonic() - t if x["ok"] else 99)
+check("also twenty times in a row, without waiting", slow < 4, slow)
 r = p.give(big, "big.bin", date=WHEN)
 check("it goes on where it stopped", r["ok"] and 1 << 20 <= r["began"] <= 4 << 20 and read(tree()["Test iPhone/2026-07/big.bin"]) == big, r)
 p.give(big + b"1", "big2.bin", stop=2 << 20, date=WHEN)
@@ -164,6 +174,7 @@ for _ in range(25):
     q.close()
 p = Phone(link, key=p.key)
 check("five hundred odd messages only end their own connection", p.ask(do="state")["ok"] and not unexpected, unexpected[:3])
+check("and none of them stays behind", wait(lambda: len(s.links) == 1, 5), len(s.links))
 threading.excepthook = threading.__excepthook__
 x = p.begin(b"twice", "t.bin")
 q2 = Phone(s.pair(), device="d7", name="Another one")

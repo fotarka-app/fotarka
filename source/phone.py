@@ -5,7 +5,7 @@ the phone only talks to the computer with that certificate, and we only listen t
 
 A message is: the length of its words and of its data (4 bytes each, the first one is the highest), the words as JSON, the data. Every question has a number "n", and the answer
 has the same one: answers come when they are ready, not in order. A file gets its name only when it is complete and was read again from the disk."""
-import base64, collections, contextlib, ctypes, hashlib, hmac, json, os, queue, re, secrets, shutil, socket, ssl, struct, subprocess, tempfile, threading, time, urllib.parse, uuid
+import base64, collections, contextlib, ctypes, hashlib, hmac, json, os, queue, re, secrets, select, shutil, socket, ssl, struct, subprocess, tempfile, threading, time, urllib.parse, uuid
 import options, system
 from backup import digest, long
 from catalogue import original
@@ -483,7 +483,7 @@ class Server:
             self.taken.discard(system.loose(path))
 
     # -- a file
-    def begin(self, phone, m):
+    def begin(self, phone, m, over=lambda: False):
         """What the phone wants to send: {name, group, date, size, sha: of the original, packed, bytes, sum: of what is sent}."""
         sha, total, size, packed = str(m.get("sha", "")), m.get("bytes"), m.get("size"), bool(m.get("packed"))
         whole = str(m.get("sum", "")) if packed else sha
@@ -499,6 +499,8 @@ class Server:
                 if mine := part not in self.busy:
                     self.busy.add(part)
                     break
+            if over():
+                break
             time.sleep(.05)
         if not mine:
             raise Refused("This file is being received already.")
@@ -784,7 +786,7 @@ class Secure:
     The encryption only works in memory here, by one thread at a time, and the bytes go through the plain socket."""
     def __init__(self, raw, context, server):
         self.raw, self.came, self.goes, self.turn, self.sending = raw, ssl.MemoryBIO(), ssl.MemoryBIO(), threading.Lock(), threading.Lock()
-        self.tls = context.wrap_bio(self.came, self.goes, server_side=server)
+        self.tls, self.over = context.wrap_bio(self.came, self.goes, server_side=server), False
         while True:
             try:
                 self.tls.do_handshake()
@@ -801,6 +803,11 @@ class Secure:
                 self.raw.sendall(b)
 
     def more(self):
+        if WINDOWS:  # a connection that is ended by another thread doesn't wake this one there
+            until = time.monotonic() + self.raw.gettimeout()
+            while not select.select([self.raw], [], [], .25)[0]:
+                if self.over or time.monotonic() > until:
+                    raise ConnectionError
         b = self.raw.recv(1 << 18)
         if not b:
             raise ConnectionError
@@ -838,10 +845,11 @@ class Link:
         self.server, self.raw, self.sock, self.phone, self.files, self.count = server, sock, None, None, {}, 0
 
     def end(self):
+        """Also from another thread. It isn't closed here: its own thread could go on waiting then, for the next connection that gets the same number."""
+        if self.sock:
+            self.sock.over = True
         with contextlib.suppress(OSError):
             self.raw.shutdown(socket.SHUT_RDWR)
-        with contextlib.suppress(OSError):
-            self.raw.close()
 
     def exactly(self, n):
         b = bytearray(n)
@@ -901,6 +909,7 @@ class Link:
             pass
         finally:
             self.end()
+            self.raw.close()
             with s.lock:
                 s.links.discard(self)
             if self.phone:
@@ -934,7 +943,7 @@ class Link:
                 s.tell("bytes", len(data))
                 self.answer(n, dict(ok=True, at=c.at))
             elif what == "begin":
-                c = s.begin(self.phone, m)
+                c = s.begin(self.phone, m, lambda: self.sock.over)
                 self.count += 1
                 self.files[self.count] = c
                 s.tell("coming", self.phone["name"], str(m["name"]), c.m["size"])
