@@ -20,11 +20,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with: {python-version: "3.14"}
-      - run: sudo apt-get install -y -q ffmpeg && pip install -q pillow && python tests/between.py make files
-      - uses: actions/upload-artifact@v4
+      - run: sudo apt-get update -q && sudo apt-get install -y -q ffmpeg && pip install -q pillow && python tests/between.py make files
+      - uses: actions/upload-artifact@v7
         with: {name: files, path: files, retention-days: 1, include-hidden-files: true}
 
   build:
@@ -38,8 +38,8 @@ jobs:
     env:
       MACOSX_DEPLOYMENT_TARGET: ${{ matrix.system == 'macos-26-intel' && '10.15' || '11.0' }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with: {python-version: "3.14"}
       - name: Build
         working-directory: source/engine
@@ -48,7 +48,7 @@ jobs:
           cargo build --release --locked --bin fka
           mkdir ../../program && cp target/release/fka* ../../program/ && rm -f ../../program/*.d
           ls -l ../../program
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with: {name: files, path: files}
       - name: Pack
         run: |
@@ -56,9 +56,9 @@ jobs:
           mkdir -p "files/empty folder"
           touch files/nothing
           FOTARKA_EXE=program python tests/between.py pack files "packed/${{ matrix.system }}"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with: {name: "packed-${{ matrix.system }}", path: packed, retention-days: 1}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with: {name: "program-${{ matrix.system }}", path: program, retention-days: 7}
       - name: Test of the parts
         if: success() || failure()
@@ -79,6 +79,17 @@ jobs:
             grep -v "^PASS" $t.txt | tail -40
           done
           exit $bad
+      - name: One program for both kinds of Mac
+        if: (success() || failure()) && matrix.system == 'macos-26'
+        run: |
+          sh build.sh
+          lipo -info dist/*/fka
+          codesign --verify --verbose dist/*/fka
+          otool -L dist/*/fka
+          vtool -show-build dist/*/fka | grep -E "architecture|minos"
+      - uses: actions/upload-artifact@v7
+        if: (success() || failure()) && matrix.system == 'macos-26'
+        with: {name: package-macos, path: dist/*.tar.gz, retention-days: 30}
 
   between:
     needs: build
@@ -90,17 +101,25 @@ jobs:
     runs-on: ${{ matrix.system }}
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with: {python-version: "3.14"}
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with: {name: files, path: files}
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with: {pattern: packed-*, path: packed, merge-multiple: true}
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with: {name: "program-${{ matrix.system }}", path: program}
+      - uses: actions/download-artifact@v8
+        if: runner.os == 'macOS'
+        with: {name: package-macos, path: package}
+      - if: runner.os == 'macOS'
+        run: |
+          tar -xzf package/*.tar.gz -C package
+          cp package/fotarka-*/fka program/fka
+          file program/fka
       - run: |
           pip install -q pillow
-          chmod +x program/fka* 
+          chmod +x program/fka*
           touch files/nothing
           FOTARKA_EXE=program python tests/between.py unpack files packed/*
