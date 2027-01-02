@@ -1,0 +1,57 @@
+# The window on Linux, and the package for Ubuntu and Debian. (systems.yml tests the command line there.)
+name: Linux
+on:
+  push:
+    branches: [macos, linux-try]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  window:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - name: What it needs
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get -qq install -y python3-tk python3-pil python3-pil.imagetk tkdnd xvfb openbox x11-utils libglib2.0-bin desktop-file-utils shared-mime-info ffmpeg > apt.txt 2>&1 || { tail -20 apt.txt; exit 1; }
+      - name: Build
+        run: sh build.sh
+      - uses: actions/upload-artifact@v7
+        with: {name: package-linux, path: "dist/fotarka*.*", retention-days: 30}
+      - name: Install the package as a person would
+        run: |
+          sudo apt-get -qq install -y ./dist/fotarka_*.deb > apt.txt 2>&1 || { tail -20 apt.txt; exit 1; }
+          fka --version || fka | head -3
+          ls /usr/lib/fotarka | head -50
+          desktop-file-validate /usr/share/applications/fotarka.desktop
+      - name: The installed window opens
+        run: |
+          cat > open.sh <<'X'
+          openbox & sleep 1
+          FOTARKA_SETTINGS=$PWD/set fotarka > opened.txt 2>&1 & p=$!
+          for i in $(seq 30); do sleep 1; xwininfo -root -tree | grep -q '"Fotarka' && break; done
+          xwininfo -root -tree | grep '"' | head
+          kill $p; cat opened.txt
+          xwininfo -root -tree | grep -q . && [ $i -lt 30 ]
+          X
+          xvfb-run -a -s "-screen 0 1600x1000x24" bash open.sh
+      - name: Tests of the window
+        if: success() || failure()
+        run: |
+          export FFMPEG=/usr/bin/ffmpeg FOTARKA_EXE=$(dirname $PWD/dist/fotarka-*/fka) GTK_A11Y=none
+          mkdir out
+          one() {
+            case $1 in linux_window|phone|phone_folders|camera) run="tests/test_$1.py";; *) run="tests/on_linux.py test_$1.py";; esac
+            timeout 900 xvfb-run -a -s "-screen 0 1600x1000x24" bash -c "openbox 2>/dev/null & sleep 1; python3 -u $run; exit \$?" > out/$1.txt 2>&1
+            echo "$1: $(tail -1 out/$1.txt | cut -c1-200)"
+          }
+          export -f one
+          echo linux_window phone phone_folders camera receive rough window lists change comfort problems hints join places view_window small survey search second third versions folders contents backup rest corners archive damage formats view film \
+            | tr ' ' '\n' | xargs -P 3 -I{} bash -c 'one {}'
+          for t in out/*.txt; do if grep -q "^FAIL\|^SKIP\|^Traceback" $t; then echo "== $t"; grep -A3 "^FAIL\|^SKIP" $t | cut -c1-500 | head -40; fi; done
+          ! grep -q "^FAIL\|^Traceback" out/*.txt
+      - uses: actions/upload-artifact@v7
+        if: success() || failure()
+        with: {name: results-linux, path: out, retention-days: 7}
