@@ -40,18 +40,18 @@ class Plugin:
                 self.result[e[1]] = e[2].split(", so")[0].rstrip(".") if "not supported" in e[2] else "can't be made smaller" if e[0] == "keep" and "smaller" in e[2] else e[2]
         if self.stopped or not ready:
             return
-        self.step, before, good = "Testing every packed file", tools.states(ready), []
+        self.step, before, good = "Testing every packed file", tools.states(ready), {}
         for e in self.follow("compare", "--bin", files=[(p, p) for p in ready]):
             if e[0] == "ok" and e[1] in self.looks:  # nobody is asked here, so it stays
                 self.result[e[1]] = f"packed, but the original looks damaged ({self.looks[e[1]]}), so it stays. Is there still a good copy on the camera card?"
             elif e[0] == "ok":
-                good.append(e[1])
+                good[e[1]] = e[5], tools.states(e[5:6]).get(e[5])
             else:
                 self.result[e[1]] = e[2]
         if self.stopped:
             return
         self.step = f"Moving the originals to the {system.BIN}"
-        gone = set(tools.recycle([p for p in good if tools.states([p]).get(p) == before.get(p)], window))
+        gone = set(tools.recycle([p for p, (z, s) in good.items() if s and before.get(p) and tools.states([p, z]) == {p: before[p], z: s}], window))  # the first were tested a while ago
         for p in good:
             self.result[p] = "" if p in gone else "packed, but the original is still there"
 

@@ -33,6 +33,21 @@ app.clear()
 w = plugin.Plugin(EXE, "archive", [q("good.png"), q("cut.png")])
 w.archive()
 check("Lightroom: a damaged original stays", moved == [q("good.png")] and "damaged" in w.result[q("cut.png")], (moved, w.result))
+moved.clear()
+w = plugin.Plugin(EXE, "archive", [q("good.png"), q("good.jpg")])
+real = w.follow
+
+
+def away(what, *a, **k):  # the server with the packed files goes off right after the test
+    yield from real(what, *a, **k)
+    if what == "compare":
+        os.rename(q("good.jpg.fka"), q("away.fka"))
+
+
+w.follow = away
+w.archive()
+os.rename(q("away.fka"), q("good.jpg.fka"))
+check("Lightroom: an original whose packed file is gone by then stays", moved == [q("good.png")] and not w.result[q("good.png")] and "still there" in w.result[q("good.jpg")], (moved, w.result))
 
 # -- planned work that is gone
 jobs.SCHEDULE = True  # it is switched off, but must still work when it comes back
