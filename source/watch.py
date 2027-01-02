@@ -2,7 +2,7 @@
 import bisect, math, os, struct, subprocess, tempfile, threading, time, tkinter as tk
 from tkinter import ttk
 from PIL import Image, ImageDraw, ImageTk
-import progress, style
+import progress, style, system
 
 GROUND, PANEL, TEXT, SOFT = "#16181c", "#0e0f12", "#ffffff", "#b4b9c2"
 BYTES, WAVELET = 9, 10
@@ -143,7 +143,7 @@ class Watch(tk.Toplevel):
         self.rec = self.failed = self.mouse = self.sized = None
         self.follow, self.busy, self.playing, self.at, self.last = False, False, True, 0.0, time.time()
         self.large, self.band, self.history, self.places = 0, 0, [], []
-        label = lambda box, t="", s=10, c=SOFT, b="normal", **k: tk.Label(box, text=t, background=GROUND, foreground=c, font=("Segoe UI", s, b), justify="left", anchor="w", **k)
+        label = lambda box, t="", s=10, c=SOFT, b="normal", **k: tk.Label(box, text=t, background=GROUND, foreground=c, font=(style.FONT, s, b), justify="left", anchor="w", **k)
         frame = lambda box, **k: tk.Frame(box, background=GROUND, **k)
         top = frame(self)
         top.pack(fill="x", padx=12, pady=(8, 0))
@@ -177,7 +177,7 @@ class Watch(tk.Toplevel):
         self.near = tk.Canvas(side, width=300, height=126, background=PANEL, highlightthickness=0)
         self.near.pack(pady=(4, 0))
         self.numbers = label(side, c=TEXT)
-        self.numbers.configure(height=5, anchor="nw", font=("Consolas", 11))
+        self.numbers.configure(height=5, anchor="nw", font=(style.MONO, 11))
         self.numbers.pack(fill="x", pady=(6, 2))
         self.about = label(side, s=9, wraplength=296)
         self.about.pack(fill="x", pady=(0, 10))
@@ -187,7 +187,7 @@ class Watch(tk.Toplevel):
         self.meaning.pack(fill="x", pady=(2, 10))
         self.parts_head = label(side, "Size left of each part, in %", 12, TEXT, "bold")
         self.parts = tk.Canvas(side, width=300, height=64, background=PANEL, highlightthickness=0)
-        self.screen = tk.Label(self, background=GROUND, foreground=SOFT, font=("Segoe UI", 12))
+        self.screen = tk.Label(self, background=GROUND, foreground=SOFT, font=(style.FONT, 12))
         progress.turn(self.screen, lambda: not self.rec and self.screen["text"].endswith("..."))
         self.screen.pack(fill="both", expand=True, padx=(12, 10), pady=(4, 8))
         self.screen.bind("<Motion>", lambda e: self.point((e.x, e.y)))
@@ -234,7 +234,7 @@ class Watch(tk.Toplevel):
 
     def record(self, path, out, *more):
         try:
-            r = subprocess.run([self.exe, "watch", path, out, *more], stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", errors="replace", creationflags=subprocess.CREATE_NO_WINDOW)
+            r = subprocess.run([self.exe, "watch", path, out, *more], stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", errors="replace", creationflags=system.HIDE)
             if r.returncode or not os.path.exists(out):
                 raise ValueError(r.stderr.strip() or "This file can't be shown.")
             rec = Recording(out)
@@ -317,7 +317,7 @@ class Watch(tk.Toplevel):
         for k, v in enumerate(self.history):
             h, x = 46 * min(100, v) / 100, 3 + 5 * (k + 60 - len(self.history)) - (0 if len(self.history) > 1 else 0)
             c.create_rectangle(x, 60 - h, x + 4, 60, fill="#5a9be8" if k + 1 < len(self.history) else TEXT, outline="")
-        c.create_text(4, 2, text=f"Now {self.history[-1]:.1f}%, on average {sum(self.history) / len(self.history):.1f}%", fill=SOFT, anchor="nw", font=("Segoe UI", 8))
+        c.create_text(4, 2, text=f"Now {self.history[-1]:.1f}%, on average {sum(self.history) / len(self.history):.1f}%", fill=SOFT, anchor="nw", font=(style.FONT, 8))
 
     # -- keys and the mouse
     def pause(self):
@@ -514,7 +514,7 @@ class Watch(tk.Toplevel):
             elif r > .8:
                 c.create_oval(px - r, py - r, px + r, py + r, fill=colour if weight > 0 else "", outline=colour)
         if far > 9:
-            c.create_text(4, 4, text=f"up to {far} pixels away", fill=SOFT, anchor="nw", font=("Segoe UI", 8))
+            c.create_text(4, 4, text=f"up to {far} pixels away", fill=SOFT, anchor="nw", font=(style.FONT, 8))
         name = COLOURS[(y & 1) * 2 + (x & 1)][1] + " pixel" if bayer else "pixel" if rec.kind == 0 else "number" if rec.kind == WAVELET else "detail" if rec.kind in FILM else "brightness"
         off = real - guess
         lines = [f"{name:<12}{real:9.0f}", f"predicted   {guess:9.1f}", f"error       {off:+9.1f}" + (f" (\u00b1{spread:.1f})" if 0 < spread < 100 else f" (\u00b1{spread:.0f})" if spread else "")]
@@ -526,8 +526,8 @@ class Watch(tk.Toplevel):
         for (up, right), v in list(zip(places, values)) + [((0, 0), real)]:
             px, py, here = 280 + right * z, 88 - up * 48, not right
             c.create_rectangle(px - 14, py - 14, px + 14, py + 14, fill="#1d2026", outline=("#ffd166" if up else TEXT) if here else "#30343c", width=2 if here else 1)
-            c.create_text(px, py, text=f"{int(v):02X}", fill="#ffd166" if up and here else TEXT, font=("Consolas", 10))
+            c.create_text(px, py, text=f"{int(v):02X}", fill="#ffd166" if up and here else TEXT, font=(style.MONO, 10))
         if self.rec.method != "bits":
-            c.create_text(4, 10, text="where it appeared before" if len(places) > 8 else "these bytes are new", fill=SOFT, anchor="w", font=("Segoe UI", 8))
+            c.create_text(4, 10, text="where it appeared before" if len(places) > 8 else "these bytes are new", fill=SOFT, anchor="w", font=(style.FONT, 8))
         name = lambda v: f"{int(v):02X}" + (f"  '{chr(int(v))}'" if 32 <= v < 127 else "")
         self.numbers.configure(text="\n".join((f"byte        {name(real)}", f"predicted   {name(guess)}", "as expected" if guess == real else "a surprise", f"stored in   {bits:.1f} bits")))

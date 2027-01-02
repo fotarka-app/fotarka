@@ -2,13 +2,17 @@
 import ctypes, glob, json, os, queue, re, subprocess, sys, tempfile, threading, time, tkinter as tk, traceback
 from tkinter import filedialog, messagebox, ttk
 from PIL import Image, ImageTk
-import access, backup, dnd, first, folders, jobs, options, pictures, plugin, progress, search, sizes, small, style, survey, tools, versions, watch
+import access, backup, first, folders, jobs, options, pictures, plugin, progress, search, sizes, small, style, survey, system, tools, versions, watch
+from system import HIDE, WINDOWS
+if WINDOWS:
+    import dnd
+else:
+    import linux, linux_dnd as dnd
 
 HERE = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
-EXE = os.path.join(HERE, "fka.exe")
+EXE = os.path.join(HERE, system.FKA)
 DRAGGER = os.path.join(HERE, "fotarka-drag.exe")
 OPENER = os.path.join(HERE, "fotarka-open.exe")
-HIDE = subprocess.CREATE_NO_WINDOW
 TITLE = "Fotarka 1.18.0"
 PHOTOS = (*options.RAWS, *options.KINDS["take_jpeg"], *options.KINDS["take_other"])
 VIDEOS = options.KINDS["take_video"]
@@ -58,6 +62,8 @@ def preview(path):
 
 def tools_alive(pid):
     """Is this one of our windows that is still open?"""
+    if not WINDOWS:
+        return linux.alive(pid)
     import ctypes
     k = ctypes.windll.kernel32
     k.OpenProcess.restype = ctypes.c_void_p
@@ -91,10 +97,15 @@ def look_at(folder, write=False):
     try:
         if os.path.isdir(folder):
             if write:  # Windows removes this empty file when it is closed
-                os.close(os.open(backup.long(os.path.join(folder, f"fotarka {os.getpid()}.tmp")), os.O_CREAT | os.O_EXCL | os.O_RDWR | os.O_TEMPORARY))
+                name = backup.long(os.path.join(folder, f"fotarka {os.getpid()}.tmp"))
+                os.close(os.open(name, os.O_CREAT | os.O_EXCL | os.O_RDWR | getattr(os, "O_TEMPORARY", 0)))
+                if not WINDOWS:
+                    os.unlink(name)
             return "there"
         if os.path.exists(folder):
             return "This is a file, not a folder."
+        if not WINDOWS and not system.connected(system.drive(folder)):
+            return "away"
         while (up := os.path.dirname(folder)) != folder:
             folder = up
             if os.path.isdir(folder):
@@ -105,7 +116,7 @@ def look_at(folder, write=False):
 
 
 def inside(path, folder):
-    return os.path.normcase(os.path.abspath(path)).startswith(os.path.normcase(folder).rstrip("\\") + "\\")
+    return os.path.normcase(os.path.abspath(path)).startswith(os.path.normcase(folder).rstrip(os.sep) + os.sep)
 
 
 class App:
@@ -127,7 +138,7 @@ class App:
         root.report_callback_exception = self.trouble_here
         self.telling = self.finding = self.only_now = self.placing = False  # finding: is the folder there? only_now: "Save in" was emptied for this time
         root.title(TITLE)
-        root.iconbitmap(default=os.path.join(HERE, "app.ico"))
+        system.icon(root, HERE)
         root.protocol("WM_DELETE_WINDOW", self.close)
         self.names, self.later, self.made, self.results, self.sorting, self.before_adding, self.work = {}, [], {}, {}, None, "", None  # added during work; photo -> its .fka; row -> (after, share); (column, falling)
         style.apply(root, self.set["theme"])
@@ -146,7 +157,7 @@ class App:
         self.pause_button.pack(side="right", padx=(0, 6))
         more = ttk.Menubutton(bar, text="Tools")
         menu = tk.Menu(more, tearoff=False)
-        for item in (("Archive a whole folder...", self.archive), ("Put selected files in one archive...", self.join), ("Put selected files in an existing archive...", self.join_known), ("Open an archive of a folder...", self.open_archive), None,
+        menus = (("Archive a whole folder...", self.archive), ("Put selected files in one archive...", self.join), ("Put selected files in an existing archive...", self.join_known), ("Open an archive of a folder...", self.open_archive), None,
                              ("Search all archives...", lambda: search.Search(root, EXE, self.set)), ("Known archives...", lambda: search.Known(root, EXE, self.set)), ("Find files that are already archived...", lambda: search.Twice(root, EXE, self.set)), None,
                              ("Free up space: remove packed originals...", lambda: self.begin("compare")), ("Backup to a server or drive...", lambda: backup.Backups(root, EXE)), ("Cache manager...", lambda: tools.Cache(root, EXE)), None,
                              ("What isn't packed yet...", self.overview),
@@ -154,7 +165,8 @@ class App:
                              ("Repair damaged .fka files", lambda: self.begin("repair")), ("Add repair data to older files", lambda: self.begin("protect")), ("Rename .arwz files to .fka...", self.rename), None,
                              ("Schedule and watched folders..." if jobs.SCHEDULE else "Saved tasks...", lambda: tools.Schedule(root, self.set)), ("Lightroom plug-in...", lambda: tools.Lightroom(root, HERE, jobs.command()[0])), None,
                              ("First setup...", self.first_setup), ("Tip: the right-click menu...", lambda: first.Tip(root, HERE)), ("Versions and Windows...", lambda: versions.Versions(root, HERE, self.set, self.options_changed)),
-                             ("Look for a new version...", self.new_version)):
+                             ("Look for a new version...", self.new_version))
+        for item in menus if WINDOWS else [m for m in menus if m is None or not m[0].startswith(("Lightroom", "Tip", "Versions"))]:
             menu.add_separator() if item is None else menu.add_command(label=item[0], command=item[1])
         more.configure(menu=menu)
         more.pack(side="left", padx=(8, 0))
@@ -204,10 +216,11 @@ class App:
         scroll.pack(side="right", fill="y")
         self.tree.pack(fill="both", expand=True)
         self.tree.access_name = "Files"
-        self.empty = ttk.Label(self.tree, text=EMPTY, style="Empty.TLabel", justify="center")
+        text = EMPTY if WINDOWS or dnd.there(root) else EMPTY.replace("Drop photos, videos or folders here,\nor use", "Add photos, videos or folders\nwith")
+        self.empty = ttk.Label(self.tree, text=text, style="Empty.TLabel", justify="center")
         self.colours()
         self.tree.bind("<Button-3>", self.menu_at)
-        for key in ("<App>", "<Shift-F10>"):
+        for key in ("<App>" if WINDOWS else "<Menu>", "<Shift-F10>"):
             self.tree.bind(key, self.menu_at)
         self.tree.bind("<ButtonPress-1>", self.pressed)
         self.tree.bind("<B1-Motion>", self.moved)
@@ -289,18 +302,18 @@ class App:
         if m:
             a, b, x, y = map(int, m.groups()[:4])
             if style.screen(x + a // 2, y + 10, False):  # the title bar can be reached
-                self.root.geometry(f"{max(a, wide - 20)}x{max(b, 400)}+{x}+{y}")
+                style.put(self.root, x, y, f"{max(a, wide - 20)}x{max(b, 400)}")
                 if m[5] and self.hidden:
                     self.zoom = True
                 elif m[5]:
-                    self.root.state("zoomed")
+                    system.zoom(self.root)
 
     def show(self):
         """The large window instead of the small one. The work goes on."""
         self.hidden = False
         self.root.deiconify()
         if self.zoom:
-            self.root.state("zoomed")
+            system.zoom(self.root)
         if self.small:
             self.small.destroy()
             self.small = None
@@ -314,7 +327,7 @@ class App:
             self.keep()
         try:
             now = options.load(OPENER)  # another window may have changed something
-            zoomed = self.root.state() == "zoomed"
+            zoomed = system.zoomed(self.root)
             old = self.set["window"].removesuffix(" zoomed")
             now["window"] = (old or "1000x580+60+60") + " zoomed" if zoomed else self.root.geometry()
             if self.root.state() in ("zoomed", "normal"):
@@ -515,7 +528,7 @@ class App:
             m.add_command(label="Put in one archive..." + (f" ({n})" if n > 1 else ""), command=self.join, state="normal" if free else "disabled")
             m.add_command(label="Add to an archive..." + (f" ({n})" if n > 1 else ""), command=self.join_known, state="normal" if free else "disabled")
         m.add_separator()
-        m.add_command(label="Show in Explorer", command=lambda: subprocess.Popen(f'explorer.exe /select,"{path}"'))
+        m.add_command(label="Show in Explorer" if WINDOWS else "Show in folder", command=lambda: system.show_file(path))
         m.add_command(label="Copy the path", command=lambda: (self.root.clipboard_clear(), self.root.clipboard_append("\n".join(p for p, i in self.items.items() if i[0] in self.tree.selection()))))
         m.add_separator()
         m.add_command(label="Remove from the list", accelerator="Del", command=lambda: self.remove(None), state="normal" if free else "disabled")
@@ -623,14 +636,14 @@ class App:
     def new_version(self):
         """Fotarka never goes online by itself. The browser shows the page."""
         if messagebox.askyesno(TITLE, f"You have {TITLE}.\n\nOpen the download page in your browser to see if there is a newer version? Fotarka itself never goes online.\n\n{DOWNLOADS}"):
-            os.startfile(DOWNLOADS)
+            system.open_file(DOWNLOADS)
 
     def add_files(self, packed=False):
         kinds = FILTERS[::-1] if packed else FILTERS  # Windows begins with the first one
         self.add_from(filedialog.askopenfilenames(title="Add packed files" if packed else "Add photos and videos", initialdir=self.last_folder(), filetypes=[(name, " ".join("*" + e for e in ends)) for name, ends in kinds]))
 
     def add_folder(self):
-        if d := filedialog.askdirectory(title="Add a folder with all its subfolders (Windows doesn't show the files here)", initialdir=self.last_folder()):
+        if d := filedialog.askdirectory(title="Add a folder with all its subfolders" + (" (Windows doesn't show the files here)" if WINDOWS else ""), initialdir=self.last_folder()):
             self.add_from([d])
 
     def last_folder(self):
@@ -952,7 +965,7 @@ class App:
                                          encoding="utf-8", errors="replace", creationflags=HIDE)
         except OSError as e:
             options.gone(self.list)
-            messagebox.showerror(TITLE, f"fka.exe can't be started: {e}")
+            messagebox.showerror(TITLE, f"{system.FKA} can't be started: {e}")
             return
         if mode in ("pack", "unpack"):  # to go on after the program or the computer was closed
             try:
@@ -991,7 +1004,7 @@ class App:
         elif not self.items:
             text, ways = {"pack": "The list is empty.\n\nFirst add the photos and videos that you want to make smaller. You can also drop them onto the window.",
                           "compare": "The list is empty.\n\nFirst add the originals that you want to remove, or their folder. Fotarka tests that each one is packed and can be restored exactly. "
-                                     "Only then does it ask you and move them to the Recycle Bin.",
+                                     f"Only then does it ask you and move them to the {system.BIN}.",
                           "estimate": "The list is empty.\n\nThis packs a few of your photos and videos to see how much smaller they get. Nothing is saved.\n\n"
                                       "Add some first. You can also search a whole folder without adding it, and then use \"Measure the savings\" there."}[mode], add + [("Search a folder...", self.overview)] * (mode == "estimate")
         elif mode == "pack" and folder:
@@ -1349,11 +1362,11 @@ class App:
             gone = tools.free_space(self, matches, self.bad, self.kept)
             for p in gone:
                 self.problems.pop(p, None)
-                self.tree.item(self.items.pop(p)[0], values=("", "", "", "original in the Recycle Bin"), tags=())
+                self.tree.item(self.items.pop(p)[0], values=("", "", "", f"original in the {system.BIN}"), tags=())
             self.count_problems()
             self.name_buttons()
             if gone:
-                self.status.set(f"{len(gone)} original(s), {size(sum(m[1] for m in matches if m[0] in gone))}, are now in the Recycle Bin.")
+                self.status.set(f"{len(gone)} original(s), {size(sum(m[1] for m in matches if m[0] in gone))}, are now in the {system.BIN}.")
         elif self.mode == "check" and self.mend:
             mend, self.mend = set(self.mend), []
             if messagebox.askyesno(TITLE, f"{len(mend)} damaged file(s) can be repaired completely with their repair data.\n\nRepair them now?"):
@@ -1409,6 +1422,9 @@ class App:
 
     def drag(self, paths):
         """Drags files out of the window. Other programs can't read .fka, so these are restored first."""
+        if not dnd.OUT:
+            self.status.set("Dragging files out of this window doesn't work on Linux yet. Use Restore, or right-click a file and choose Show in folder.")
+            return
         if self.helper:
             self.status.set("Files are still being restored for dragging.")
             return
@@ -1424,7 +1440,7 @@ class App:
             self.helper = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, encoding="utf-8", errors="replace", creationflags=HIDE)
         except OSError as e:
             options.gone(name)
-            self.status.set(f"fka.exe can't be started: {e}")
+            self.status.set(f"{system.FKA} can't be started: {e}")
             return
         total = sum(self.items[p][2] for p in todo)
         self.status.set(f"Restoring {len(todo)} file(s), {size(total)}, for the other program. Keep holding the mouse button, or drag again when they are ready.")
@@ -1485,11 +1501,45 @@ class App:
             folders.Contents(self.root, EXE, self.set, path)
         elif path and is_video(path):
             try:
-                subprocess.Popen([OPENER, path]) if options.packed(path) else os.startfile(path)
+                if not options.packed(path):
+                    system.open_file(path)
+                elif WINDOWS:
+                    subprocess.Popen([OPENER, path])
+                else:
+                    self.play(path)
             except OSError as e:
                 messagebox.showerror(TITLE, f"This video can't be opened: {e}")
         elif path:
             Viewer(self.root, [p for p in self.items if not is_video(p) and not folders.is_archive(p)], path)
+
+
+    def play(self, path):
+        """Linux: a packed video is restored to a temporary place, and opens in the program that the desktop uses for it."""
+        name = os.path.basename(options.plain(path))
+        self.status.set(f"Restoring {name} to open it...")
+        said = queue.Queue()
+
+        def work():
+            try:
+                place = linux.for_now()
+                r = subprocess.run([EXE, "unpack", "-o", place, path], stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", errors="replace")
+                out = os.path.join(place, name)
+                if r.returncode or not os.path.isfile(out):
+                    said.put(f"{name} can't be opened: " + ((r.stderr or r.stdout).strip().split("\n")[-1] or "it can't be restored"))
+                    return
+                os.chmod(out, 0o400)  # changes in a temporary copy would be lost
+                system.open_file(out)
+                said.put(f"Opened a temporary copy of {name}.")
+            except OSError as e:
+                said.put(f"{name} can't be opened: {e.strerror or e}")
+
+        def look():
+            if said.empty():
+                self.root.after(100, look)
+            else:
+                self.status.set(said.get())
+        threading.Thread(target=work, daemon=True).start()
+        look()
 
 
 class Viewer(tk.Toplevel):
@@ -1573,11 +1623,11 @@ def job(ident):
     if r and r[1] and not os.environ.get("FOTARKA_SETTINGS"):
         root = tk.Tk()
         root.withdraw()
-        root.iconbitmap(default=os.path.join(HERE, "app.ico"))
+        system.icon(root, HERE)
         root.attributes("-topmost", True)
         more = f"\n... and {len(r[1]) - 6} more" if len(r[1]) > 6 else ""
         if messagebox.askyesno("Fotarka: result of a task", f"Result: {r[0]}\n\n" + "\n".join(r[1][:6]) + more + "\n\nOpen the full report?", icon="warning", parent=root):
-            os.startfile(r[2])
+            system.open_file(r[2])
 
 
 def no_schedule(root):
@@ -1597,10 +1647,12 @@ def no_schedule(root):
 
 def begin(args):
     """--do MODE --list FILE: from the right-click menu. Otherwise files and folders to add."""
+    if args == ["--view"]:  # Linux: started from the menu, without a file
+        args = []
     jobs.take_over()
-    threading.Thread(target=options.tidy, daemon=True).start()
+    threading.Thread(target=options.tidy if WINDOWS else lambda: (options.tidy(), linux.tidy()), daemon=True).start()
     root = tk.Tk()
-    hidden = args[:1] == ["--do"] and len(args) >= 4 or args[:1] == ["--open"] and len(args) > 1
+    hidden = args[:1] == ["--do"] and len(args) >= 4 or args[:1] in (["--open"], ["--view"]) and len(args) > 1
     if hidden:
         root.withdraw()
     app = App(root, hidden)
@@ -1634,6 +1686,8 @@ def begin(args):
         small.alone(app)
         app.add(paths)
         root.after(200, lambda: app.when_added(lambda: app.start(args[1])))
+    elif args[:1] == ["--view"] and len(args) > 1:  # Linux: a double-click
+        look_into(app, args[1:])
     elif args[:1] == ["--open"] and len(args) > 1:
         folders.Contents(root, EXE, app.set, args[1])
         small.alone(app)
@@ -1644,6 +1698,25 @@ def begin(args):
     else:
         root.after(300, lambda: (app.unfinished_work(), app.tip_once(), no_schedule(root)))
     root.mainloop()
+
+
+def look_into(app, paths):
+    """A double-click on a file, or several files that were opened with Fotarka."""
+    path = os.path.abspath(paths[0])
+    if len(paths) > 1 or not options.packed(path) or not os.path.isfile(path):
+        app.show()
+        app.add(paths)
+    elif folders.is_archive(path):
+        folders.Contents(app.root, EXE, app.set, path)
+        small.alone(app)
+    elif is_video(path):
+        app.show()
+        app.add([path])
+        app.when_added(lambda: app.play(path))
+    else:  # the other photos of this folder come with the arrow keys
+        beside = sorted((e.path for e in os.scandir(os.path.dirname(path)) if options.packed(e.name) and not is_video(e.name) and (e.path == path or options.plain(e.name).lower().endswith(PHOTOS))), key=str.lower)
+        Viewer(app.root, beside if path in beside else [path], path)
+        small.alone(app)
 
 
 def main():
@@ -1666,5 +1739,10 @@ if __name__ == "__main__":
     except Exception as e:
         log_error()
         if sys.argv[1:2] not in (["--job"], ["--goodbye"], ["--machine-path"]):  # nobody is there to read it
-            ctypes.windll.user32.MessageBoxW(None, f"Fotarka can't go on: {e}\n\nDetails are in {os.path.join(options.FOLDER, 'errors.txt')}", TITLE, 0x10)
+            text = f"Fotarka can't go on: {e}\n\nDetails are in {os.path.join(options.FOLDER, 'errors.txt')}"
+            if WINDOWS:
+                ctypes.windll.user32.MessageBoxW(None, text, TITLE, 0x10)
+            else:
+                print(text, file=sys.stderr)
+                subprocess.run(["zenity", "--error", f"--title={TITLE}", "--no-markup", f"--text={text}"])
         sys.exit(1)

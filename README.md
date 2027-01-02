@@ -87,7 +87,7 @@ See [all measurements](docs/savings.md), made with about 1,300 files, including 
 
 ## Install
 
-You need 64-bit Windows 10 or 11. For Linux, there is [only the command line so far](docs/guide.md#linux), and you have to build it yourself.
+You need 64-bit Windows 10 or 11. For Linux, there is [a first version](docs/guide.md#linux), which you have to build yourself.
 
 1. Download `Fotarka-Setup-1.18.0.exe` from the [latest release](https://github.com/fotarka-app/fotarka/releases/latest).
 2. Run it. The installer is not signed, so Windows may warn you about an unknown publisher. If it does, choose "More info", then "Run anyway".
@@ -191,7 +191,7 @@ Many cameras already compress their photos. If yours lets you choose between unc
 <details>
 <summary><b>Does it work on macOS or Linux?</b></summary>
 
-No. For now, it only works on Windows.
+On Linux, there is a first version, with the window and the command line. You have to [build it yourself](docs/building.md#linux), and [a few things are missing](docs/guide.md#linux). There is no version for macOS yet.
 </details>
 
 <details>

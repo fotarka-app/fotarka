@@ -117,7 +117,7 @@ class Folder(ttk.Frame):
 
     def begin(self, top, files):
         """`files`: every path with its size, in any order."""
-        files = sorted(((bare(p), n) for p, n in files), key=lambda f: f[0].split("\\"))
+        files = sorted(((bare(p), n) for p, n in files), key=lambda f: f[0].split(os.sep))
         self.top, self.files, self.start, self.known, at = bare(top), files, [], {}, 0
         for k, (p, n) in enumerate(files):
             self.known[os.path.normcase(p)] = k
@@ -152,7 +152,7 @@ class Folder(ttk.Frame):
         self.each = self.whole / n if n else 1
         self.map.delete("all")
         for w in (self.map, self.key):
-            w.configure(background=style.C["back"] if style.C["back"] == style.DARK["back"] else "SystemButtonFace")
+            w.configure(background=style.ground())
         self.cells = [self.map.create_rectangle(x := k % self.across * self.CELL, y := k // self.across * self.CELL, x + self.CELL - 2, y + self.CELL - 2, width=0, fill=style.C["line"]) for k in range(n)]
         for k in self.ended:
             self.fill(k)
@@ -204,7 +204,7 @@ class Folder(ttk.Frame):
             return ""
         k = next(iter(self.active))  # the one that has been in work for the longest time
         p, n = self.files[k]
-        path = p[len(self.top):].lstrip("\\") if self.top and os.path.normcase(p).startswith(os.path.normcase(self.top) + "\\") else os.path.basename(p)
+        path = p[len(self.top):].lstrip(os.sep) if self.top and os.path.normcase(p).startswith(os.path.normcase(self.top) + os.sep) else os.path.basename(p)
         inside, more = self.inside(), len(self.active) - 1
         end = f"  ({size(n)}" + (f", {100 * inside // n}%" if inside and n else "") + ")" + (f"  and {more} more" if more else "")
         measure = font.nametofont("TkDefaultFont", self).measure

@@ -2,7 +2,8 @@
 import os, sys, tkinter as tk
 from tkinter import filedialog, font, messagebox, ttk
 from PIL import Image, ImageTk
-import options, style, tools, versions
+import options, style, system, tools, versions
+from system import WINDOWS
 
 HALF = str(max(1, options.THREADS // 2))
 VIEWERS = {"imageglass": "ImageGlass, if it is installed", "default": "The default Windows program for the photo", "off": "Nothing: keep what a double-click does now"}
@@ -25,7 +26,7 @@ class First(tk.Toplevel):
         self.transient(root)
         self.body = ttk.Frame(self, padding=(16, 12))
         self.body.pack(fill="both")
-        ttk.Label(self.body, text="Welcome to Fotarka" if fresh else "First setup", font=("Segoe UI", 14)).pack(anchor="w")
+        ttk.Label(self.body, text="Welcome to Fotarka" if fresh else "First setup", font=(style.FONT, 14)).pack(anchor="w")
         ttk.Label(self.body, justify="left", text="Fotarka makes photos and videos smaller without losing anything.\n"
                   "Each one becomes a .fka file, which can be restored to exactly the same photo or video.\n"
                   "Your originals stay where they are unless you remove them yourself.").pack(anchor="w", pady=(4, 6))
@@ -57,23 +58,23 @@ class First(tk.Toplevel):
             self.check(g, key, text, now[key])
         g = self.group(0, "How much of the processor may it use?")
         self.radio(g, "threads", SPEED, now["threads"] or "0")
-        g = self.group(0, "Safety")
+        g = self.group(0 if WINDOWS else 1, "Safety")
         self.check(g, "repair", "Add repair data to protect against small damage (1.8% larger)", now["repair"])
-        self.check(g, "offer_free", "After packing, offer to move originals to the Recycle Bin", now["offer_free"])
+        self.check(g, "offer_free", f"After packing, offer to move originals to the {system.BIN}", now["offer_free"])
         self.small(g, "Every packed file is tested first, and you are always asked.")
 
-        g = self.group(1, "Double-clicking a .fka file opens it in")
+        g = self.group(1, "Double-clicking a .fka file opens it in", WINDOWS)
         self.radio(g, "viewer", {**VIEWERS, **({"program": f"The program you chose: {os.path.basename(now['program'])}"} if now["viewer"] == "program" else {})}, now["viewer"])
-        g = self.group(1, "In Windows")
+        g = self.group(1, "In Windows", WINDOWS)
         self.check(g, "thumbnails", "Show thumbnails of .fka files in Explorer", now["thumbnails"])
         self.check(g, "menu", "Add Fotarka to the right-click menu", now["menu"])
         self.drag = "1" if now["explorer_drag"] == "1" and now["startup"] == "1" else "0"
         self.check(g, "drag", "Drag .fka files from Explorer into Lightroom and other programs", self.drag)
         self.small(g, "A small helper program starts with Windows for this.")
-        self.home, self.path = versions.own_folder(here), versions.in_path()
-        if versions.is_copy(self.home):
+        self.home, self.path = versions.own_folder(here), WINDOWS and versions.in_path()
+        if WINDOWS and versions.is_copy(self.home):
             self.check(g, "path", "Add the fka command for scripts (PATH)", "1" if self.path else "0")
-        if os.path.isdir(os.path.dirname(tools.MODULES)):
+        if WINDOWS and os.path.isdir(os.path.dirname(tools.MODULES)):
             self.plugin = tools.plugin_state(exe)
             self.check(g, "plugin", "Install the Lightroom Classic plug-in", "0" if self.plugin == "none" else "1")
         g = self.group(1, "Colours")
@@ -95,9 +96,11 @@ class First(tk.Toplevel):
     def var(self, key, value):
         return self.vars.setdefault(key, tk.StringVar(self, value))
 
-    def group(self, side, title):
+    def group(self, side, title, here=True):
+        """`here`: off for what this system doesn't have."""
         f = ttk.LabelFrame(self.sides[side], text=title, padding=(10, 4, 10, 8))
-        f.pack(fill="x", pady=5)
+        if here:
+            f.pack(fill="x", pady=5)
         return f
 
     def small(self, parent, text):
@@ -153,7 +156,7 @@ class First(tk.Toplevel):
             new["startup"] = new["explorer_drag"] = "1"
         before = dict(self.values)
         self.values.update(new)
-        tip = new["menu"] == "1" and self.values["tip"] != "1"
+        tip = WINDOWS and new["menu"] == "1" and self.values["tip"] != "1"
         self.values["tip"] = "1" if tip else self.values["tip"]
         if not self.save():
             return
@@ -186,7 +189,7 @@ class Tip(tk.Toplevel):
         self.transient(root)
         body = ttk.Frame(self, padding=(20, 14))
         body.pack()
-        ttk.Label(body, text="You can start Fotarka from Explorer", font=("Segoe UI", 14)).pack(anchor="w")
+        ttk.Label(body, text="You can start Fotarka from Explorer", font=(style.FONT, 14)).pack(anchor="w")
         text = "Right-click photos, videos or a folder, and choose Fotarka."
         if sys.getwindowsversion().build >= 22000:
             text += '\nIn Windows 11, click "Show more options" first, or hold Shift while you right-click.'
@@ -210,7 +213,7 @@ class Tip(tk.Toplevel):
     def recolour(self):
         c, C, u, letters = self.picture, style.C, self.row, font.nametofont("TkDefaultFont", self)
         c.delete("all")
-        c.configure(background=C["back"] if C["back"] == style.DARK["back"] else "SystemButtonFace")
+        c.configure(background=style.ground())
         # the folder that was clicked
         c.create_polygon(u(8), u(10), u(26), u(10), u(31), u(16), u(56), u(16), u(56), u(50), u(8), u(50), fill="#d9a62e")
         c.create_rectangle(u(8), u(21), u(56), u(50), fill="#f5cd62", width=0)

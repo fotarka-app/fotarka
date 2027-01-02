@@ -786,6 +786,11 @@ fn one(t: &Tables, mode: &str, source: &Path, relative: &Path, folder: Option<&P
     if matches!(mode, "pack" | "archive" | "unpack") && folder.is_some_and(|f| !reachable(f)) {
         return Err(format!("Can't write {}: this drive or server can't be reached. Is it connected?", place.display()));
     }
+    // Elsewhere there is always a folder above it, but where nothing is connected, nothing can be made.
+    #[cfg(not(windows))]
+    if matches!(mode, "pack" | "archive" | "unpack") && folder.is_some() && !fotarka::system::can_make(&place) {
+        return Err(format!("Can't write {}: this folder can't be reached, or you don't have permission to write there. Is the disk or server connected?", place.display()));
+    }
     if mode == "compare" {
         if BIN.load(SeqCst) && !has_bin(source) { return Err(format!("{KEEP}this drive has no Recycle Bin")) }
         if BIN.load(SeqCst) && !place.is_file() { return Err(format!("{KEEP}not packed yet")) }

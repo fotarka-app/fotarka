@@ -1,6 +1,6 @@
 """Tells screen readers what the windows show. Tk itself says nothing to Windows about its buttons, lists and fields.
 Every part of a Tk window is a window for Windows too, so names, kinds and states can be attached to it (Dynamic Annotation of Microsoft Active Accessibility)."""
-import ctypes, re, time, tkinter as tk, uuid
+import ctypes, os, re, time, tkinter as tk, uuid
 from ctypes import wintypes as w
 from tkinter import ttk
 import style
@@ -256,6 +256,8 @@ def gone(c):
 
 def install(root):
     global speaker
+    if os.name != "nt":
+        return  # only Windows is told this way
     try:
         speaker = Speaker()
     except OSError:

@@ -3,44 +3,48 @@ import ctypes, os, tkinter as tk, tkinter.font
 from ctypes import wintypes as w
 from PIL import Image, ImageTk
 import options, style
+from system import WINDOWS
 
 size = style.size
 
 
 # -- the icons that Explorer shows
-class Info(ctypes.Structure):
-    _fields_ = [("icon", w.HICON), ("number", ctypes.c_int), ("what", w.DWORD), ("name", ctypes.c_wchar * 260), ("kind", ctypes.c_wchar * 80)]
+if WINDOWS:
+    class Info(ctypes.Structure):
+        _fields_ = [("icon", w.HICON), ("number", ctypes.c_int), ("what", w.DWORD), ("name", ctypes.c_wchar * 260), ("kind", ctypes.c_wchar * 80)]
 
 
-class Head(ctypes.Structure):
-    _fields_ = [("size", w.DWORD), ("wide", w.LONG), ("high", w.LONG), ("planes", w.WORD), ("bits", w.WORD), ("more", w.DWORD * 6)]
+    class Head(ctypes.Structure):
+        _fields_ = [("size", w.DWORD), ("wide", w.LONG), ("high", w.LONG), ("planes", w.WORD), ("bits", w.WORD), ("more", w.DWORD * 6)]
 
 
-shell, user, gdi = ctypes.WinDLL("shell32"), ctypes.WinDLL("user32"), ctypes.WinDLL("gdi32")
-shell.SHGetFileInfoW.argtypes = [w.LPCWSTR, w.DWORD, ctypes.c_void_p, w.UINT, w.UINT]
-user.DestroyIcon.argtypes = [w.HICON]
-user.DrawIconEx.argtypes = [w.HDC, ctypes.c_int, ctypes.c_int, w.HICON, ctypes.c_int, ctypes.c_int, w.UINT, w.HANDLE, w.UINT]
-gdi.CreateCompatibleDC.argtypes, gdi.CreateCompatibleDC.restype = [w.HDC], w.HDC
-gdi.CreateDIBSection.argtypes, gdi.CreateDIBSection.restype = [w.HDC, ctypes.c_void_p, w.UINT, ctypes.c_void_p, w.HANDLE, w.DWORD], w.HANDLE
-gdi.SelectObject.argtypes, gdi.SelectObject.restype = [w.HDC, w.HANDLE], w.HANDLE
-gdi.DeleteObject.argtypes, gdi.DeleteDC.argtypes = [w.HANDLE], [w.HDC]
+    shell, user, gdi = ctypes.WinDLL("shell32"), ctypes.WinDLL("user32"), ctypes.WinDLL("gdi32")
+    shell.SHGetFileInfoW.argtypes = [w.LPCWSTR, w.DWORD, ctypes.c_void_p, w.UINT, w.UINT]
+    user.DestroyIcon.argtypes = [w.HICON]
+    user.DrawIconEx.argtypes = [w.HDC, ctypes.c_int, ctypes.c_int, w.HICON, ctypes.c_int, ctypes.c_int, w.UINT, w.HANDLE, w.UINT]
+    gdi.CreateCompatibleDC.argtypes, gdi.CreateCompatibleDC.restype = [w.HDC], w.HDC
+    gdi.CreateDIBSection.argtypes, gdi.CreateDIBSection.restype = [w.HDC, ctypes.c_void_p, w.UINT, ctypes.c_void_p, w.HANDLE, w.DWORD], w.HANDLE
+    gdi.SelectObject.argtypes, gdi.SelectObject.restype = [w.HDC, w.HANDLE], w.HANDLE
+    gdi.DeleteObject.argtypes, gdi.DeleteDC.argtypes = [w.HANDLE], [w.HDC]
 
 
-def drawn(icon, side, back):
-    """An icon of Windows on this colour, as a picture."""
-    head, bits = Head(40, side, -side, 1, 32), ctypes.c_void_p()
-    dc = gdi.CreateCompatibleDC(None)
-    sheet = gdi.CreateDIBSection(dc, ctypes.byref(head), 0, ctypes.byref(bits), None, 0)
-    if not sheet:
-        gdi.DeleteDC(dc)
-        return None
-    before = gdi.SelectObject(dc, sheet)
-    ctypes.memmove(bits, bytes((*back[::-1], 255)) * side * side, 4 * side * side)
-    user.DrawIconEx(dc, 0, 0, icon, side, side, 0, None, 3)
-    gdi.GdiFlush()
-    image = Image.frombuffer("RGB", (side, side), ctypes.string_at(bits, 4 * side * side), "raw", "BGRX", 0, 1).copy()
-    gdi.SelectObject(dc, before), gdi.DeleteObject(sheet), gdi.DeleteDC(dc)
-    return image
+    def drawn(icon, side, back):
+        """An icon of Windows on this colour, as a picture."""
+        head, bits = Head(40, side, -side, 1, 32), ctypes.c_void_p()
+        dc = gdi.CreateCompatibleDC(None)
+        sheet = gdi.CreateDIBSection(dc, ctypes.byref(head), 0, ctypes.byref(bits), None, 0)
+        if not sheet:
+            gdi.DeleteDC(dc)
+            return None
+        before = gdi.SelectObject(dc, sheet)
+        ctypes.memmove(bits, bytes((*back[::-1], 255)) * side * side, 4 * side * side)
+        user.DrawIconEx(dc, 0, 0, icon, side, side, 0, None, 3)
+        gdi.GdiFlush()
+        image = Image.frombuffer("RGB", (side, side), ctypes.string_at(bits, 4 * side * side), "raw", "BGRX", 0, 1).copy()
+        gdi.SelectObject(dc, before), gdi.DeleteObject(sheet), gdi.DeleteDC(dc)
+        return image
+else:
+    from linux import drawn
 
 
 class Icons:
@@ -53,12 +57,15 @@ class Icons:
     def of(self, name, folder=False):
         if self.back != style.C["field"]:  # other colours
             self.back, self.known = style.C["field"], {}
-        end = "\\" if folder else os.path.splitext(name)[1].lower()
+        end = os.sep if folder else os.path.splitext(name)[1].lower()
         if end not in self.known:
             self.known[end] = self.make("folder" if folder else "x" + end, folder)
         return self.known[end]
 
     def make(self, name, folder):
+        if not WINDOWS:
+            what = "folder" if folder else "packed" if options.packed(name) else ("photo", "video", "paper")[kind(name)]
+            return self.beside(drawn(what, self.side, self.back), tuple(int(self.back[k:k + 2], 16) for k in (1, 3, 5)))
         i = Info()
         # an icon, a small one, by the name alone
         if not shell.SHGetFileInfoW(name, 0x10 if folder else 0x80, ctypes.byref(i), ctypes.sizeof(i), 0x111) or not i.icon:
@@ -68,11 +75,15 @@ class Icons:
             image = drawn(i.icon, self.side, back)
             if not image:
                 return ""
-            wide = Image.new("RGB", self.room or (self.side + 4, self.side), back)  # some room before the name
-            wide.paste(image, ((self.room[0] - 6 - self.side) // 2, (self.room[1] - self.side) // 2) if self.room else (0, 0))
-            return ImageTk.PhotoImage(wide, master=self.window)
+            return self.beside(image, back)
         finally:
             user.DestroyIcon(i.icon)
+
+    def beside(self, image, back):
+        """With some room before the name."""
+        wide = Image.new("RGB", self.room or (self.side + 4, self.side), back)
+        wide.paste(image, ((self.room[0] - 6 - self.side) // 2, (self.room[1] - self.side) // 2) if self.room else (0, 0))
+        return ImageTk.PhotoImage(wide, master=self.window)
 
 
 # -- colours
@@ -106,7 +117,7 @@ class Bars(tk.Canvas):
         self.tree, self.numbers, self.waiting = tree, numbers, None  # numbers(row) -> (before, after, the largest before in the same folder)
         self.access_name = "Bars: the size of each file, and how much of it is left. The columns of the list show the same in numbers."
         self.bind("<Configure>", lambda e: self.soon())
-        self.bind("<MouseWheel>", lambda e: tree.yview_scroll(-e.delta // 120 * 3, "units"))
+        style.wheel(self, lambda n: tree.yview_scroll(3 * n, "units"))
         self.bind("<Button-1>", self.click)
         for event in ("<<TreeviewSelect>>", "<<TreeviewOpen>>", "<<TreeviewClose>>"):
             tree.bind(event, lambda e: self.soon(), add="+")
@@ -195,7 +206,7 @@ class Map(tk.Canvas):
         self.sizes, self.inside = sizes, {}
         for p in sizes:
             if p:
-                self.inside.setdefault(p.rpartition("\\")[0], []).append(p)
+                self.inside.setdefault(p.rpartition(os.sep)[0], []).append(p)
         for l in self.inside.values():
             l.sort(key=lambda p: -sizes[p][0])
         self.soon()
@@ -210,7 +221,7 @@ class Map(tk.Canvas):
     def draw(self):
         self.waiting, self.blocks = None, []
         self.delete("all")
-        self.configure(background=style.C["back"] if style.C["back"] == style.DARK["back"] else "SystemButtonFace")
+        self.configure(background=style.ground())
         self.lay("", 0, 0, self.winfo_width(), self.winfo_height())
         self.mark(self.chosen)
 
@@ -222,7 +233,7 @@ class Map(tk.Canvas):
             if self.sizes[p][2] and c > 8 and d > 8:
                 named = 15 if c > 70 and d > 40 else 0
                 if named:
-                    self.words(a + 3, b + 1, c - 6, p.rpartition("\\")[2] + "\\", style.C["text"])
+                    self.words(a + 3, b + 1, c - 6, p.rpartition(os.sep)[2] + os.sep, style.C["text"])
                 self.lay(p, a + 1, b + 1 + named, c - 2, d - 2 - named)
             else:
                 self.block(p, a, b, c, d)
@@ -236,7 +247,7 @@ class Map(tk.Canvas):
         self.create_rectangle(a, b + d - part, a + c, b + d, fill=one, width=0)
         self.blocks.append((a, b, c, d, p))
         if c > 56 and d > 18:
-            self.words(a + 4, b + 2, c - 8, p.rpartition("\\")[2], "#ffffff" if style.C["back"] == style.DARK["back"] else "#000000")
+            self.words(a + 4, b + 2, c - 8, p.rpartition(os.sep)[2], "#ffffff" if style.C["back"] == style.DARK["back"] else "#000000")
             if d > 34:
                 self.words(a + 4, b + 17, c - 8, f"{size(before)} \u2192 {size(after)}", "#ffffff" if style.C["back"] == style.DARK["back"] else "#000000")
 
@@ -268,7 +279,7 @@ class Map(tk.Canvas):
         self.delete("mark")
         if self.chosen:
             for a, b, c, d, p in self.blocks:
-                if any(p == q or p.startswith(q + "\\") for q in self.chosen):
+                if any(p == q or p.startswith(q + os.sep) for q in self.chosen):
                     self.create_rectangle(a, b, a + c - 1, b + d - 1, outline=style.C["text"], width=2, tags="mark")
 
 
@@ -287,7 +298,7 @@ class Key(tk.Canvas):
 
     def recolour(self):
         self.delete("all")
-        self.configure(background=style.C["back"] if style.C["back"] == style.DARK["back"] else "SystemButtonFace")
+        self.configure(background=style.ground())
         x = 0
         for n, text in enumerate((*KINDS, "Pale: the original   Bright: what is left")):
             if n < 3:

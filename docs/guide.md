@@ -252,12 +252,23 @@ Run `fka` without arguments to see all commands and options.
 
 ### Linux
 
-On Linux, only the command line exists so far, and you have to [build it yourself](building.md#linux). It needs a 64-bit Intel or AMD processor. The commands and options are the same, and the files are too: what you pack on one system can be restored exactly on the other.
+There is a first version for Linux, with the window and the command line. You have to [build it yourself](building.md#linux). It needs a 64-bit Intel or AMD processor, and has been tested on Ubuntu 26.04 with GNOME. The files are the same as on Windows: what you pack on one system can be restored exactly on the other.
+
+Missing in the window on Linux:
+
+- dragging files out of the window. Use the buttons to restore them;
+- the right-click menu in the file manager. Double-clicking `.fka` files works;
+- the Lightroom plug-in, because Lightroom doesn't exist for Linux.
+
+Dropping files on the window needs the package `tkdnd`, which the package manager normally installs with Fotarka.
+
+Also different on Linux:
 
 - **Names:** Linux allows names that Windows doesn't, such as `a:b.jpg`, or `A.jpg` and `a.jpg` in the same folder. Single files with such names can be packed. Archives of folders can't contain them, because they couldn't be restored on Windows. Fotarka tells you which name is the problem, and makes no archive.
 - **Dates:** the date of the last change is kept and restored. The date on which a file was created is stored in archives, but Linux can't set it.
 - **Rights:** a read-only file is read-only again after restoring it from an archive. Other rights are not kept, such as the right to run a script. Links are refused.
 - **Stopping:** press <kbd>Ctrl</kbd>+<kbd>C</kbd>. Fotarka removes what is unfinished and then ends. The exit code is 130.
+- **Trash:** originals go to the Trash instead of the Recycle Bin. Files on servers, and on disks that can't have a Trash, stay where they are.
 - The settings are in `~/.config/fotarka`.
 - **The graphics card** uses Vulkan, as on Windows. This has not been tested with a real card on Linux yet.
 

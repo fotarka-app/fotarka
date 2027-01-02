@@ -156,6 +156,7 @@ for keys, answer in ((("<Return>",), 0), (("<Escape>",), None)):
         box = next(c for c in root.winfo_children() if isinstance(c, tk.Toplevel) and c.title() == "Question")
         box.update()
         (box.focus_get() if keys == ("<Return>",) else box).event_generate(keys[0])
+    root.focus_force(), wait(lambda: False, .2)
     root.after(300, push)
     given = ask(root, "Question", "What now?", ["First...", "Second"])
     check(f"{keys[0]} answers it", given == answer, given)

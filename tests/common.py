@@ -10,7 +10,7 @@ sys.stdout.reconfigure(encoding="utf-8")
 sys.dont_write_bytecode = True
 SOURCE = os.path.abspath(os.environ.get("FOTARKA_SOURCE") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "source"))
 BIN = os.path.abspath(os.environ.get("FOTARKA_EXE") or SOURCE)
-EXE = os.path.join(BIN, "fka.exe")
+EXE = os.path.join(BIN, "fka.exe" if os.name == "nt" else "fka")
 FFMPEG = os.environ.get("FFMPEG") or shutil.which("ffmpeg")
 WORK = tempfile.mkdtemp(prefix="fotarka_test_")
 os.makedirs(os.path.join(WORK, "settings"))

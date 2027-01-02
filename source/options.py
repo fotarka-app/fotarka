@@ -1,7 +1,12 @@
 """The options: saved as name=value lines, which fotarka-open.exe reads too."""
-import contextlib, ctypes, os, queue, random, re, shutil, subprocess, tempfile, threading, time, tkinter as tk, winreg
+import contextlib, ctypes, os, queue, random, re, shutil, subprocess, tempfile, threading, time, tkinter as tk
 from tkinter import filedialog, messagebox, ttk
-import progress, style
+import progress, style, system
+from system import HIDE, WINDOWS
+if WINDOWS:
+    import winreg
+else:
+    import linux
 
 PACKED = (".fka", ".arwz")  # ours, and that of versions before 1.0 (ARW Packer). Only the name is different.
 
@@ -22,6 +27,8 @@ def found(path):
 
 def own_folder():
     """Our settings. The first time they begin as those of ARW Packer, which keeps its own."""
+    if not WINDOWS:
+        return linux.settings()
     base = os.environ.get("APPDATA", os.path.expanduser("~"))
     ours, old, new = os.path.join(base, "Fotarka"), os.path.join(base, "ARW Packer"), os.path.join(base, f"Fotarka.{os.getpid()}.tmp")
     if not os.path.exists(ours) and os.path.isdir(old):
@@ -70,6 +77,8 @@ LIST = {"0": "Off", "48": "Small", "96": "Large"}
 
 def ours(key, program, name=None):
     """Is this copy of the program the one that Windows uses?"""
+    if not WINDOWS:
+        return False
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as k:
             return os.path.normcase(program) in os.path.normcase(winreg.QueryValueEx(k, name)[0])
@@ -79,6 +88,8 @@ def ours(key, program, name=None):
 
 def used_opener():
     """The fotarka-open.exe that Windows uses now, of this or of another version. Nothing if none is set up, or if it is gone."""
+    if not WINDOWS:
+        return None
     for key in (COMMAND, MENU, OLD_MENU, SERVER):
         try:
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as k:
@@ -93,6 +104,8 @@ def used_opener():
 
 def menu_there():
     """Is Fotarka in the right-click menu of Explorer?"""
+    if not WINDOWS:
+        return False
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, MENU):
             return True
@@ -173,7 +186,7 @@ def use_card(values):
 def cards(exe):
     """The graphics cards that fka.exe can use, the best one first: their names, and what else there is to say."""
     try:
-        r = subprocess.run([exe, "cards"], stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", errors="replace", timeout=90, creationflags=subprocess.CREATE_NO_WINDOW)
+        r = subprocess.run([exe, "cards"], stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", errors="replace", timeout=90, creationflags=HIDE)
         return [(l.split("\t") + [""])[:2] for l in r.stdout.splitlines() if l.strip()] if r.returncode == 0 else []
     except (OSError, subprocess.TimeoutExpired):
         return []
@@ -217,7 +230,9 @@ def exact(path):
 def walk(top, onerror=None):
     """os.walk, without folders whose name ends with a space or a dot: Windows programs would find the files of another folder in them."""
     for folder, dirs, files in os.walk(top, onerror=onerror):
-        for d in [d for d in dirs if d.endswith((" ", "."))]:
+        if not WINDOWS:  # it gives them in no order at all
+            dirs.sort(key=str.lower), files.sort(key=str.lower)
+        for d in [d for d in dirs if d.endswith((" ", ".")) and WINDOWS]:
             dirs.remove(d)
             if onerror:
                 onerror(OSError(22, "The name of this folder ends with a space or a dot, so Windows programs can't open it. Rename it first", os.path.join(folder, d)))
@@ -241,19 +256,23 @@ def cache(v):
 
 def drag_helper(values, opener):
     """Dragging from Explorer needs a small program that waits in the background, also when the window is closed."""
+    if not WINDOWS:
+        return
     opener = used_opener() or opener
     try:
-        subprocess.Popen([dragger(opener)] + ([] if values["explorer_drag"] == "1" else ["--stop-all"]), cwd=os.path.dirname(opener), creationflags=subprocess.CREATE_NO_WINDOW)
+        subprocess.Popen([dragger(opener)] + ([] if values["explorer_drag"] == "1" else ["--stop-all"]), cwd=os.path.dirname(opener), creationflags=HIDE)
     except OSError:
         pass  # everything else works without it
 
 
 def tell_windows(before, now, opener, first=False):
     """Sets up what changed in Windows, with the version that Windows uses already. Returns what went wrong. `first`: also what is on but not set up."""
+    if not WINDOWS:
+        return []
     wrong, first, opener = [], first and not used_opener() and (now["viewer"] != "off" or "1" in (now["thumbnails"], now["menu"])), used_opener() or opener
-    if (first or any(before[k] != now[k] for k in ("viewer", "program", "thumbnails", "menu"))) and subprocess.run([opener, "--register"], creationflags=subprocess.CREATE_NO_WINDOW).returncode:
+    if (first or any(before[k] != now[k] for k in ("viewer", "program", "thumbnails", "menu"))) and subprocess.run([opener, "--register"], creationflags=HIDE).returncode:
         wrong.append("Windows refused the change for .fka files.")
-    if before["startup"] != now["startup"] and subprocess.run([dragger(opener), "--startup", "on" if now["startup"] == "1" else "off"], creationflags=subprocess.CREATE_NO_WINDOW).returncode:
+    if before["startup"] != now["startup"] and subprocess.run([dragger(opener), "--startup", "on" if now["startup"] == "1" else "off"], creationflags=HIDE).returncode:
         wrong.append("Windows did not allow the helper to start by itself.")
     drag_helper(now, opener)
     return wrong
@@ -291,6 +310,10 @@ def aside(path):
 @contextlib.contextmanager
 def alone(what):
     """Reading a list, changing it and saving it, while no other window of ours does the same."""
+    if not WINDOWS:
+        with linux.alone(what):
+            yield
+        return
     k = ctypes.WinDLL("kernel32")
     k.CreateMutexW.restype, k.WaitForSingleObject.argtypes = ctypes.c_void_p, [ctypes.c_void_p, ctypes.c_uint]
     k.ReleaseMutex.argtypes = k.CloseHandle.argtypes = [ctypes.c_void_p]
@@ -353,7 +376,7 @@ class Options(tk.Toplevel):
         book.access_name = "Options"
         book.pack(padx=10, pady=10, fill="both")
 
-        page = self.page(book, "Viewing")
+        page = self.page(book, "Viewing", WINDOWS)
         self.choice(page, "viewer", "Double-clicking a .fka file opens it in", VIEWERS)
         row = ttk.Frame(page)
         row.pack(fill="x", pady=2)
@@ -380,20 +403,21 @@ class Options(tk.Toplevel):
 
         page = self.page(book, "Processor and disk")
         ttk.Label(page, text="Processor threads to use").pack(anchor="w")
-        for name, text in (("threads", "Compressing, restoring, checking"), ("view_threads", "Opening files")):
+        for name, text in (("threads", "Compressing, restoring, checking"), ("view_threads", "Opening files"))[:2 if WINDOWS else 1]:
             Threads(page, text, self.values[name], self.var(name).set, width=32).pack(anchor="w", padx=20, pady=2)
-        self.check(page, "low", "Give other programs priority when opening photos")
+        if WINDOWS:
+            self.check(page, "low", "Give other programs priority when opening photos")
         self.check(page, "pack_low", "Give other programs priority when compressing")
         self.check(page, "fast_video", "Faster method for R3D and ProRes videos", "Packs and restores 3 to 5 times as fast, without a graphics card. R3D and ProRes 422 files get 1 to 2 percentage points larger, ProRes 4444 files smaller. Versions before 1.15 can't open them.")
         self.check(page, "gpu", "Use the graphics card for RAW photos, R3D and ProRes", "They are compressed, checked and restored several times as fast. The files are about the same size, at most a few percent larger. "
                    "The processor still checks every file before it is saved. Versions before 1.12 can't open these photos, and versions before 1.15 can't open these videos. No graphics card is needed to open them.")
-        self.card = ttk.Label(page, text="Looking for a graphics card...", style="Grey.TLabel", wraplength=525, justify="left")
+        self.card = ttk.Label(page, text="Looking for a graphics card...", style="Grey.TLabel", wraplength=style.WIDE, justify="left")
         self.card.pack(anchor="w", padx=20)
         progress.turn(self.card, lambda: self.card["text"].endswith("..."))
         self.card_row, self.cards = ttk.Frame(page), {}  # a box for every card, if there are several
         self.found = queue.Queue()
         found = self.found  # (not self: the search may take longer than the window is open, and would keep it in memory)
-        threading.Thread(target=lambda: found.put(cards(os.path.join(os.path.dirname(opener), "fka.exe"))), daemon=True).start()
+        threading.Thread(target=lambda: found.put(cards(os.path.join(os.path.dirname(opener), system.FKA))), daemon=True).start()
         self.look = self.after(100, self.show_card)
         row = ttk.Frame(page)
         row.pack(fill="x", pady=(10, 0))
@@ -401,6 +425,8 @@ class Options(tk.Toplevel):
         ttk.Spinbox(row, textvariable=self.var("space_gb"), from_=1, to=1000, width=6).pack(side="left", padx=6)
         self.clean = ttk.Button(page, text="Delete temporary photos now", command=self.clean_up)
         self.clean.pack(anchor="w", pady=8)
+        if not WINDOWS:
+            row.pack_forget(), self.clean.pack_forget()
 
         page = self.page(book, "Compressing")
         ttk.Label(page, text="From folders, take RAW photos from all cameras and:").pack(anchor="w")
@@ -408,25 +434,25 @@ class Options(tk.Toplevel):
         row.pack(fill="x", padx=16)
         for name, text in (("take_jpeg", "JPEG"), ("take_other", "PNG, TIFF, GIF, BMP and other pictures"), ("take_video", "Videos")):
             ttk.Checkbutton(row, text=text, variable=self.var(name), onvalue="1", offvalue="0").pack(side="left", padx=4)
-        ttk.Label(page, style="Grey.TLabel", wraplength=525, justify="left", text="JPEG gets 10 to 20% smaller, R3D 16 to 20%, ProRes 20% or more, ProRes RAW about a third, PNG and "
+        ttk.Label(page, style="Grey.TLabel", wraplength=style.WIDE, justify="left", text="JPEG gets 10 to 20% smaller, R3D 16 to 20%, ProRes 20% or more, ProRes RAW about a third, PNG and "
                   "HAP often half. Videos from phones and cameras (H.264, H.265) get 5 to 15% smaller, but take a long time.").pack(anchor="w", padx=20)
         self.check(page, "skip", "Skip files that are already done", "Off: they are reported as failed. Either way, existing files are never overwritten.")
         self.check(page, "copy_rest", "Also copy files that don't get smaller to the \"Save in\" folder", "They are copied unchanged, and every copy is compared with its original.")
         self.check(page, "repair", "Add repair data", "Small damage from a failing disk or a bad copy can then be repaired completely. It adds about 1.8% to the .fka file. Versions before 0.13 can't open these files.")
         self.check(page, "smallest_jpeg", "Smallest files for JPEG photos", "Another 5 to 7% smaller, but 10 times slower. Versions before 1.6 can't open them.")
         self.check(page, "smallest", "Smallest files for H.264 and H.265 videos", "Only 0.1 to 0.3% smaller, but 1.4 times slower. Off: versions before 1.4 can't open the videos.")
-        self.check(page, "offer_free", "When done, offer to move the originals to the Recycle Bin", "Every packed file is tested once more, and you are asked before anything is removed.")
+        self.check(page, "offer_free", f"When done, offer to move the originals to the {system.BIN}", "Every packed file is tested once more, and you are asked before anything is removed.")
         self.check(page, "free_archive", "Also offer this after making an archive", "The whole archive is restored and compared with your originals first, and then you are asked. You can also choose this for a single archive.")
         self.check(page, "remember", "Remember the \"Save in\" folder")
         self.check(page, "watch", "Open the prediction view when work starts", "Shows how the files are predicted. Takes a little processor time.")
-        ttk.Label(page, style="Grey.TLabel", wraplength=525, justify="left",
+        ttk.Label(page, style="Grey.TLabel", wraplength=style.WIDE, justify="left",
                   text="Every packed file is always unpacked again and compared with its original. This can't be turned off.").pack(anchor="w", pady=10)
 
         page = self.page(book, "Appearance")
         self.choice(page, "theme", "Colours", style.MODES)
         self.choice(page, "list_size", "Thumbnails in this program's list", LIST)
 
-        page = self.page(book, "Other programs")
+        page = self.page(book, "Other programs", WINDOWS)
         self.check(page, "explorer_drag", "Drag .fka files from Explorer into other programs",
                    "If you drop them onto Lightroom, for example, they are restored first, and the program receives the restored files. A small helper program runs in the background for this.")
         self.check(page, "startup", "Start this helper with Windows", "Off: it starts when you open Fotarka and runs until you sign out.")
@@ -441,7 +467,7 @@ class Options(tk.Toplevel):
         style.path_field(self.cache, self.vars["drag_out"])
         self.cache_button = ttk.Button(row, text="Choose...", command=lambda: self.choose_folder("drag_out"))
         self.cache_button.pack(side="left")
-        ttk.Label(page, style="Grey.TLabel", wraplength=525, justify="left", text="They are restored only once and take up their full size on the disk. Lightroom and other programs keep using them there. If you delete them, "
+        ttk.Label(page, style="Grey.TLabel", wraplength=style.WIDE, justify="left", text="They are restored only once and take up their full size on the disk. Lightroom and other programs keep using them there. If you delete them, "
                   "drag the packed files again. They are restored to the same place, and the program finds them.").pack(anchor="w", padx=20, pady=(4, 0))
 
         row = ttk.Frame(self, padding=(10, 0, 10, 10))
@@ -458,15 +484,17 @@ class Options(tk.Toplevel):
     def var(self, name):
         return self.vars.setdefault(name, tk.StringVar(self, self.values.get(name, "0")))
 
-    def page(self, book, title):
+    def page(self, book, title, here=True):
+        """`here`: off for what this system doesn't have."""
         f = ttk.Frame(book, padding=12)
-        book.add(f, text=title)
+        if here:
+            book.add(f, text=title)
         return f
 
     def check(self, page, name, text, note=""):
         ttk.Checkbutton(page, text=text, variable=self.var(name), onvalue="1", offvalue="0").pack(anchor="w", pady=(8, 0))
         if note:
-            ttk.Label(page, text=note, style="Grey.TLabel", wraplength=525, justify="left").pack(anchor="w", padx=20)
+            ttk.Label(page, text=note, style="Grey.TLabel", wraplength=style.WIDE, justify="left").pack(anchor="w", padx=20)
 
     def destroy(self):
         self.after_cancel(self.look)
@@ -529,7 +557,7 @@ class Options(tk.Toplevel):
             self.vars["program"].set(os.path.normpath(p))
 
     def clean_up(self):
-        subprocess.run([self.opener, "--clean"], creationflags=subprocess.CREATE_NO_WINDOW)
+        subprocess.run([self.opener, "--clean"], creationflags=HIDE)
         self.clean.configure(text="Deleted (photos that are open are kept)")
 
     def apply(self):

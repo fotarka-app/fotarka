@@ -1,0 +1,4 @@
+[Thumbnailer Entry]
+TryExec=/usr/lib/fotarka/thumb.py
+Exec=/usr/lib/fotarka/thumb.py %i %o %s
+MimeType=application/x-fotarka;

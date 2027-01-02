@@ -2,7 +2,7 @@
 Fotarka.exe --lightroom archive|bring LIST RESULT. The result has one line per photo: its path, and what went wrong (or nothing)."""
 import os, threading, tkinter as tk
 from tkinter import ttk
-import jobs, options, tools
+import jobs, options, system, tools
 
 
 class Plugin:
@@ -50,7 +50,7 @@ class Plugin:
                 self.result[e[1]] = e[2]
         if self.stopped:
             return
-        self.step = "Moving the originals to the Recycle Bin"
+        self.step = f"Moving the originals to the {system.BIN}"
         gone = set(tools.recycle([p for p in good if tools.states([p]).get(p) == before.get(p)], window))
         for p in good:
             self.result[p] = "" if p in gone else "packed, but the original is still there"
@@ -72,7 +72,7 @@ def main(exe, ico, args):
 
     root = tk.Tk()
     root.title("Fotarka")
-    root.iconbitmap(default=ico)
+    system.icon(root, os.path.dirname(ico))
     root.resizable(False, False)
     root.attributes("-topmost", True)
     f = ttk.Frame(root, padding=16)

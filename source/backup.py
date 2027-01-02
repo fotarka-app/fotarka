@@ -2,7 +2,10 @@
 It works in one direction, from this computer to the backup, and never deletes or overwrites a file: one that has to go is moved aside."""
 import collections, ctypes, datetime, hashlib, json, os, re, shutil, threading, time, tkinter as tk, uuid
 from tkinter import filedialog, messagebox, ttk
-import jobs, options, progress, style
+import jobs, options, progress, style, system
+from system import WINDOWS
+if not WINDOWS:
+    import linux
 from tools import Tip, Window, clock
 
 FILE = os.path.join(options.FOLDER, "backups.json")
@@ -65,7 +68,7 @@ def save_book(b, known):
 def long(path):
     """Windows only takes more than 260 letters when the path begins like this."""
     path = options.exact(path)
-    if path.startswith("\\\\?\\"):
+    if path.startswith("\\\\?\\") or not WINDOWS:
         return path
     return "\\\\?\\UNC\\" + path[2:] if path.startswith("\\\\") else "\\\\?\\" + path
 
@@ -81,9 +84,25 @@ def wrong(b):
         return "Choose both folders."
     here, there = (os.path.normcase(os.path.realpath(b[k])) for k in ("here", "there"))
     inside = lambda a, c: (a + os.sep).startswith(c.rstrip(os.sep) + os.sep)
-    if inside(here, there) or inside(there, here):
+    if inside(here, there) or inside(there, here) or not WINDOWS and (linux.within(here, there) or linux.within(there, here)):
         return "One of the folders is inside the other. A backup needs its own location on another drive."
     return ""
+
+
+def one_drive(b):
+    """Are both folders on the same drive?"""
+    if WINDOWS:
+        return len({os.path.splitdrive(os.path.realpath(b[k]))[0].lower() for k in ("here", "there")}) == 1
+    try:
+        places = []
+        for k in ("here", "there"):
+            p = os.path.realpath(b[k])
+            while not os.path.exists(p):
+                p = os.path.dirname(p)
+            places.append(os.stat(p).st_dev)
+        return places[0] == places[1]
+    except OSError:
+        return False
 
 
 def reach(folder):
@@ -95,7 +114,7 @@ def scan(top, all, stop, tell=lambda n: None):
     """{path in small letters: (path inside top, bytes, time of change)}, what could not be read, how many files were left out, and old unfinished copies."""
     out, bad, left, old = {}, [], 0, []
     base = long(top)
-    inside = lambda p: p[len(base):].lstrip("\\")  # os.path.relpath leaves out a space at the end
+    inside = lambda p: p[len(base):].lstrip(os.sep)  # os.path.relpath leaves out a space at the end
     short = lambda p: os.path.join(top, inside(p))
     for folder, dirs, files in os.walk(base, onerror=lambda e: bad.append(f"{short(e.filename)}: {e.strerror}")):
         for d in list(dirs):
@@ -150,6 +169,9 @@ def plain_parts(path):
 
 
 def unbuffered(path):
+    if not WINDOWS:
+        yield from linux.unbuffered(path, STEP)
+        return
     k = ctypes.WinDLL("kernel32", use_last_error=True)
     k.CreateFileW.argtypes, k.CreateFileW.restype = [ctypes.c_wchar_p, ctypes.c_uint, ctypes.c_uint, ctypes.c_void_p, ctypes.c_uint, ctypes.c_uint, ctypes.c_void_p], ctypes.c_void_p
     k.ReadFile.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint, ctypes.c_void_p, ctypes.c_void_p]
@@ -205,14 +227,14 @@ def copy(source, to, stop, tell=lambda n: None, aside=None):
         os.utime(long(part), ns=(was.st_atime_ns, was.st_mtime_ns))
         if aside and os.path.exists(long(to)):
             os.makedirs(long(os.path.dirname(aside)), exist_ok=True)
-            os.rename(long(to), long(aside))
+            system.rename_new(long(to), long(aside))
             try:
-                os.rename(long(part), long(to))
+                system.rename_new(long(part), long(to))
             except OSError:
-                os.rename(long(aside), long(to))
+                system.rename_new(long(aside), long(to))
                 raise
         else:
-            os.rename(long(part), long(to))  # Windows refuses when the name is taken
+            system.rename_new(long(part), long(to))
         if os.stat(long(to)).st_size != was.st_size:
             raise OSError(23, "The copy is missing or not as it should be. Check the server")
         return was.st_size, was.st_mtime_ns, h.hexdigest()
@@ -255,7 +277,14 @@ class Work(threading.Thread):
             self.run_.stop()
 
     def run(self):
-        ctypes.windll.kernel32.SetThreadExecutionState(0x80000001)  # no sleep while this thread lives
+        if WINDOWS:
+            ctypes.windll.kernel32.SetThreadExecutionState(0x80000001)  # no sleep while this thread lives
+            self.do()
+        else:
+            with linux.awake("A backup is being made or checked"):
+                self.do()
+
+    def do(self):
         self.known = load_book(self.b)
         try:
             for name, k in (("folder on this computer", "here"), ("backup", "there")):
@@ -366,7 +395,7 @@ class Work(threading.Thread):
             raise Stopped
         self.both()  # without the server every file there would look damaged
         if done < len(paths):
-            raise OSError(0, "fka.exe stopped before it had finished")
+            raise OSError(0, f"{system.FKA} stopped before it had finished")
         return out
 
     def judge(self, look):
@@ -729,7 +758,7 @@ class Edit(tk.Toplevel):
         f = ttk.Frame(self, padding=12)
         f.pack()
         self.vars = {}
-        for name, text in (("here", "Folder of your archive on this computer:"), ("there", "Folder of the backup, for example \\\\server\\photos or X:\\Photos:")):
+        for name, text in (("here", "Folder of your archive on this computer:"), ("there", "Folder of the backup, for example " + ("\\\\server\\photos or X:\\Photos:" if WINDOWS else "/media/you/Backup or /mnt/server/photos:"))):
             self.vars[name] = tk.StringVar(self, b[name])
             ttk.Label(f, text=text).pack(anchor="w", pady=(6, 2))
             r = ttk.Frame(f)
@@ -767,7 +796,7 @@ class Edit(tk.Toplevel):
         if error:
             messagebox.showwarning("Backup", error, parent=self)
             return
-        if len({os.path.splitdrive(os.path.realpath(self.b[k]))[0].lower() for k in ("here", "there")}) == 1 and not messagebox.askyesno(
+        if one_drive(self.b) and not messagebox.askyesno(
                 "Backup", "Both folders are on the same drive. If that drive fails, you lose both.\n\nUse it anyway?", icon="warning", default="no", parent=self):
             return
         if not reach(self.b["there"]):

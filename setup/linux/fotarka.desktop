@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Fotarka
+GenericName=Photo and video packer
+GenericName[fr]=Compresseur de photos et vidéos
+Comment=Makes photos and videos smaller without losing anything
+Comment[fr]=Réduit la taille des photos et vidéos sans aucune perte
+Exec=fotarka --view %F
+Icon=fotarka
+Terminal=false
+Categories=Graphics;Photography;
+Keywords=raw;photo;video;backup;compress;archive;fka;
+MimeType=application/x-fotarka;
+StartupWMClass=Fotarka

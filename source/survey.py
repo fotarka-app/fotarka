@@ -1,10 +1,10 @@
 """Two windows of the Tools menu: a test with the user's own photos, and what in a folder is not packed yet."""
 import collections, hashlib, os, shutil, subprocess, tempfile, threading, time, tkinter as tk
 from tkinter import filedialog, messagebox, ttk
-import jobs, options, progress, style
+import jobs, options, progress, style, system
+from system import HIDE
 from tools import HISTORY, Estimate, Tip, Window, clock, lines
 
-HIDE = subprocess.CREATE_NO_WINDOW
 size = style.size
 
 
@@ -236,7 +236,7 @@ class Trial(Worker):
                 raise Stopped
             why, n = "", 0
             if p not in made:
-                why = "fka.exe stopped before it had finished"
+                why = f"{system.FKA} stopped before it had finished"
             else:
                 q, n = made[p]
                 try:

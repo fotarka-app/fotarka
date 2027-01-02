@@ -249,6 +249,15 @@ mod system {
         for which in [1, 2, 15] { if unsafe { signal(which, stopped as extern "C" fn(c_int) as usize) } == 1 { unsafe { signal(which, 1); } } } // 1: somebody wants it ignored (nohup)
     }
 
+    /// May this file be made, with the folders that are missing for it? Yes if it is there already: what happens then is decided later.
+    pub fn can_make(file: &Path) -> bool {
+        extern "C" { fn access(path: *const c_char, what: c_int) -> c_int; }
+        let Ok(f) = std::path::absolute(file) else { return true };
+        if fs::symlink_metadata(&f).is_ok() { return true }
+        let Some(Ok(there)) = f.ancestors().skip(1).find(|p| p.exists()).map(|p| CString::new(p.as_os_str().as_bytes())) else { return true };
+        unsafe { access(there.as_ptr(), 3) == 0 } // 3: to write and to enter
+    }
+
     /// Does this program still run?
     pub fn runs(id: u32) -> bool { c_int::try_from(id).is_ok_and(|id| id > 0 && (unsafe { kill(id, 0) } == 0 || io::Error::last_os_error().kind() == io::ErrorKind::PermissionDenied)) }
 

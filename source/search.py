@@ -1,7 +1,7 @@
 """Windows over all archives: search in them, choose one, and find files that are in one already."""
 import os, subprocess, time, tkinter as tk
 from tkinter import filedialog, messagebox, ttk
-import backup, catalogue, folders, options, progress, style, tools
+import backup, catalogue, folders, options, progress, style, system, tools
 from survey import Stopped, Worker
 
 size = style.size
@@ -194,7 +194,7 @@ class Search(tools.Window):
         self.recolour()
         found.sort(key=lambda t: t[1].state != "here")
         for _, a, r in found[:self.MOST]:
-            up, _, name = r[0].rpartition("\\")
+            up, _, name = r[0].rpartition(os.sep)
             self.known[self.tree.insert("", "end", text=name + (f"   ({up})" if up else ""), values=(size(r[1]), day(r[2]), a.name), tags=() if a.state == "here" else ("away",))] = a, r
         away = sum(a.state != "here" for a in self.all)
         self.status.set((f"{len(found)} file(s) found." + (f" The first {self.MOST} are shown." if len(found) > self.MOST else "") if words else
@@ -238,7 +238,7 @@ class Twice(folders.Work):
         for c in ("In the archive", "Archive"):
             self.tree.column(c, anchor="w"), self.tree.heading(c, anchor="w")
         self.tip = tools.Tip(self.tree, lambda row, column: self.found[row][0] if column == "#0" else self.found[row][3] if column == "#2" else self.found[row][2].place() if column == "#3" else "")
-        self.foot(("Search", self.look), ("Move to the Recycle Bin...", self.remove), ("Known archives...", lambda: Known(self.master, exe, values)))
+        self.foot(("Search", self.look), (f"Move to the {system.BIN}...", self.remove), ("Known archives...", lambda: Known(self.master, exe, values)))
         self.keys[0].configure(style="Main.TButton")
         self.keys[1].configure(state="disabled")
         self.bind("<Return>", lambda e: e.widget.winfo_class() == "TEntry" and self.look())
@@ -332,7 +332,7 @@ class Twice(folders.Work):
             return
         _, out, seen, bad, known = e
         for f in out:
-            up, _, name = f[0].rpartition("\\")
+            up, _, name = f[0].rpartition(os.sep)
             self.found[self.tree.insert("", "end", text=f"{name}   ({up})", values=(size(f[1]), f[3], f[2].name), tags=() if f[2].state == "here" else ("away",))] = f
         self.working(False)
         away = sum(f[2].state != "here" for f in out)
@@ -347,7 +347,7 @@ class Twice(folders.Work):
         files = [self.found[r] for r in rows]
         go = [f for f in files if f[2].state == "here" and tools.has_bin(f[0])]
         if not go:
-            self.status.set("Nothing can be moved: these archives can't be reached at the moment, or the files are on a drive without a Recycle Bin.")
+            self.status.set(f"Nothing can be moved: these archives can't be reached at the moment, or the files are on a drive without a {system.BIN}.")
             return
         self.working(True)
         self.status.set("Testing that these files can be restored from the archives...")
@@ -360,7 +360,7 @@ class Twice(folders.Work):
             groups.setdefault(f[2].now, []).append(f[0])
         before = tools.states([folders.long(p) for p in [*groups, *(f[0] for f in go)]])
         for k, (path, files) in enumerate(groups.items()):
-            name, last = self.write(files), ("fail", "", "fka.exe stopped before it had finished.")
+            name, last = self.write(files), ("fail", "", f"{system.FKA} stopped before it had finished.")
             try:
                 for e in self.engine("same", "--anywhere", "--threads", str(options.count(self.values["threads"])), *(["--low"] if self.values["pack_low"] == "1" else []), "--files", name, files=[(path, os.path.basename(path))]):
                     if e[0] == "part":
@@ -394,7 +394,7 @@ class Twice(folders.Work):
         archives = list(dict.fromkeys(f[2].now for f in go))
         few = lambda l: "\n".join(l[:5]) + (f"\n... and {len(l) - 5} more" if len(l) > 5 else "")
         if style.ask(self, self.NAME, f"{len(go)} file(s), {size(sum(f[1] for f in go))}, have just been restored from the archive and are identical:\n\n{few([f[0] for f in go])}\n\n"
-                     + (f"{left} other file(s) stay where they are.\n\n" if left else "") + f"Move them to the Recycle Bin? They are still in:\n{few(archives)}\n\nYou gain the space when you empty the Recycle Bin.", ["Move to the Recycle Bin"]) != 0:
+                     + (f"{left} other file(s) stay where they are.\n\n" if left else "") + f"Move them to the {system.BIN}? They are still in:\n{few(archives)}\n\nYou gain the space when you empty the {system.BIN}.", [f"Move to the {system.BIN}"]) != 0:
             self.status.set("All files stay where they are.")
             return
         now = tools.states([folders.long(p) for p in [*archives, *(f[0] for f in go)]])
@@ -404,7 +404,7 @@ class Twice(folders.Work):
             self.tree.delete(r)
             del self.found[r]
         left += len(go) - len(gone)
-        self.status.set(f"{len(gone)} file(s) are now in the Recycle Bin. You gain the space when you empty it." + (f" {left} stay." if left else "") + (f"\n{why}" if why else ""))
+        self.status.set(f"{len(gone)} file(s) are now in the {system.BIN}. You gain the space when you empty it." + (f" {left} stay." if left else "") + (f"\n{why}" if why else ""))
         self.working(False)
 
     @staticmethod

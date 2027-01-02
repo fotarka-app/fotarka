@@ -14,6 +14,7 @@ shell.DragAcceptFiles.argtypes = [w.HWND, w.BOOL]
 shell.DragQueryFileW.argtypes = [ctypes.c_void_p, w.UINT, w.LPWSTR, w.UINT]
 shell.DragQueryFileW.restype = w.UINT
 shell.DragFinish.argtypes = [ctypes.c_void_p]
+OUT = True
 _alive = []  # Windows keeps calling these, so they must never be garbage collected
 
 

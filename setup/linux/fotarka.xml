@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-fotarka">
+    <comment>Packed photo, video or folder</comment>
+    <comment xml:lang="fr">Photo, vidéo ou dossier compressé</comment>
+    <icon name="fotarka"/>
+    <glob pattern="*.fka"/>
+    <glob pattern="*.arwz"/>
+  </mime-type>
+</mime-info>

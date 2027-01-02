@@ -1,20 +1,29 @@
 """How the windows look and where they open: light or dark colours, and always near the window they belong to."""
-import contextlib, ctypes, gc, tkinter as tk, winreg
+import contextlib, ctypes, gc, tkinter as tk
 from ctypes import wintypes as w
 from tkinter import font, messagebox, ttk
+import system
+from system import FONT, MONO, WINDOWS, wheel
+if WINDOWS:
+    import winreg
+else:
+    import linux
 
 LIGHT = dict(back="#f0f0f0", field="#ffffff", text="#000000", grey="#666666", good="#14703a", bad="#b00020", warn="#8a5300", line="#d0d0d0", button="#e6e6e6", over="#dcecfa",
              choice="#0078d7", bar="#2a78d6", tip="#ffffe8", tip_text="#222222")
 DARK = dict(back="#202124", field="#2a2b2f", text="#e8e8ea", grey="#a4a7ae", good="#6fd08c", bad="#ff8a8a", warn="#f0b45a", line="#4a4c52", button="#34363b", over="#43464d",
             choice="#2f62a0", bar="#5a9be8", tip="#3a3c42", tip_text="#f2f2f2")
-MODES = {"auto": "As Windows", "light": "Light", "dark": "Dark"}
+MODES = {"auto": "As Windows" if WINDOWS else "As the desktop", "light": "Light", "dark": "Dark"}
 C = dict(LIGHT)
+WIDE = 525 if WINDOWS else 660  # lines of text in Options: the letters are larger on Linux
 _first = {}  # the theme that ttk begins with
 
 
 def dark(mode):
     if mode != "auto":
         return mode == "dark"
+    if not WINDOWS:
+        return linux.dark()
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize") as k:
             return winreg.QueryValueEx(k, "AppsUseLightTheme")[0] == 0
@@ -22,10 +31,21 @@ def dark(mode):
         return False
 
 
+def own():
+    """Are the colours ours? Windows draws its own light windows; on Linux everything is drawn by Tk."""
+    return not WINDOWS or C["back"] == DARK["back"]
+
+
+def ground():
+    return C["back"] if own() else "SystemButtonFace"
+
+
 def apply(root, mode):
     """Colours for all windows that are open or will be opened."""
-    is_dark = dark(mode)
-    C.update(DARK if is_dark else LIGHT)
+    C.update(DARK if dark(mode) else LIGHT)
+    is_dark = own()
+    if "theme" not in _first and not WINDOWS:
+        linux.fonts(root)
     s = ttk.Style(root)
     _first.setdefault("theme", s.theme_use())
     # Windows draws its own buttons, and only in light colours. The dark ones are drawn by Tk.
@@ -82,14 +102,16 @@ def apply(root, mode):
 
 
 def title_bar(window, is_dark):
+    if not WINDOWS:
+        return  # the desktop draws it
     on = ctypes.c_int(is_dark)
     ctypes.windll.dwmapi.DwmSetWindowAttribute(w.HWND(int(window.wm_frame(), 16)), 20, ctypes.byref(on), 4)
 
 
 def paint(window):
     """The parts of a window that ttk doesn't draw: its ground, its title bar, its menus."""
-    is_dark = C["back"] == DARK["back"]
-    window.configure(background=C["back"] if is_dark else "SystemButtonFace")
+    is_dark = own()
+    window.configure(background=ground())
     window.update_idletasks()
     title_bar(window, is_dark)
     if not getattr(window, "titled", False):  # Tk can give a window a new handle when it is shown: that one begins with a light title bar
@@ -108,22 +130,39 @@ def paint(window):
 
 
 # -- places
-class Info(ctypes.Structure):
-    _fields_ = [("size", w.DWORD), ("all", w.RECT), ("work", w.RECT), ("flags", w.DWORD)]
+if WINDOWS:
+    class Info(ctypes.Structure):
+        _fields_ = [("size", w.DWORD), ("all", w.RECT), ("work", w.RECT), ("flags", w.DWORD)]
 
 
-user = ctypes.WinDLL("user32")
-user.MonitorFromPoint.argtypes, user.MonitorFromPoint.restype = [w.POINT, w.DWORD], w.HANDLE
-user.GetMonitorInfoW.argtypes = [w.HANDLE, ctypes.c_void_p]
+    user = ctypes.WinDLL("user32")
+    user.MonitorFromPoint.argtypes, user.MonitorFromPoint.restype = [w.POINT, w.DWORD], w.HANDLE
+    user.GetMonitorInfoW.argtypes = [w.HANDLE, ctypes.c_void_p]
 
 
-def screen(x, y, near=True):
-    """The usable part of the screen at this point: (left, top, right, bottom). None if there is no screen, and `near` is off."""
-    m = user.MonitorFromPoint(w.POINT(int(x), int(y)), 2 if near else 0)
-    i = Info(ctypes.sizeof(Info))
-    if not m or not user.GetMonitorInfoW(m, ctypes.byref(i)):
-        return None
-    return i.work.left, i.work.top, i.work.right, i.work.bottom
+    def screen(x, y, near=True):
+        """The usable part of the screen at this point: (left, top, right, bottom). None if there is no screen, and `near` is off."""
+        m = user.MonitorFromPoint(w.POINT(int(x), int(y)), 2 if near else 0)
+        i = Info(ctypes.sizeof(Info))
+        if not m or not user.GetMonitorInfoW(m, ctypes.byref(i)):
+            return None
+        return i.work.left, i.work.top, i.work.right, i.work.bottom
+else:
+    from linux import screen
+
+
+def asked(window):
+    """The size that was given to a window, or (1, 1): as large as what is in it."""
+    if not WINDOWS:
+        return getattr(window, "asked_size", (1, 1))
+    return tuple(int(n) for n in window.geometry().split("+")[0].split("x"))
+
+
+def put(window, x, y, size=""):
+    """Where a window opens. On Linux the desktop decides that itself, unless it hears that somebody wants it so."""
+    if not WINDOWS:
+        window.positionfrom("user")
+    window.geometry(f"{size}+{x}+{y}")
 
 
 def middle(area, wide, high):
@@ -139,20 +178,22 @@ def shown(parent):
     return parent if top.state() != "withdrawn" else next((c for c in reversed(top.winfo_children()) if isinstance(c, tk.Toplevel) and c.winfo_viewable()), None)
 
 
-slots = []  # kept as long as the program runs
+if WINDOWS:
+    slots = []  # kept as long as the program runs
 
-
-def slot():
-    """How many of these windows are open already, in all our programs: each stands a little lower than the one before."""
-    k = ctypes.WinDLL("kernel32", use_last_error=True)
-    k.CreateMutexW.restype, k.CreateMutexW.argtypes = ctypes.c_void_p, [ctypes.c_void_p, ctypes.c_int, ctypes.c_wchar_p]
-    for n in range(10):
-        h = k.CreateMutexW(None, 0, f"Local\\FotarkaSmall{n}")
-        if ctypes.get_last_error() != 183:
-            slots.append(h)
-            return n
-        k.CloseHandle(ctypes.c_void_p(h))
-    return 0
+    def slot():
+        """How many of these windows are open already, in all our programs: each stands a little lower than the one before."""
+        k = ctypes.WinDLL("kernel32", use_last_error=True)
+        k.CreateMutexW.restype, k.CreateMutexW.argtypes = ctypes.c_void_p, [ctypes.c_void_p, ctypes.c_int, ctypes.c_wchar_p]
+        for n in range(10):
+            h = k.CreateMutexW(None, 0, f"Local\\FotarkaSmall{n}")
+            if ctypes.get_last_error() != 183:
+                slots.append(h)
+                return n
+            k.CloseHandle(ctypes.c_void_p(h))
+        return 0
+else:
+    from linux import slot
 
 
 def stand(window):
@@ -161,10 +202,10 @@ def stand(window):
     paint(window)
     x, y = window.winfo_pointerxy()
     left, top, right, bottom = screen(x, y) or (0, 0, window.winfo_screenwidth(), window.winfo_screenheight())
-    asked = [int(n) for n in window.geometry().split("+")[0].split("x")]
-    wide, high = asked if asked[0] > 1 else (window.winfo_reqwidth(), window.winfo_reqheight())
+    size = asked(window)
+    wide, high = size if size[0] > 1 else (window.winfo_reqwidth(), window.winfo_reqheight())
     n = 34 * slot()
-    window.geometry(f"+{max(left, min(left + (right - left - wide) // 2 + n, right - wide))}+{max(top, min(top + (bottom - top - high) // 2 + n, bottom - high - 32))}")
+    put(window, max(left, min(left + (right - left - wide) // 2 + n, right - wide)), max(top, min(top + (bottom - top - high) // 2 + n, bottom - high - 32)))
     window.deiconify()
     window.lift()
     window.focus_force()
@@ -181,22 +222,23 @@ def near(window, parent):
         return
     if parent.winfo_viewable():
         wide, high = (max(a, b) for a, b in ((window.winfo_reqwidth(), 0), (window.winfo_reqheight(), 0)))
-        size = window.geometry().split("+")[0].split("x")
-        if int(size[0]) > 1:  # a size was asked for
-            wide, high = int(size[0]), int(size[1])
+        size = asked(window)
+        if size[0] > 1:  # a size was asked for
+            wide, high = size
         x, y = middle((parent.winfo_rootx(), parent.winfo_rooty(), parent.winfo_width(), parent.winfo_height()), wide, high + 32)
-        window.geometry(f"+{x}+{y}")
+        put(window, x, y)
     window.deiconify()
     window.focus_set()
 
 
-HOOK = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, ctypes.c_int, w.WPARAM, w.LPARAM)
-user.SetWindowsHookExW.argtypes, user.SetWindowsHookExW.restype = [ctypes.c_int, HOOK, w.HINSTANCE, w.DWORD], ctypes.c_void_p
-user.UnhookWindowsHookEx.argtypes = [ctypes.c_void_p]
-user.CallNextHookEx.argtypes, user.CallNextHookEx.restype = [ctypes.c_void_p, ctypes.c_int, w.WPARAM, w.LPARAM], ctypes.c_ssize_t
-user.SetWindowPos.argtypes = [w.HWND, w.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, w.UINT]
-user.GetWindowRect.argtypes = [w.HWND, ctypes.c_void_p]
-user.GetClassNameW.argtypes = [w.HWND, w.LPWSTR, ctypes.c_int]
+if WINDOWS:
+    HOOK = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, ctypes.c_int, w.WPARAM, w.LPARAM)
+    user.SetWindowsHookExW.argtypes, user.SetWindowsHookExW.restype = [ctypes.c_int, HOOK, w.HINSTANCE, w.DWORD], ctypes.c_void_p
+    user.UnhookWindowsHookEx.argtypes = [ctypes.c_void_p]
+    user.CallNextHookEx.argtypes, user.CallNextHookEx.restype = [ctypes.c_void_p, ctypes.c_int, w.WPARAM, w.LPARAM], ctypes.c_ssize_t
+    user.SetWindowPos.argtypes = [w.HWND, w.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, w.UINT]
+    user.GetWindowRect.argtypes = [w.HWND, ctypes.c_void_p]
+    user.GetClassNameW.argtypes = [w.HWND, w.LPWSTR, ctypes.c_int]
 _show = messagebox.Message.show
 
 
@@ -206,7 +248,7 @@ def _show_near(self, **options):
     parent = parent and shown(parent.winfo_toplevel())
     if parent:
         options["parent"] = parent
-    if not parent or not parent.winfo_viewable():
+    if not parent or not parent.winfo_viewable() or not WINDOWS:  # Tk puts its own messages over the window
         return _show(self, **options)
     area = parent.winfo_rootx(), parent.winfo_rooty(), parent.winfo_width(), parent.winfo_height()
     moved = []

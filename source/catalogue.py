@@ -3,17 +3,19 @@ Each archive has a small file of its own in our settings: a line about the archi
 import ctypes, hashlib, json, os, subprocess, threading, time
 from ctypes import wintypes as w
 import options
-from survey import HIDE
+import system
+from system import HIDE, WINDOWS
 
 FOLDER = os.path.join(options.FOLDER, "archives")
-kernel = ctypes.WinDLL("kernel32")
-kernel.GetVolumeInformationW.argtypes = [w.LPCWSTR, w.LPWSTR, w.DWORD, ctypes.POINTER(w.DWORD), ctypes.c_void_p, ctypes.c_void_p, w.LPWSTR, w.DWORD]
-kernel.GetDriveTypeW.argtypes = [w.LPCWSTR]
+if WINDOWS:
+    kernel = ctypes.WinDLL("kernel32")
+    kernel.GetVolumeInformationW.argtypes = [w.LPCWSTR, w.LPWSTR, w.DWORD, ctypes.POINTER(w.DWORD), ctypes.c_void_p, ctypes.c_void_p, w.LPWSTR, w.DWORD]
+    kernel.GetDriveTypeW.argtypes = [w.LPCWSTR]
 
 
 def volume(drive):
     """The name and the number of a disk of this computer. Letters change, and the number stays. Nothing for network drives."""
-    if len(drive) != 2 or kernel.GetDriveTypeW(drive + "\\") not in (2, 3):
+    if not WINDOWS or len(drive) != 2 or kernel.GetDriveTypeW(drive + "\\") not in (2, 3):
         return "", ""
     name, number = ctypes.create_unicode_buffer(261), w.DWORD()
     if not kernel.GetVolumeInformationW(drive + "\\", name, 261, ctypes.byref(number), None, None, None, 0):
@@ -42,7 +44,7 @@ class Archive:
 
     def place(self):
         """In words: where it is."""
-        disk = f'"{self.label}"' if self.label else os.path.splitdrive(self.path)[0]
+        disk = f'"{self.label}"' if self.label else system.drive(self.path)
         return {"here": self.now, "away": f"Not connected: {disk}, {self.path}", "gone": f"No longer there: {self.path}"}.get(self.state, self.path)
 
 
@@ -99,10 +101,11 @@ def load():
 
 def find(archives, most=5):
     """Which of them are there now? A server that is off can take Windows long: after `most` seconds it counts as not connected."""
-    disks = {v[1]: d for d in (d.rstrip("\\") for d in os.listdrives()) if (v := volume(d))[1]}
+    disks = {v[1]: d for d in (d.rstrip("\\") for d in (os.listdrives() if WINDOWS else ())) if (v := volume(d))[1]}
     roots, ends = {}, []
     for a in archives:
-        drive, rest = os.path.splitdrive(a.path)
+        drive = system.drive(a.path)
+        rest = a.path[len(drive):]
         a.state, a.now = "away", None
         if a.serial:
             if a.serial in disks:
@@ -112,7 +115,7 @@ def find(archives, most=5):
             roots.setdefault(drive, []).append(a)
 
     def ask(drive, all):
-        if os.path.isdir(drive + "\\"):
+        if system.connected(drive):
             for p, a in [(a.path, a) for a in all]:
                 there[p] = os.path.isfile(p)
     there = {}

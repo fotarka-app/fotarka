@@ -1,10 +1,12 @@
 """The windows of the Tools menu: free up space, cache, statistics, estimate, saved tasks and Lightroom."""
-import collections, ctypes, datetime, os, shutil, struct, subprocess, tempfile, threading, time, tkinter as tk
+import collections, ctypes, datetime, os, shlex, shutil, struct, subprocess, tempfile, threading, time, tkinter as tk
 from ctypes import wintypes as w
 from tkinter import filedialog, font, messagebox, ttk
-import jobs, options, progress, style
+import jobs, options, progress, style, system
+from system import HIDE, WINDOWS
+if not WINDOWS:
+    import linux
 
-HIDE = subprocess.CREATE_NO_WINDOW
 HISTORY = os.path.join(options.FOLDER, "history.tsv")
 CACHED = os.path.join(options.FOLDER, "cached.tsv")
 size = style.size
@@ -24,24 +26,27 @@ def lines(path):
 
 
 # -- the Recycle Bin
-class Operation(ctypes.Structure):
-    _fields_ = [("window", w.HWND), ("what", w.UINT), ("source", w.LPCWSTR), ("to", w.LPCWSTR), ("flags", w.WORD),
-                ("stopped", w.BOOL), ("names", ctypes.c_void_p), ("title", w.LPCWSTR)]
+if WINDOWS:
+    class Operation(ctypes.Structure):
+        _fields_ = [("window", w.HWND), ("what", w.UINT), ("source", w.LPCWSTR), ("to", w.LPCWSTR), ("flags", w.WORD),
+                    ("stopped", w.BOOL), ("names", ctypes.c_void_p), ("title", w.LPCWSTR)]
 
 
-def has_bin(path):
-    """Network drives and memory cards have no Recycle Bin: Windows would delete for good."""
-    drive = os.path.splitdrive(os.path.abspath(path))[0] + "\\"
-    return not drive.startswith("\\\\") and ctypes.windll.kernel32.GetDriveTypeW(drive) == 3
+    def has_bin(path):
+        """Network drives and memory cards have no Recycle Bin: Windows would delete for good."""
+        drive = os.path.splitdrive(os.path.abspath(path))[0] + "\\"
+        return not drive.startswith("\\\\") and ctypes.windll.kernel32.GetDriveTypeW(drive) == 3
 
 
-def recycle(paths, window=0):
-    """Moves files to the Recycle Bin. Returns those that are gone from their place. Windows asks when a file doesn't fit there."""
-    paths = [os.path.abspath(p) for p in paths if has_bin(p)]
-    for k in range(0, len(paths), 200):
-        op = Operation(window, 3, "\0".join(paths[k:k + 200]) + "\0", None, 0x40 | 0x10 | 0x4000, False, None, None)
-        ctypes.windll.shell32.SHFileOperationW(ctypes.byref(op))
-    return [p for p in paths if not os.path.exists(p)]
+    def recycle(paths, window=0):
+        """Moves files to the Recycle Bin. Returns those that are gone from their place. Windows asks when a file doesn't fit there."""
+        paths = [os.path.abspath(p) for p in paths if has_bin(p)]
+        for k in range(0, len(paths), 200):
+            op = Operation(window, 3, "\0".join(paths[k:k + 200]) + "\0", None, 0x40 | 0x10 | 0x4000, False, None, None)
+            ctypes.windll.shell32.SHFileOperationW(ctypes.byref(op))
+        return [p for p in paths if not os.path.exists(p)]
+else:
+    from linux import has_bin, recycle
 
 
 def states(paths):
@@ -61,7 +66,7 @@ class Tip:
     def __init__(self, tree, text):
         self.tree, self.text, self.cell, self.timer, self.box = tree, text, None, None, None
         self.tree.bind("<Motion>", self.over, add=True)
-        for e in ("<Leave>", "<ButtonPress>", "<MouseWheel>", "<Key>"):
+        for e in ("<Leave>", "<ButtonPress>", "<MouseWheel>", "<Key>"):  # (on Linux the wheel is a button)
             self.tree.bind(e, self.hide, add=True)
 
     def over(self, e):
@@ -173,16 +178,16 @@ def free_space(app, found, failed, kept=0):
     if not here:
         messagebox.showinfo("Free up space", "None of the originals can be removed." + (f"\n\n{failed} file(s) are different from the packed version, or their .fka file has a problem." if failed else "")
                             + (f"\n\n{kept} file(s) stay because they are not packed yet, or because packing doesn't make them smaller. The list shows which ones." if kept else "")
-                            + (f"\n\n{away} file(s) are on a drive without a Recycle Bin. They stay where they are." if away else ""))
+                            + (f"\n\n{away} file(s) are on a drive without a {system.BIN}. They stay where they are." if away else ""))
         return []
     total, hurt = sum(f[1] for f in here), [f"{os.path.basename(f[0])}: {f[4]}" for f in here if f[4]]
     if not messagebox.askyesno("Free up space", f"{len(here)} original(s), {size(total)}, are packed and can be restored exactly. This has just been tested.\n\n"
                                + (f"BUT {len(hurt)} of these originals look{'s' if len(hurt) == 1 else ''} damaged, and restoring gives you the same damaged file. If there is still a good copy on the camera card or in a backup, copy it from there first:\n"
                                   + "\n".join(hurt[:8]) + (f"\n... and {len(hurt) - 8} more" if len(hurt) > 8 else "") + "\n\n" if hurt else "")
-                               + f"Move these originals to the Recycle Bin? The .fka files take up {size(sum(f[2] for f in here))}. You gain the space when you empty the Recycle Bin."
+                               + f"Move these originals to the {system.BIN}? The .fka files take up {size(sum(f[2] for f in here))}. You gain the space when you empty the {system.BIN}."
                                + (f"\n\n{failed} other file(s) stay: they are different from the packed version, or their .fka file has a problem." if failed else "")
                                + (f"\n\n{kept} other file(s) stay: they are not packed yet, or packing doesn't make them smaller." if kept else "")
-                               + (f"\n\n{away} file(s) on drives without a Recycle Bin stay too." if away else "")
+                               + (f"\n\n{away} file(s) on drives without a {system.BIN} stay too." if away else "")
                                + "\n\nLightroom shows photos as missing when their originals are gone. For photos that are in a catalog, use the Lightroom plug-in instead (Tools).", default="no", icon="warning"):
         return []
     now = states(f[0] for f in here)
@@ -227,7 +232,7 @@ def rename(paths):
         new = options.plain(p) + options.PACKED[0]
         try:
             original_size(p)  # is it really one of ours?
-            os.rename(p, new)  # Windows refuses when the name is taken
+            system.rename_new(p, new)
             done[p] = new
         except (OSError, ValueError, struct.error) as e:
             failed.append(f"{os.path.basename(p)}: {getattr(e, 'strerror', None) or 'not one of our files'}")
@@ -279,7 +284,7 @@ class Cache(Window):
 
     def open(self):
         for f in self.tree.selection()[:3]:
-            os.startfile(f)
+            system.open_file(f)
 
     def remove(self):
         chosen = [x for f in self.tree.selection() for x in self.copies.get(f, [])]
@@ -336,6 +341,8 @@ def history(more=()):
 
 def append(path, data):
     """Puts this at the end in one step. Python looks for the end first and writes then: what fka.exe wrote in between would be lost."""
+    if not WINDOWS:
+        return linux.append(path, data)
     k = ctypes.WinDLL("kernel32", use_last_error=True)
     k.CreateFileW.argtypes, k.CreateFileW.restype = [ctypes.c_wchar_p, ctypes.c_uint, ctypes.c_uint, ctypes.c_void_p, ctypes.c_uint, ctypes.c_uint, ctypes.c_void_p], ctypes.c_void_p
     k.WriteFile.argtypes, k.CloseHandle.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_uint, ctypes.c_void_p, ctypes.c_void_p], [ctypes.c_void_p]
@@ -378,7 +385,7 @@ class Statistics(Window):
     def __init__(self, root):
         super().__init__(root, "Statistics", "820x620")
         self.more = []
-        self.big = ttk.Label(self.body, font=("Segoe UI", 22))
+        self.big = ttk.Label(self.body, font=(style.FONT, 22))
         self.big.pack(anchor="w")
         self.small = ttk.Label(self.body, style="Grey.TLabel")
         progress.turn(self.small, lambda: self.waits)
@@ -503,15 +510,15 @@ class Statistics(Window):
             x, h = 10 + step * (k + .5), max(1, room * max(v, 0) / top)
             half = min(18, step / 2 - 3)
             c.create_rectangle(x - half, base - h, x + half, base, fill=style.C["bar"], outline="")
-            c.create_text(x, base - h - 9, text=size(v), fill=style.C["text"], font=("Segoe UI", 8))
-            c.create_text(x, base + 11, text=name, fill=style.C["grey"], font=("Segoe UI", 8))
+            c.create_text(x, base - h - 9, text=size(v), fill=style.C["text"], font=(style.FONT, 8))
+            c.create_text(x, base + 11, text=name, fill=style.C["grey"], font=(style.FONT, 8))
 
 
 # -- estimate
 class Estimate(Window):
     def __init__(self, root, exe, items, threads):
         super().__init__(root, "Estimate", "780x440")
-        self.head = ttk.Label(self.body, text="Packing a few files of each type to measure the savings...", font=("Segoe UI", 13))
+        self.head = ttk.Label(self.body, text="Packing a few files of each type to measure the savings...", font=(style.FONT, 13))
         self.head.pack(anchor="w")
         self.ended = False
         progress.turn(self.head, lambda: not self.ended)
@@ -571,7 +578,7 @@ class Schedule(Window):
         super().__init__(root, "Schedule and watched folders" if jobs.SCHEDULE else "Saved tasks", "980x470")
         self.values = values
         self.note("Save checks and folders here that you need again and again, and start them with \"Run now\". They run in the background, and you only see a message when something is wrong. "
-                  "Windows can't start them automatically for now, because Microsoft Defender blocks unsigned programs that use scheduled tasks." if not jobs.SCHEDULE else
+                  + ("Windows can't start them automatically for now, because Microsoft Defender blocks unsigned programs that use scheduled tasks." if WINDOWS else "They don't start by themselves.") if not jobs.SCHEDULE else
                   "Windows starts these tasks by itself, even when this window is closed, as long as you are signed in. If the computer was off, a task runs as soon as possible afterwards. "
                   "You only see a message when something is wrong. A laptop on battery power waits, unless you allow the task to run on battery.")
         self.tree = self.table(self.body, (("Folders", 320), ("Last time", 290)), ("Task", 330), 8, "browse")
@@ -631,7 +638,8 @@ class Schedule(Window):
             try:
                 if error := jobs.missing(j):
                     raise OSError(error)
-                subprocess.Popen(f'"{exe}" {script}--job {j["id"]}')
+                line = f'"{exe}" {script}--job {j["id"]}'
+                subprocess.Popen(line if WINDOWS else shlex.split(line))
             except OSError as e:
                 messagebox.showerror(self.title(), f"This can't be started: {e}", parent=self)
                 return
@@ -640,7 +648,7 @@ class Schedule(Window):
     def report(self):
         if j := self.chosen():
             if j.get("report") and os.path.exists(j["report"]):
-                os.startfile(j["report"])
+                system.open_file(j["report"])
             else:
                 messagebox.showinfo(self.title(), "There is no report yet.", parent=self)
 
@@ -807,9 +815,9 @@ class Lightroom(Window):
     def __init__(self, root, here, exe):
         super().__init__(root, "Lightroom plug-in", "720x420")
         self.here, self.exe = here, exe
-        ttk.Label(self.body, text="Pack and restore photos inside Lightroom Classic", font=("Segoe UI", 13)).pack(anchor="w")
+        ttk.Label(self.body, text="Pack and restore photos inside Lightroom Classic", font=(style.FONT, 13)).pack(anchor="w")
         self.note("In Lightroom's Library, select photos, then open Library > Plug-in Extras:\n\n"
-                  "Archive the selected photos: packs the originals, tests every packed file, and then moves the originals to the Recycle Bin. Ratings, keywords and edits stay in the catalog. "
+                  f"Archive the selected photos: packs the originals, tests every packed file, and then moves the originals to the {system.BIN}. Ratings, keywords and edits stay in the catalog. "
                   "Lightroom shows these photos as missing, but you can still see them. If they have Smart Previews, you can still edit them too.\n\n"
                   "Bring the selected photos back: restores the originals to the same place, and Lightroom finds them again.", pady=8)
         self.there = ttk.Label(self.body)

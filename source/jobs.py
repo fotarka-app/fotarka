@@ -2,9 +2,9 @@
 Windows' Task Scheduler runs "Fotarka.exe --job ID". Nothing stays in memory in between."""
 import datetime, json, os, subprocess, sys, tempfile, threading, time, uuid
 from xml.sax.saxutils import escape
-import options
+import options, system
+from system import HIDE, WINDOWS
 
-HIDE = subprocess.CREATE_NO_WINDOW
 FILE = os.path.join(options.FOLDER, "jobs.json")
 REPORTS = os.path.join(options.FOLDER, "reports")
 KEPT = os.path.join(options.FOLDER, "kept.tsv")  # files that can't be made smaller: not tried again every time
@@ -52,6 +52,8 @@ def command():
     """This program: the .exe, or Python with the script."""
     if getattr(sys, "frozen", False):
         return sys.executable, ""
+    if not WINDOWS:
+        return sys.executable, f'"{os.path.join(os.path.dirname(os.path.abspath(__file__)), "app.pyw")}" '
     w = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
     return w, f'"{os.path.join(os.path.dirname(os.path.abspath(__file__)), "app.pyw")}" '
 
@@ -101,6 +103,8 @@ def missing(job):
 
 
 def unschedule(job):
+    if not WINDOWS:
+        return ""
     if job.get("home") != "Fotarka":  # not taken over from ARW Packer yet
         return schtasks("/Delete", "/F", "/TN", f"{OLD_GROUP}\\{job['id']}")
     return schtasks("/Delete", "/F", "/TN", f"{GROUP}\\{job['id']}")
@@ -114,7 +118,7 @@ def ours(job):
 
 def switch_off():
     """Tasks that an older version made in Windows for this copy of the program are removed there. They stay in the list. Returns those that were removed."""
-    if SCHEDULE:
+    if SCHEDULE or not WINDOWS:
         return []
     done, gone = set(), []
     for j in load():
@@ -184,7 +188,7 @@ class Run:
             for line in p.stdout:
                 yield line.rstrip("\n").split("\t")
             if p.wait() not in (0, 1):
-                self.say(f"fka.exe stopped before it had finished (error {p.returncode & 0xffffffff:x}). What it had finished is complete, the rest is done next time", True)
+                self.say(f"{system.FKA} stopped before it had finished (error {p.returncode & 0xffffffff:x}). What it had finished is complete, the rest is done next time", True)
         finally:
             self.stop()
             if name:

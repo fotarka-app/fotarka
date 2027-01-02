@@ -34,7 +34,7 @@ You will find the program in `dist\Fotarka` (start `Fotarka.exe`) and the instal
 
 ## Linux
 
-On Linux, only the command-line program `fka` exists so far. There is no window yet. [What is different there](guide.md#linux)
+This makes a package for Ubuntu 24.04 or later and Debian 13 or later. [What is different on Linux](guide.md#linux)
 
 1. Install [Rust](https://rustup.rs) and a C compiler, which is only used for linking. On Ubuntu: `sudo apt install gcc git`
 2. Build:
@@ -45,7 +45,15 @@ On Linux, only the command-line program `fka` exists so far. There is no window 
    sh build.sh
    ```
 
-You will find the program in `dist`. Copy `fka` to a folder in your `PATH`, such as `~/.local/bin`. To test it, run `python3 tests/test_linux.py`.
+3. Install the package. This also installs what it needs, such as Python's Tkinter and Pillow:
+
+   ```sh
+   sudo apt install ./dist/fotarka_*.deb
+   ```
+
+On other systems, the command-line program is in `dist`: copy `fka` to a folder in your `PATH`, such as `~/.local/bin`. The window needs Python 3.12 or later with Tkinter and Pillow. Copy `fka` to `source`, and run `python3 source/app.pyw`.
+
+To test it, run `python3 tests/test_linux.py` and `python3 tests/test_linux_window.py`. To run one of the Windows tests on Linux, use `python3 tests/on_linux.py test_backup.py`: it skips what only Windows has.
 
 ## How the source code is organized
 
@@ -55,7 +63,7 @@ You will find the program in `dist`. Copy `fka` to a folder in your `PATH`, such
 | `source/*.py`, `source/app.pyw` | The program window, written in Python with Tkinter |
 | `source/lightroom` | The Lightroom Classic plug-in |
 | `source/logo` | The logo as an editable vector file |
-| `setup` | The Inno Setup script for the installer |
+| `setup` | The Inno Setup script for the installer, and the package for Linux |
 | `tests` | The tests |
 
 The programs that run on the graphics card are `waves.comp` (photos) and `tides.comp` (videos) in `source/engine/src/gpu`. The compiled versions (`waves*.spv`, `tides*.spv`) are included, so you only need this command after changing one of them:
