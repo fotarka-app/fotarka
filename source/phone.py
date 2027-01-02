@@ -632,7 +632,7 @@ class Server:
             pack, good = self.values["keep"] == "fka" and not options.packed(done), False
             try:
                 self.promise(done, pack)
-                h = backup.copy(p, done, self.halt)[2]
+                h = backup.copy(p, done, self.halt, top=self.folder)[2]
                 if (original(long(done)) if options.packed(p) else (size, h)) != (size, sha):  # it isn't what it was any more
                     options.gone(long(done))
                     self.index.drop(p)
@@ -698,7 +698,7 @@ class Server:
         if not mine:
             raise Refused("This file is being received already.")
         try:
-            copies.make(m["top"], place)  # after this file counts as busy: `leave` keeps the folder then
+            backup.make(m["top"], place)  # after this file counts as busy: `leave` keeps the folder then
             c = Coming(phone, dict(m, sha=sha, size=size, bytes=total, packed=packed, sum=whole), part, self.halt)
             if shutil.disk_usage(long(place)).free < total - c.at + (size if packed and self.values["keep"] == "plain" else 0) + (200 << 20):
                 c.close()
@@ -748,7 +748,7 @@ class Server:
         fka = self.values["keep"] == "fka"
         pack, end = fka and not m["packed"], to + (options.PACKED[0] if fka and m["packed"] else "")
         try:
-            copies.make(m["top"], os.path.dirname(to))
+            backup.make(m["top"], os.path.dirname(to))
             self.promise(end, pack)
             done = self.store_packed(c, to, fka) if m["packed"] else self.store_plain(c, to)
         finally:

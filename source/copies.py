@@ -33,20 +33,6 @@ def within(path, top):
     return system.same(path).startswith(system.same(os.path.join(top, "")))
 
 
-def make(top, folder):
-    """Makes a folder in another one. That one isn't made: if it isn't there, its drive or server is away, and the files would go to a wrong place."""
-    if not os.path.isdir(long(top)):
-        raise FileNotFoundError(2, f"{top} can't be reached")
-    at = top
-    for part in filter(None, folder[len(top):].split(os.sep)):
-        at = os.path.join(at, part)
-        try:
-            os.mkdir(long(at))
-        except FileExistsError:
-            if not os.path.isdir(long(at)):
-                raise
-
-
 def called(top):
     """The name of a folder, also of a whole drive or of what a server shares."""
     from phone import clean
@@ -238,8 +224,7 @@ class Second:
         for k in range(1, 100000):
             to = os.path.join(folder, stem + (f" ({k})" if k > 1 else "") + kind + end)
             if not os.path.lexists(long(to)):
-                make(where, folder)
-                sha = backup.copy(source, to, halt)[2]
+                sha = backup.copy(source, to, halt, top=where)[2]
                 break
             if os.path.isfile(long(to)) and os.path.getsize(long(to)) == os.path.getsize(long(source)):
                 mine = mine or digest(source, halt, fresh=True)

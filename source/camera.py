@@ -4,7 +4,7 @@ This is the part of FTP (RFC 959, 2428 and 4217) that a camera needs to send, an
 Every photo goes the same way as those of a phone: it gets its name when it is complete and was read again from the disk, and only then the camera hears that it has arrived.
 FTP has no checksum, and a camera that is switched off in the middle looks as if the file had ended. So the file itself is asked whether its end is there."""
 import contextlib, hashlib, hmac, ipaddress, math, os, re, secrets, select, shutil, socket, ssl, struct, threading, time, uuid
-import copies, options, phone, system
+import backup, options, phone, system
 from backup import digest, long
 from system import WINDOWS
 if not WINDOWS:
@@ -225,6 +225,7 @@ class Cameras:
     """Listens for cameras, as long as it is open. `server` is the one of phone.py: its folder, its lists and its settings count here too."""
     def __init__(self, server, host=None):
         self.server, self.context, self.open, self.visits = server, context(), True, set()
+        self.began = time.monotonic()
         self.socket = socket.create_server((host or "", server.values["camera_port"]))
         self.port = self.socket.getsockname()[1]
         self.socket.settimeout(.2)
@@ -583,7 +584,7 @@ class Visit:
         s.tell("camera", "open" if isinstance(way, Plain) else "hidden")
         mine = True
         try:
-            copies.make(top, os.path.dirname(part))
+            backup.make(top, os.path.dirname(part))
             with open(long(part), "xb") as f:
                 while True:
                     if n % (64 << 20) < len(room) and not enough():
@@ -613,6 +614,7 @@ class Visit:
             who = dict(id="camera", name=facts.model or "Camera")
             plain = re.sub(r"^(.{8})_\d{1,3}(\.\w+)$", r"\1\2", name)  # the camera adds _1 when it sends one again that was interrupted
             sha = h.hexdigest()
+            s.index.ready.wait(max(0, self.cameras.began + 10 - time.monotonic()))  # right after the start the list isn't ready yet. A large one takes longer than a camera waits
             if s.index.ready.is_set() and (old := s.index.find(n, sha)):
                 s.tell("file", who["name"], old, n, n, "have")
                 if not s.second.there.get(n, sha) and (options.packed(old) or not s.packs):
