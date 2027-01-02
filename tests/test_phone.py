@@ -148,6 +148,23 @@ check("parts that don't fit are refused", not any(x["ok"] for x in r), r)
 r = [p.ask(do="begin", name="x", size=5, sha="zz", bytes=5), p.ask(do="begin", name="x", size=-1, sha="0" * 64, bytes=-1), p.ask(do="begin", name="", size=1, sha="0" * 64, bytes=1),
      p.ask(do="begin", name="x", size=1 << 60, sha="0" * 64, bytes=1 << 60), p.ask(do="dance")]
 check("nonsense is refused", not any(x["ok"] for x in r), r)
+unexpected, threading.excepthook = [], lambda a: unexpected.append(f"{a.exc_type.__name__}: {a.exc_value}")
+chance, odd = random.Random(4), [None, True, -1, 1 << 70, float("inf"), float("nan"), "", "../../x", "a" * 5000, "\0", [], [[]], {}, 0.5, "0" * 64]
+for _ in range(25):
+    q = Phone(link, key=p.key)
+    try:
+        for _ in range(20):
+            data = bytes(chance.choice([0, 10, 1000]))
+            m = dict(chance.choice([dict(do="begin", name="a", size=len(data), bytes=len(data), sha=sha(data)), dict(do="data", id=1, at=0), dict(do="end", id=1), dict(do="sure", size=5, sha="0" * 64), dict(do="have", files=[dict(size=5, sha="0" * 64)]), dict(do="drop", id=1)]))
+            m[chance.choice(list(m))] = chance.choice(odd)
+            q.send(data, **m)
+    except Lost:
+        pass
+    time.sleep(.02)
+    q.close()
+p = Phone(link, key=p.key)
+check("five hundred odd messages only end their own connection", p.ask(do="state")["ok"] and not unexpected, unexpected[:3])
+threading.excepthook = threading.__excepthook__
 x = p.begin(b"twice", "t.bin")
 q2 = Phone(s.pair(), device="d7", name="Another one")
 check("the same file can't come twice at the same time", x["ok"] and not q2.begin(b"twice", "t.bin")["ok"])

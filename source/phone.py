@@ -897,13 +897,9 @@ class Link:
             else:
                 with desktop.awake("Files are coming from a phone"):
                     self.serve()
-        except (OSError, ValueError, KeyError, TypeError, struct.error, RecursionError):
+        except (OSError, ValueError, KeyError, TypeError, ArithmeticError, struct.error, RecursionError):
             pass
         finally:
-            for c in self.files.values():
-                c.close()
-                s.leave(c.part)
-            self.files.clear()
             self.end()
             with s.lock:
                 s.links.discard(self)
@@ -911,8 +907,14 @@ class Link:
                 s.tell("gone", self.phone["name"])
 
     def serve(self):
-        while self.server.open:
-            self.do(*self.read())
+        try:
+            while self.server.open:
+                self.do(*self.read())
+        finally:  # at once: this phone may be back already, and wants to go on with these files
+            for c in self.files.values():
+                c.close()
+                self.server.leave(c.part)
+            self.files.clear()
 
     def state(self):
         v = self.server.values
