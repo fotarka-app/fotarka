@@ -1,3 +1,4 @@
+#![cfg_attr(not(target_arch = "x86_64"), allow(dead_code, unused_variables))] // what only the faster instructions of Intel and AMD need
 pub mod bytes;
 pub mod coder;
 pub mod format;

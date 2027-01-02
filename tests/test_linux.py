@@ -226,6 +226,38 @@ for name, args in (("pack", ("pack", "-o", p("stopped"), p("large"))), ("archive
     q.wait(30)
     left = tree(p("stopped" if name == "pack" else "stopped 2")) if os.path.exists(p("stopped" if name == "pack" else "stopped 2")) else {}
     check(f"Ctrl+C while it works ({name}): it ends soon, and leaves nothing unfinished", running and time.time() - t < 5 and q.returncode == 130 and not [k for k in left if k.endswith(".tmp")], (running, time.time() - t, q.returncode, list(left)[-3:]))
+if MAC:
+    # -- a USB disk and a memory card, as images
+    for kind in ("ExFAT", "MS-DOS FAT32"):
+        disk, image = p("disk " + kind[:2]), p(kind[:2] + ".dmg")
+        os.makedirs(disk)
+        q = subprocess.run(["hdiutil", "create", "-size", "300m", "-fs", kind, "-volname", "TEST", image], capture_output=True, text=True)
+        q = q.returncode and q or subprocess.run(["hdiutil", "attach", "-nobrowse", "-mountpoint", disk, image], capture_output=True, text=True)
+        if q.returncode:
+            check(f"{kind}: the disk is there", False, q.stderr)
+            continue
+        d = lambda *n: os.path.join(disk, *n)
+        try:
+            shutil.copytree(p("large"), d("photos"))
+            first = {k: v[0] for k, v in tree(d("photos")).items() if "._" not in k}
+            code, said = fka("pack", d("photos"))
+            check(f"{kind}: photos are packed next to the originals", code == 0 and sum(k.endswith(".ppm.fka") and "._" not in k for k in tree(d("photos"))) == len(first), said[-3:])
+            code, said = fka("archive", "-o", d("arch"), d("photos"))
+            check(f"{kind}: a folder becomes an archive", code == 0 and fka("check", d("arch", "photos.fka"))[0] == 0, said[-3:])
+            code, said = fka("unpack", "-o", d("back"), d("arch", "photos.fka"))
+            back = {k: v[0] for k, v in tree(d("back", "photos")).items() if not k.endswith(".fka") and "._" not in k}
+            check(f"{kind}: and comes back exactly", code == 0 and back == first, said[-3:])
+            write(d("mine", "0.ppm.fka"), b"mine")
+            code, said = fka("pack", "-o", d("mine"), p("large", "0.ppm"))
+            with open(d("mine", "0.ppm.fka"), "rb") as f:
+                check(f"{kind}: a file that is there is never replaced", f.read() == b"mine", said)
+            check(f"{kind}: nothing unfinished is left", not [f for a, _, fs in os.walk(disk) for f in fs if f.endswith(".tmp")])
+            with open(d("full"), "wb") as f:
+                f.write(bytes(max(0, shutil.disk_usage(disk).free - 3_000_000)))
+            code, said = fka("archive", "-o", d("too much"), p("large"))
+            check(f"{kind}: too little space is said, and nothing unfinished is left", code == 1 and "space" in str(said) and not any("photos" not in a and f.endswith((".tmp", "large.fka")) for a, _, fs in os.walk(d("too much")) for f in fs), (code, said[-3:]))
+        finally:
+            subprocess.run(["hdiutil", "detach", "-force", disk], capture_output=True)
 shutil.rmtree(WORK, ignore_errors=True)
 print(f"{good} passed, {bad} failed")
 sys.exit(bad > 0)

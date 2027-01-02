@@ -22,7 +22,7 @@ if FFMPEG:
     clip("xq.mov", "640x360", "-profile:v", "5", "-pix_fmt", "yuv444p10le")
     clip("wide.mov", "1920x208", "-profile:v", "2")
     clip("tiny.mov", "64x48", "-profile:v", "3")
-    clip("interlaced.mov", "720x576", "-profile:v", "3", "-flags", "+ildct", "-top", "1")
+    clip("interlaced.mov", "720x576", "-profile:v", "3", "-flags", "+ildct", filters="noise=alls=8:allf=t,setfield=tff")
     names.remove("interlaced.mov")  # not understood
     os.rename(join(src, "interlaced.mov"), join(WORK, "interlaced.mov"))
     # A title that stands still.
