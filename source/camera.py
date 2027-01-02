@@ -243,7 +243,14 @@ class Cameras:
                     continue
                 with self.server.lock:
                     here = ipaddress.ip_address(who[0])
-                    if len(self.visits) >= 8 or not (here.is_private or here.is_loopback or here.is_link_local):
+                    near = here.is_private or here.is_loopback or here.is_link_local
+                    if near and len(self.visits) >= 8:  # a camera that lost its Wi-Fi never said goodbye, so its old connections still seem to be there
+                        idle = [v for v in self.visits if not v.busy and (not v.known or v.peer == who[0])]
+                        if idle:
+                            old = min(idle, key=lambda v: (v.known, v.last))
+                            self.visits.discard(old)
+                            old.end()
+                    if not near or len(self.visits) >= 8:
                         s.close()
                         continue
                     v = Visit(self, s, who[0])
@@ -283,6 +290,7 @@ class Visit:
         self.cameras, self.server, self.raw, self.peer, self.sock = cameras, cameras.server, raw, peer, Plain(raw)
         self.rest, self.user, self.known, self.hidden, self.door = b"", "", False, False, None
         self.at, self.sent, self.made, self.wrong, self.name = "/", {}, set(), 0, ""
+        self.busy, self.last = False, time.monotonic()  # is a file coming, and when did it last say something
 
     def end(self):
         self.sock.over = True
@@ -332,7 +340,9 @@ class Visit:
 
     def serve(self):
         while self.cameras.open:
+            self.busy = False
             what, _, more = self.line().partition(" ")
+            self.busy, self.last = self.known, time.monotonic()
             what, more = what.upper(), more.strip()
             do = getattr(self, "do_" + {"XPWD": "PWD", "XCWD": "CWD", "XMKD": "MKD", "XCUP": "CDUP", "NLST": "LIST", "MLSD": "LIST"}.get(what, what), None) if what.isalpha() else None
             if not self.known and what not in self.FREE:

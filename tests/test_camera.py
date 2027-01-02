@@ -230,6 +230,21 @@ check("unpacked and by day, if that is chosen", read(tree("in")[f"{LENS}/2026-07
 p = Phone(s.pair())
 check("a phone hears that the computer has the photo already", p.ask(do="have", files=[dict(size=len(arw(80)), sha=sha(arw(80)))])["have"] == [True])
 check("no problem was told apart from the refused ones", all("complete" in x[1] or "sent again" in x[1].lower() for x in told if x[0] == "problem"), [x for x in told if x[0] == "problem"])
+quiet(s)
+old = [lens(s) for _ in range(12)]  # each time its Wi-Fi was lost, and it never said goodbye
+old[-1].storbinary("STOR DSC00082.ARW", io.BytesIO(arw(82)))
+check("a camera that lost its connection many times still gets in", s.index.find(len(arw(82)), sha(arw(82))) and len(s.camera.visits) <= 8 and refused(lambda: old[0].sendcmd("NOOP")), len(s.camera.visits))
+busy = []
+for x in old[-8:]:  # eight files on their way
+    busy.append(x.transfercmd(f"STOR DSC001{len(busy):02}.ARW"))
+    busy[-1].sendall(arw(100 + len(busy))[:30000])
+wait(lambda: sum(v.busy for v in s.camera.visits) == 8, 10)
+check("but never in place of one that is sending", refused(lambda: lens(s)))
+for k, (x, c) in enumerate(zip(old[-8:], busy)):
+    c.sendall(arw(101 + k)[30000:]), c.unwrap() if isinstance(c, ssl.SSLSocket) else None, c.close(), x.voidresp()
+check("and those eight arrive", all(s.index.find(len(arw(101 + k)), sha(arw(101 + k))) for k in range(8)))
+quiet(s), [x.close() for x in old]
+f = lens(s)
 port, word = s.camera.port, s.values["camera_password"]
 s.change(camera_password=camera.password())
 check("with a new password the old one is useless, also for a camera that is connected", refused(lambda: f.sendcmd("NOOP")) and (refused(lambda: lens(s, word=word)) or "")[:3] == "530")
