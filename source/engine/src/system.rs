@@ -186,16 +186,24 @@ mod system {
         let modified = m.modified().map_or(BASE, ticks);
         Kept { attributes: (!m.is_dir() && m.permissions().mode() & 0o222 == 0) as u32, created: m.created().map_or(modified, ticks), modified }
     }
-    /// The date as it was, and "read-only". The day on which a file was made can't be set here.
+    /// Both dates. Linux can't set the day on which a file was made.
+    #[allow(unused_variables)]
+    fn dates(modified: SystemTime, created: Option<SystemTime>) -> fs::FileTimes {
+        let t = fs::FileTimes::new().set_modified(modified);
+        #[cfg(target_os = "macos")]
+        if let Some(c) = created { return std::os::darwin::fs::FileTimesExt::set_created(t, c) }
+        t
+    }
+    /// The dates as they were, and "read-only".
     pub fn dress(p: &Path, k: &Kept) -> io::Result<()> {
         let f = File::open(p)?;
-        f.set_times(fs::FileTimes::new().set_modified(time(k.modified)))?;
+        f.set_times(dates(time(k.modified), Some(time(k.created))))?;
         let m = f.metadata()?;
         if k.attributes & 1 != 0 && !m.is_dir() { f.set_permissions(fs::Permissions::from_mode(m.permissions().mode() & 0o7555))? }
         Ok(())
     }
-    /// The same date for another file.
-    pub fn same_dates(m: &fs::Metadata, f: &File) { if let Ok(t) = m.modified() { let _ = f.set_times(fs::FileTimes::new().set_modified(t)); } }
+    /// The same dates for another file.
+    pub fn same_dates(m: &fs::Metadata, f: &File) { if let Ok(t) = m.modified() { let _ = f.set_times(dates(t, m.created().ok())); } }
 
     /// Free bytes at this place. None if the system doesn't know.
     pub fn space(p: &Path) -> Option<u64> {
@@ -208,6 +216,18 @@ mod system {
         s[1].checked_mul(free)
     }
     /// Free memory.
+    #[cfg(target_os = "macos")]
+    pub fn memory() -> Option<u64> {
+        extern "C" { fn sysctlbyname(name: *const c_char, to: *mut c_void, size: *mut usize, new: *const c_void, n: usize) -> c_int; }
+        fn read<T: Default>(name: &CStr) -> Option<T> {
+            let (mut v, mut n) = (T::default(), size_of::<T>());
+            // SAFETY: the system writes at most `n` bytes, and says how many.
+            (unsafe { sysctlbyname(name.as_ptr(), (&raw mut v).cast(), &mut n, std::ptr::null(), 0) } == 0 && n == size_of::<T>()).then_some(v)
+        }
+        Some(read::<u64>(c"hw.memsize")? / 100 * read::<u32>(c"kern.memorystatus_level")?.min(100) as u64) // what is free, in percent
+    }
+    /// Free memory.
+    #[cfg(not(target_os = "macos"))]
     pub fn memory() -> Option<u64> {
         let t = fs::read_to_string("/proc/meminfo").ok()?;
         Some(t.lines().find_map(|l| l.strip_prefix("MemAvailable:"))?.split_whitespace().next()?.parse::<u64>().ok()? << 10)

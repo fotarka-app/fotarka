@@ -1,0 +1,106 @@
+# Builds the command-line program on every system, tests it there, and checks that each one restores what the others packed.
+# All test files are made by the tests themselves.
+name: Systems
+on:
+  workflow_dispatch:
+  push:
+    branches: [macos]
+permissions:
+  contents: read
+concurrency:
+  group: systems-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  PYTHONUTF8: 1
+defaults:
+  run:
+    shell: bash
+jobs:
+  files:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.14"}
+      - run: sudo apt-get install -y -q ffmpeg && pip install -q pillow && python tests/between.py make files
+      - uses: actions/upload-artifact@v4
+        with: {name: files, path: files, retention-days: 1, include-hidden-files: true}
+
+  build:
+    needs: files
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [macos-26, macos-26-intel, ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.system }}
+    timeout-minutes: 60
+    env:
+      MACOSX_DEPLOYMENT_TARGET: ${{ matrix.system == 'macos-26-intel' && '10.15' || '11.0' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.14"}
+      - name: Build
+        working-directory: source/engine
+        run: |
+          rustc --version
+          cargo build --release --locked --bin fka
+          mkdir ../../program && cp target/release/fka* ../../program/ && rm -f ../../program/*.d
+          ls -l ../../program
+      - uses: actions/download-artifact@v4
+        with: {name: files, path: files}
+      - name: Pack
+        run: |
+          pip install -q pillow
+          mkdir -p "files/empty folder"
+          touch files/nothing
+          FOTARKA_EXE=program python tests/between.py pack files "packed/${{ matrix.system }}"
+      - uses: actions/upload-artifact@v4
+        with: {name: "packed-${{ matrix.system }}", path: packed, retention-days: 1}
+      - uses: actions/upload-artifact@v4
+        with: {name: "program-${{ matrix.system }}", path: program, retention-days: 7}
+      - name: Test of the parts
+        if: success() || failure()
+        working-directory: source/engine
+        run: cargo test --release --locked --lib
+      - name: Test of names, rights, dates and links
+        if: (success() || failure()) && runner.os != 'Windows'
+        run: FKA="$PWD/program/fka" python tests/test_linux.py
+      - name: Tests of the program
+        if: (success() || failure()) && runner.os == 'macOS'
+        run: |
+          command -v ffmpeg || brew install -q ffmpeg
+          bad=0
+          for t in engine formats corners damage rest small mxf film video raw_video; do
+            echo "== $t"
+            grep -q "^from common" tests/test_$t.py || { echo "needs the window"; continue; }
+            FOTARKA_EXE=program python tests/test_$t.py > $t.txt 2>&1 || bad=1
+            grep -v "^PASS" $t.txt | tail -40
+          done
+          exit $bad
+
+  between:
+    needs: build
+    if: success() || failure()
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [macos-26, macos-26-intel, ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.system }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.14"}
+      - uses: actions/download-artifact@v4
+        with: {name: files, path: files}
+      - uses: actions/download-artifact@v4
+        with: {pattern: packed-*, path: packed, merge-multiple: true}
+      - uses: actions/download-artifact@v4
+        with: {name: "program-${{ matrix.system }}", path: program}
+      - run: |
+          pip install -q pillow
+          chmod +x program/fka* 
+          touch files/nothing
+          FOTARKA_EXE=program python tests/between.py unpack files packed/*

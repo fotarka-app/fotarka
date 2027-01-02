@@ -1,4 +1,4 @@
-"""The engine on Linux, with what only exists there: names, rights, dates and links. Needs nothing but Python.
+"""The engine on Linux and macOS, with what only exists there: names, rights, dates and links. Needs nothing but Python.
 FKA: the program (otherwise source/engine/target/release/fka)."""
 import hashlib, os, random, shutil, signal, stat, subprocess, sys, tempfile, time
 
@@ -52,21 +52,27 @@ def tree(d):
 
 
 p = lambda *n: os.path.join(WORK, *n)
+MAC = sys.platform == "darwin"
+write(p("Case"), b"")
+CASE = not os.path.exists(p("case"))  # do two names that only differ in capital letters fit in one folder? Not on most Macs
+os.remove(p("Case"))
 DATE = 1_500_000_000_123_456_700
 
 # -- single files
 write(p("one", "a.ppm"), picture(300, 200), DATE)
 write(p("one", "B", "a.ppm"), picture(320, 200, 9), DATE - 10 ** 16)
-write(p("one", "b", "a.ppm"), picture(320, 210, 30), DATE)
+if CASE:
+    write(p("one", "b", "a.ppm"), picture(320, 210, 30), DATE)
 write(p("one", "odd: \\ name?*. .ppm"), picture(200, 200, 5), DATE)
 write(p("one", "nul.ppm"), picture(200, 210, 5), DATE)
-write(os.path.join(os.fsencode(p("one")), b"not \xff utf-8.ppm").decode("utf-8", "surrogateescape"), picture(210, 210, 7), DATE)
+if not MAC:  # there, every name is UTF-8
+    write(os.path.join(os.fsencode(p("one")), b"not \xff utf-8.ppm").decode("utf-8", "surrogateescape"), picture(210, 210, 7), DATE)
 os.symlink(p("one", "a.ppm"), p("one", "link.ppm"))
 before = tree(p("one"))
 code, said = fka("pack", "-o", p("out"), p("one"))
 packed = tree(p("out"))
-check("all files are packed, with names that Windows can't have", code == 0 and sum(k.endswith(".fka") for k in packed) == 6, (code, said))
-check("two folders that only differ in capital letters stay two", {os.path.join("one", "B", "a.ppm.fka"), os.path.join("one", "b", "a.ppm.fka")} <= set(packed), list(packed))
+check("all files are packed, with names that Windows can't have", code == 0 and sum(k.endswith(".fka") for k in packed) == 4 + CASE + (not MAC), (code, said))
+CASE and check("two folders that only differ in capital letters stay two", {os.path.join("one", "B", "a.ppm.fka"), os.path.join("one", "b", "a.ppm.fka")} <= set(packed), list(packed))
 check("the packed file has the date of the original", packed[os.path.join("one", "a.ppm.fka")][1] == DATE // 100)
 code, said = fka("unpack", "-o", p("back"), p("out"))
 back = tree(p("back", "out"))
@@ -79,12 +85,13 @@ write(p("b.ppm"), picture(300, 220, 1))
 code, said = fka("pack", "-o", p("out"), p("b.ppm"))
 with open(p("out", "b.ppm.fka"), "rb") as f:
     check("a file that is there is never replaced", f.read() == b"mine" and not any(l[0] == "ok" for l in said), said)
-long = "ä" * 120 + ".ppm"  # 244 bytes: there is room for ".fka", but not for the name of an unfinished file
+long = "ä" * 120 + ".ppm"  # 244 bytes (macOS counts units of UTF-16 instead, so there they are all short): there is room for ".fka", but not for the name of an unfinished file
 write(p("long", long), picture(200, 200, 2))
 code, said = fka("pack", p("long", long))
 check("a long name", code == 0 and os.path.exists(p("long", long + ".fka")), said)
-write(p("long", "ä" * 124 + ".ppm"), picture(200, 200, 2))
-code, said = fka("pack", p("long", "ä" * 124 + ".ppm"))
+long = ("x" * 249 if MAC else "ä" * 124) + ".ppm"
+write(p("long", long), picture(200, 200, 2))
+code, said = fka("pack", p("long", long))
 check("one that is too long is explained", code == 1 and "too long" in str(said) and "bytes" in str(said), (code, said))
 check("nothing unfinished is left", not [f for a, _, fs in os.walk(WORK) for f in fs if f.endswith(".tmp")])
 
@@ -137,19 +144,41 @@ inside = {l for s in fka("list", Z)[1] for l in s}
 check("files are added and deleted", code == code2 == 0 and "sub/b.ppm" in inside and "sub/deeper/locked.txt" not in inside, (said[-2:], said2[-2:], inside))
 check("the changed archive is whole", fka("check", Z)[0] == 0)
 for name, what in (("a:b.txt", "a name with :"), ("a\\b.txt", "a name with \\"), (b"\xff.txt".decode("utf-8", "surrogateescape"), "a name that is not UTF-8")):
+    if MAC and "UTF-8" in what:
+        continue
     d = p("bad")
     write(p(d, "fine.txt"), text(100)), write(p(d, name), text(100))
     code, said = fka("archive", "-o", p("no"), d)
     check(f"{what} can't be in an archive, and that is said", code == 1 and "can't be kept" in str(said) and not os.path.exists(p("no", "bad.fka")), said)
     shutil.rmtree(d)
-write(p("case", "A.txt"), text(100)), write(p("case", "a.txt"), text(200))
-code, said = fka("archive", "-o", p("no"), p("case"))
-check("two names that Windows takes for the same", code == 1 and "capital letters" in str(said), said)
-code, said = fka("join", p("no.fka"), p("case", "A.txt"), p("case", "a.txt"))
-check("the same for selected files: none is left out in silence", code == 1 and "capital letters" in str(said) and not os.path.exists(p("no.fka")), said)
-write(p("up", "X", "1.txt"), text(300)), write(p("up", "x", "2.txt"), text(400))
-code, said = fka("join", p("no.fka"), p("up", "X", "1.txt"), p("up", "x", "2.txt"))
-check("nor are files in two such folders mixed", code == 1 and not os.path.exists(p("no.fka")), said)
+if CASE:
+    write(p("case", "A.txt"), text(100)), write(p("case", "a.txt"), text(200))
+    code, said = fka("archive", "-o", p("no"), p("case"))
+    check("two names that Windows takes for the same", code == 1 and "capital letters" in str(said), said)
+    code, said = fka("join", p("no.fka"), p("case", "A.txt"), p("case", "a.txt"))
+    check("the same for selected files: none is left out in silence", code == 1 and "capital letters" in str(said) and not os.path.exists(p("no.fka")), said)
+    write(p("up", "X", "1.txt"), text(300)), write(p("up", "x", "2.txt"), text(400))
+    code, said = fka("join", p("no.fka"), p("up", "X", "1.txt"), p("up", "x", "2.txt"))
+    check("nor are files in two such folders mixed", code == 1 and not os.path.exists(p("no.fka")), said)
+
+# -- a letter with an accent can be written in two ways, which macOS takes for the same name
+one, two = "\u00e9t\u00e9.txt", "e\u0301te\u0301.txt"
+write(p("way 1", one), text(100)), write(p("way 2", two), text(200))
+code, said = fka("join", p("ways.fka"), p("way 1", one), p("way 2", two))
+if code == 0:
+    code, said = fka("unpack", "-o", p("ways"), p("ways.fka"))
+    got = sorted(v[0] for v in tree(p("ways")).values() if v[0] != "folder")
+    want = sorted([sha(p("way 1", one)), sha(p("way 2", two))])
+    check("two ways to write one name: both files come back, or it is said that they don't", got == want or code == 1 and "fail" in str(said), (code, said, len(got)))
+else:
+    check("two ways to write one name: that is said", "fail" in str(said), said)
+if MAC:
+    made = lambda f: os.stat(f).st_birthtime
+    write(p("born", "a.ppm"), picture(300, 200), DATE)
+    subprocess.run(["SetFile", "-d", "03/04/2011 05:06:07", p("born", "a.ppm")])
+    fka("pack", "-o", p("born 2"), p("born", "a.ppm")), fka("archive", "-o", p("born 2"), p("born"))
+    fka("unpack", "-o", p("born 3"), p("born 2", "born.fka"))
+    check("the day on which a file was made is kept", made(p("born", "a.ppm")) == made(p("born 2", "a.ppm.fka")) == made(p("born 3", "born", "a.ppm")) < 1.4e9, [made(p(*f)) for f in (("born", "a.ppm"), ("born 2", "a.ppm.fka"), ("born 3", "born", "a.ppm"))])
 os.makedirs(p("linked")), write(p("linked", "a.txt"), text(50)), os.symlink("/etc", p("linked", "etc"))
 code, said = fka("archive", "-o", p("no"), p("linked"))
 check("a link is refused", code == 1 and "link" in str(said), said)
