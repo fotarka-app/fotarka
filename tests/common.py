@@ -32,6 +32,8 @@ def done():
 def verbatim(path):
     """The name as Windows takes it when it is very long, or ends with a dot or a space."""
     path = os.path.abspath(path)
+    if os.name != "nt":
+        return path
     return "\\\\?\\UNC" + path[1:] if path.startswith("\\\\") else "\\\\?\\" + path
 
 
