@@ -320,6 +320,26 @@ ANSWER["value"] = True
 w.remove()
 check("removing it from the list leaves all files", backup.load() == [] and len(tree(empty)) > 5)
 w.destroy()
+# -- the drive is disconnected between two files
+few, usb = os.path.join(WORK, "few"), os.path.join(WORK, "usb")
+os.makedirs(few), os.makedirs(os.path.join(usb, "copy"))
+for k in range(4):
+    noisy(200, 150, k=60 + k).save(os.path.join(few, f"{k}.png"))
+b2, real_copy = dict(backup.new(), here=few, there=os.path.join(usb, "copy")), backup.copy
+
+
+def unplug(*a, **k):
+    r = real_copy(*a, **k)
+    os.rename(usb, usb + " off")
+    return r
+
+
+e, r = with_(backup, "copy", unplug, lambda: go("back_up", b=b2))
+check("a drive that is disconnected: its folder isn't made again somewhere else", "no longer there" in e and not os.path.exists(usb) and len(os.listdir(os.path.join(usb + " off", "copy"))) == 1, (e, r))
+os.rename(usb + " off", usb)
+e, r = go("back_up", b=b2)
+check("connected again, it goes on", not e and r[1] == 3 and tree(os.path.join(usb, "copy")) == tree(few), (e, r))
+w.destroy()
 shutil.rmtree("\\\\?\\" + WORK, ignore_errors=True)
 shutil.rmtree(backup.long(os.path.dirname(there)), ignore_errors=True)
 done()

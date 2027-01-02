@@ -351,6 +351,13 @@ class Work(threading.Thread):
             if not reach(self.b[k]):
                 raise OSError(0, f"{self.b[k]} is no longer there. The files copied so far are complete")
 
+    def drive(self, side):
+        """Which drive the folder is on, or None if it isn't there. (On Linux and macOS a drive that is disconnected can leave an empty folder.)"""
+        try:
+            return 0 if WINDOWS and reach(self.b[side]) else None if WINDOWS else os.stat(self.b[side]).st_dev
+        except OSError:
+            return None
+
     def remember(self, rel, sha):
         s = os.stat(long(self.path("here", rel)))
         self.known[system.same(rel)] = (s.st_size, s.st_mtime_ns, sha)
@@ -453,13 +460,15 @@ class Work(threading.Thread):
         free = shutil.disk_usage(long(self.b[target])).free
         if need + (64 << 20) > free:
             raise OSError(28, f"there is not enough space: {size(need)} is needed and {size(free)} is free. Nothing was copied")
-        meter = Meter(self.say, "Bringing back" if back else "Copying", sum(f[2] for f in good))
+        meter, drive = Meter(self.say, "Bringing back" if back else "Copying", sum(f[2] for f in good)), self.drive(target)
         stamp = datetime.datetime.now().strftime("%Y-%m-%d %H%M%S")
         try:
             for f in good:
                 a, name = self.path(source, f[i]), f[j] or f[i]
                 b = self.path(target, name)
                 meter.name = os.path.basename(a)
+                if self.drive(target) != drive:  # without this, the folder would be made again on another drive
+                    raise OSError(0, f"{self.b[target]} is no longer there. The files copied so far are complete")
                 try:
                     was = copy(a, b, self.halt, meter.add, os.path.join(self.b[target], ASIDE, stamp, name) if replace else None)
                     self.known[system.same(name if back else f[0])] = was
