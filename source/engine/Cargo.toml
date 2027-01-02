@@ -8,6 +8,9 @@ license = "GPL-3.0-only"
 name = "fka"
 path = "src/main.rs"
 
+[features]
+phone = []  # only for the crate in the folder phone
+
 [profile.release]
 opt-level = 3
 lto = true
@@ -16,4 +19,4 @@ panic = "unwind"
 overflow-checks = false
 
 [workspace]
-members = ["thumbs"]
+members = ["thumbs", "phone"]

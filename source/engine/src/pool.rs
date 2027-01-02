@@ -9,6 +9,10 @@ use std::thread::Scope;
 static STATE: Mutex<(usize, usize)> = Mutex::new((usize::MAX, 0)); // allowed, working now
 /// Large files stop in the middle when this is set.
 pub static STOP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Only the iPhone and iPad app sets this, when the computer that receives a file restores and compares all of it before it says that it has it.
+/// The slow half of the work, restoring everything once more here, is left out then. The programs for computers never do.
+pub static TRUST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub fn trusted() -> bool { TRUST.load(std::sync::atomic::Ordering::Relaxed) }
 pub const STOPPED: &str = "Stopped before it was finished.";
 
 static PAUSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);

@@ -8,7 +8,13 @@ use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 use std::time::Instant;
 
 /// A line for whoever listens. If the window is gone, the work must end properly, not with a crash that leaves half a file.
+#[cfg(not(feature = "phone"))]
 macro_rules! say { ($($a:tt)*) => {{ let _ = writeln!(std::io::stdout(), $($a)*); }} }
+#[cfg(feature = "phone")]
+macro_rules! say { ($($a:tt)*) => { phone::heard(&format!($($a)*)) } }
+#[cfg(feature = "phone")]
+#[path = "../phone/src/inside.rs"]
+pub mod phone;
 
 const HELP: &str = "Fotarka 1.19.1 - packs photos and videos without losing anything
 

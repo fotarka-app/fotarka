@@ -1,0 +1,61 @@
+# The iPhone and iPad app: an experiment. Builds it, tries it on simulated devices, and makes a .ipa that isn't signed.
+name: Phone
+on:
+  workflow_dispatch:
+  push:
+    branches: [iphone, iphone-try]
+permissions:
+  contents: read
+env:
+  PYTHONUTF8: 1
+  ENGINE_READY: 1  # phone/engine.sh has made it
+defaults:
+  run:
+    shell: bash
+jobs:
+  app:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with: {python-version: "3.14"}
+      - uses: actions/cache@v5
+        with:
+          key: engine-${{ hashFiles('source/engine/**/*.rs', 'source/engine/**/Cargo.*', 'source/engine/src/gpu/*.spv') }}
+          path: made.tar
+      - run: sh phone/engine.sh 2>&1 | sed 's/^/SAY /' && pip install -q pillow
+      - run: sh phone/build.sh types 2>&1 | grep -v "^ *|\|^ *[0-9]* |\|^$" | sed 's/^/SAY /' || true
+      - run: |
+          sh phone/build.sh ipa 2>&1 | grep -v "warning:\|^ *|\|^ *[0-9]* |\|note:\|^$"
+          (ls -l dist/phone/*.ipa; unzip -l dist/phone/*.ipa; otool -L dist/phone/iphoneos/Payload/Fotarka.app/Fotarka; vtool -show-build dist/phone/iphoneos/Payload/Fotarka.app/Fotarka; plutil -p dist/phone/iphoneos/Payload/Fotarka.app/Info.plist) | sed 's/^/SAY /'
+      - uses: actions/upload-artifact@v7
+        with: {name: ipa, path: dist/phone/*.ipa, retention-days: 5}
+      - run: sh phone/build.sh check && python -u tests/phone_app.py dist/phone/check | sed -l 's/^      /SAY /'
+        timeout-minutes: 12
+      - if: success() || failure()
+        run: python -u tests/test_phone.py | sed -l 's/^      /SAY /'
+        timeout-minutes: 8
+
+  device:
+    strategy:
+      fail-fast: false
+      matrix:
+        name: ["iPhone 17", "iPad Pro 11-inch (M5)"]
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with: {python-version: "3.14"}
+      - uses: actions/cache@v5
+        with:
+          key: engine-${{ hashFiles('source/engine/**/*.rs', 'source/engine/**/Cargo.*', 'source/engine/src/gpu/*.spv') }}
+          path: made.tar
+      - run: sh phone/engine.sh 2>&1 | sed 's/^/SAY /' && pip install -q pillow
+      - run: sh phone/build.sh simulator 2>&1 | grep -v "warning:\|^ *|\|^ *[0-9]* |\|note:\|^$" || true
+      - run: python -u tests/phone_simulator.py dist/phone/iphonesimulator/Payload/Fotarka.app pictures "${{ matrix.name }}" 2>&1 | sed -l 's/^      /SAY /'
+        timeout-minutes: 22
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: {name: "pictures ${{ matrix.name }}", path: pictures, retention-days: 3}

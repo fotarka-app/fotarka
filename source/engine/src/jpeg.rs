@@ -857,6 +857,7 @@ pub fn pack_shown(t: &Tables, d: &[u8], show: Option<watch::Claim>, best: bool) 
             let mut e = Encoder::new();
             slices(&mut own, &mut |b| match show { Some(s) => s.run(k, sheet(l, begun, k, count), || code(&mut e, t, l, b, best)), None => code(&mut e, t, l, b, best) });
             let z = e.finish();
+            if crate::pool::trusted() { return Some(z) }
             let mut again: Vec<Vec<Block>> = own.iter().map(|b| vec![[0; 64]; b.len()]).collect();
             slices(&mut again, &mut |b| code(&mut Decoder::new(&z), t, l, b, best));
             (again.iter().zip(&l.parts).zip(blocks).all(|((x, p), b)| x[..] == b[l.down * k / count * p.v * p.wide..l.down * (k + 1) / count * p.v * p.wide])).then_some(z)

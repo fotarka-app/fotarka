@@ -802,7 +802,7 @@ fn smaller(t: &Tables, i: &Index, method: u8, d: &[u8], p: &Piece, quick: Option
     }
     if !p.frames.is_empty() {
         if let Some(z) = pack_group(t, method, i.across, &i.planes, &i.setup, d, &p.frames) {
-            if z.len() + z.len() / 64 < d.len() && larger(t, method, &z, d.len()).is_some_and(|b| b == d) {
+            if z.len() + z.len() / 64 < d.len() && (crate::pool::trusted() || larger(t, method, &z, d.len()).is_some_and(|b| b == d)) {
                 // Where nearly everything repeats, LZMS may find even more.
                 let other = (z.len() < d.len() / 10 && d.len() <= blocks::BLOCK).then(|| squeeze(d)).flatten();
                 return Some(match other.filter(|o| o.len() < z.len() && expand(o, d.len()).is_some_and(|b| b == d)) { Some(o) => (LZMS, o), None => (method, z) });
@@ -814,7 +814,7 @@ fn smaller(t: &Tables, i: &Index, method: u8, d: &[u8], p: &Piece, quick: Option
     let begun = std::time::Instant::now();
     let z = squeeze(d);
     if !p.frames.is_empty() { blocks::show_repeats(d, z.as_ref().map_or(d.len(), |z| z.len()), begun.elapsed().as_secs_f32()) }
-    z.filter(|z| expand(z, d.len()).is_some_and(|b| b == d)).map(|z| (LZMS, z))
+    z.filter(|z| crate::pool::trusted() || expand(z, d.len()).is_some_and(|b| b == d)).map(|z| (LZMS, z))
 }
 
 fn larger(t: &Tables, method: u8, z: &[u8], size: usize) -> Option<Vec<u8>> {

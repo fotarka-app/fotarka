@@ -276,7 +276,7 @@ pub fn pack(t: &Tables, from: &mut (impl Read + Seek), size: u64, to: &mut impl 
                     if stopped() { return Err(()) }
                     watch::set_name(name);
                     let Some(z) = smaller_shown(t, kind, &d) else { return Ok((d.len(), true, d)) };
-                    if larger(t, kind, &z, d.len()).as_ref() != Some(&d) { return Err(()) }
+                    if !crate::pool::trusted() && larger(t, kind, &z, d.len()).as_ref() != Some(&d) { return Err(()) }
                     Ok((d.len(), false, z))
                 }));
                 continue;

@@ -152,6 +152,7 @@ pub(crate) fn sure<T: Clone + PartialEq + Default>(data: &mut [T], code: impl Fn
     let mut e = Encoder::new();
     code(&mut e, data);
     let z = e.finish();
+    if crate::pool::trusted() { return Some(z) }
     let mut again = vec![T::default(); data.len()];
     back(&mut Decoder::new(&z), &mut again);
     (again == data).then_some(z)

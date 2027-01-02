@@ -7,6 +7,13 @@ name = "fotarka"
 version = "1.19.1"
 
 [[package]]
+name = "fotarka_phone"
+version = "0.1.0"
+dependencies = [
+ "fotarka",
+]
+
+[[package]]
 name = "fotarka_thumbs"
 version = "0.4.0"
 dependencies = [

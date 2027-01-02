@@ -190,7 +190,7 @@ mod system {
     #[allow(unused_variables)]
     fn dates(modified: SystemTime, created: Option<SystemTime>) -> fs::FileTimes {
         let t = fs::FileTimes::new().set_modified(modified);
-        #[cfg(target_os = "macos")]
+        #[cfg(target_vendor = "apple")]
         if let Some(c) = created { return std::os::darwin::fs::FileTimesExt::set_created(t, c) }
         t
     }
@@ -212,8 +212,15 @@ mod system {
         let mut s = [0u64; 32]; // larger than it is on any system
         if unsafe { statvfs(p.as_ptr(), &mut s) } != 0 { return None }
         // Size of a block, size of a part; then all parts, free ones, and those that we may use (32 bits each on macOS).
-        let free = if cfg!(target_os = "macos") { s[3] & 0xFFFF_FFFF } else { s[4] };
+        let free = if cfg!(target_vendor = "apple") { s[3] & 0xFFFF_FFFF } else { s[4] };
         s[1].checked_mul(free)
+    }
+    /// What iOS still gives to this app. With more than that, it ends the app at once.
+    #[cfg(target_os = "ios")]
+    pub fn memory() -> Option<u64> {
+        extern "C" { fn os_proc_available_memory() -> usize; }
+        // SAFETY: it only returns a number; 0 where there is no limit, as in the simulator.
+        Some(unsafe { os_proc_available_memory() } as u64).filter(|&n| n > 0)
     }
     /// Free memory.
     #[cfg(target_os = "macos")]
@@ -227,7 +234,7 @@ mod system {
         Some(read::<u64>(c"hw.memsize")? / 100 * read::<u32>(c"kern.memorystatus_level")?.min(100) as u64) // what is free, in percent
     }
     /// Free memory.
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(target_vendor = "apple"))]
     pub fn memory() -> Option<u64> {
         let t = fs::read_to_string("/proc/meminfo").ok()?;
         Some(t.lines().find_map(|l| l.strip_prefix("MemAvailable:"))?.split_whitespace().next()?.parse::<u64>().ok()? << 10)
@@ -290,7 +297,7 @@ mod system {
             const RENAMEAT2: c_long = if cfg!(target_arch = "x86_64") { 316 } else { 276 };
             unsafe { syscall(RENAMEAT2, -100 as c_int, a.as_ptr(), -100 as c_int, b.as_ptr(), 1 as c_int) } // 1: don't replace
         };
-        #[cfg(target_os = "macos")]
+        #[cfg(target_vendor = "apple")]
         let r = {
             extern "C" { fn renamex_np(from: *const c_char, to: *const c_char, flags: u32) -> c_int; }
             unsafe { renamex_np(a.as_ptr(), b.as_ptr(), 4) as c_long }
@@ -321,7 +328,7 @@ mod system {
 
     /// A function of the library of Vulkan, which comes with the driver of the graphics card.
     pub fn vulkan(name: &CStr) -> Option<*const c_void> {
-        let names: &[&CStr] = if cfg!(target_os = "macos") { &[c"libvulkan.1.dylib", c"libMoltenVK.dylib"] } else { &[c"libvulkan.so.1"] };
+        let names: &[&CStr] = if cfg!(target_vendor = "apple") { &[c"libvulkan.1.dylib", c"libMoltenVK.dylib"] } else { &[c"libvulkan.so.1"] };
         // SAFETY: all names end with a zero. It is never unloaded.
         unsafe {
             let l = names.iter().map(|n| dlopen(n.as_ptr(), 2)).find(|l| !l.is_null())?;
@@ -333,7 +340,7 @@ mod system {
     /// The folder in which programs keep their settings.
     pub fn settings() -> Option<PathBuf> {
         let home = || std::env::var_os("HOME").map(PathBuf::from);
-        if cfg!(target_os = "macos") { return Some(home()?.join("Library/Application Support/Fotarka")) }
+        if cfg!(target_vendor = "apple") { return Some(home()?.join("Library/Application Support/Fotarka")) }
         Some(std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).filter(|p| p.is_absolute()).or_else(|| Some(home()?.join(".config")))?.join("fotarka"))
     }
 }
