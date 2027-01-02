@@ -80,6 +80,7 @@ To test it, run `python3 tests/test_linux.py`, which also has the tests for macO
 |---|---|
 | `source/engine` | The engine, written in Rust without any other packages: `fka.exe`, the Explorer helpers and the thumbnail library |
 | `source/*.py`, `source/app.pyw` | The program window, written in Python with Tkinter |
+| `source/receive.py`, `source/phone.py` | Receiving from the iPhone and iPad app. The app itself is in the folder `phone` of the [iphone branch](https://github.com/fotarka-app/fotarka/tree/iphone/phone) |
 | `source/lightroom` | The Lightroom Classic plug-in |
 | `source/logo` | The logo as an editable vector file |
 | `setup` | The Inno Setup script for the installer, and the package for Linux |

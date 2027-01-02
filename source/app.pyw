@@ -2,7 +2,7 @@
 import ctypes, glob, json, os, queue, re, subprocess, sys, tempfile, threading, time, tkinter as tk, traceback
 from tkinter import filedialog, messagebox, ttk
 from PIL import Image, ImageTk
-import access, backup, first, folders, jobs, options, pictures, plugin, progress, search, sizes, small, style, survey, system, tools, versions, watch
+import access, backup, first, folders, jobs, options, pictures, plugin, progress, receive, search, sizes, small, style, survey, system, tools, versions, watch
 from system import HIDE, WINDOWS
 if WINDOWS:
     import dnd
@@ -17,7 +17,7 @@ HERE = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
 EXE = os.path.join(HERE, system.FKA)
 DRAGGER = os.path.join(HERE, "fotarka-drag.exe")
 OPENER = os.path.join(HERE, "fotarka-open.exe")
-TITLE = "Fotarka 1.18.0"
+TITLE = "Fotarka 1.19.0"
 PHOTOS = (*options.RAWS, *options.KINDS["take_jpeg"], *options.KINDS["take_other"])
 VIDEOS = options.KINDS["take_video"]
 DOWNLOADS = "https://github.com/fotarka-app/fotarka/releases/latest"
@@ -159,9 +159,10 @@ class App:
         self.stop_button.pack(side="right")
         self.pause_button = ttk.Button(bar, text="Pause", command=self.pause, state="disabled")
         self.pause_button.pack(side="right", padx=(0, 6))
+        self.hub = receive.Hub(root, EXE)
         more = ttk.Menubutton(bar, text="Tools")
         menu = tk.Menu(more, tearoff=False)
-        menus = (("Archive a whole folder...", self.archive), ("Put selected files in one archive...", self.join), ("Put selected files in an existing archive...", self.join_known), ("Open an archive of a folder...", self.open_archive), None,
+        menus = (("Receive from an iPhone or iPad...", lambda: self.hub.show()), None, ("Archive a whole folder...", self.archive), ("Put selected files in one archive...", self.join), ("Put selected files in an existing archive...", self.join_known), ("Open an archive of a folder...", self.open_archive), None,
                              ("Search all archives...", lambda: search.Search(root, EXE, self.set)), ("Known archives...", lambda: search.Known(root, EXE, self.set)), ("Find files that are already archived...", lambda: search.Twice(root, EXE, self.set)), None,
                              ("Free up space: remove packed originals...", lambda: self.begin("compare")), ("Backup to a server or drive...", lambda: backup.Backups(root, EXE)), ("Cache manager...", lambda: tools.Cache(root, EXE)), None,
                              ("What isn't packed yet...", self.overview),
@@ -344,6 +345,7 @@ class App:
         if self.saving:  # the slider was moved just now
             self.root.after_cancel(self.saving)
             self.keep()
+        self.hub.stop()
         try:
             now = options.load(OPENER)  # another window may have changed something
             zoomed = system.zoomed(self.root)
@@ -1400,6 +1402,8 @@ class App:
         if self.helper:
             options.hush(self.helper)
         if not self.proc:
+            if self.hub.busy() and not messagebox.askyesno(TITLE, "Files from a phone are still arriving or being packed.\n\nStop and close? The phone continues from there the next time. Files that arrived are safe."):
+                return
             self.leave()
         elif not self.closing and messagebox.askyesno(TITLE, self.close_text()):
             self.closing = True

@@ -80,16 +80,17 @@ See [all measurements](docs/savings.md), made with about 1,300 files, including 
 - 👁️ **Shows how it works:** for every kind of file, the prediction view shows, at real speed, what was predicted and what is left to store. [More](docs/guide.md#the-prediction-view)
 - 🩹 **Repairable:** the repair data in every file can fix small damage caused by a failing disk or a bad copy.
 - 💾 **Careful backups:** copies your archive to a server or drive. Every copy is read back and compared, and nothing is deleted.
+- 📱 **Receives from iPhone and iPad (experiment):** gets photos and videos directly over your own network, encrypted, and sends less data by packing on the phone. The app isn't in the App Store yet. [More](docs/guide.md#receive-from-an-iphone-or-ipad)
 - 🧹 **Frees up space:** moves originals to the Recycle Bin, but only after testing that they can be restored exactly.
 - 📊 **Shows what you save:** by camera, file type and month. It also shows which files in a folder are not packed yet.
 - ⌨️ **Command line:** the `fka` command does the same work in scripts.
-- 🔒 **Private:** no account, no ads and no telemetry. Fotarka never goes online.
+- 🔒 **Private:** no account, no ads and no telemetry. Fotarka never goes online, and it only listens on your own network when you receive files from a phone.
 
 ## Install
 
 You need 64-bit Windows 10 or 11. For Ubuntu and Debian, there is [a beta](#linux-beta).
 
-1. Download `Fotarka-Setup-1.18.0.exe` from the [latest release](https://github.com/fotarka-app/fotarka/releases/latest).
+1. Download `Fotarka-Setup-1.19.0.exe` from the [latest release](https://github.com/fotarka-app/fotarka/releases/latest).
 2. Run it. The installer is not signed, so Windows may warn you about an unknown publisher. If it does, choose "More info", then "Run anyway".
 3. Choose what you want: opening `.fka` files with a double-click, dragging them into other programs, a desktop icon, or `fka` on the command line.
 4. The first time you open Fotarka, a short setup asks where packed files should go, what to pack, and what to set up in Windows.

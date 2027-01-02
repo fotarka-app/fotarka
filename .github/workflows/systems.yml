@@ -73,6 +73,10 @@ jobs:
           hdiutil create -size 1g -fs "Case-sensitive APFS" -volname CASE case.dmg
           hdiutil attach -nobrowse -mountpoint "$PWD/case" case.dmg
           TMPDIR="$PWD/case" FKA="$PWD/program/fka" python tests/test_linux.py
+      - name: Receiving from a phone
+        if: success() || failure()
+        timeout-minutes: 8
+        run: FOTARKA_EXE="$PWD/program" python -u tests/test_phone.py | grep -v "^PASS"
       - name: Tests of the program
         if: (success() || failure()) && runner.os == 'macOS'
         run: |
@@ -140,6 +144,7 @@ jobs:
         run: |
           export FFMPEG=$(python -c "import imageio_ffmpeg as f; print(f.get_ffmpeg_exe())") FOTARKA_EXE="$PWD/program"
           python tests/test_mac_window.py
+          python tests/on_linux.py test_receive.py
       - name: Pictures of the windows
         if: success() || failure()
         run: FOTARKA_EXE=program python tests/mac_look.py pictures

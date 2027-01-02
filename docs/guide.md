@@ -1,7 +1,7 @@
 # Fotarka guide
 
 [Compress and restore](#compress-and-restore) · [Whole folders in one file](#whole-folders-in-one-file) · [Search all archives](#search-all-archives) · [Look at packed photos](#look-at-packed-photos) · [Use them in other programs](#use-them-in-other-programs) · [Lightroom Classic](#lightroom-classic) ·
-[Keep the archive healthy](#keep-the-archive-healthy) · [Backup to a server or drive](#backup-to-a-server-or-drive) · [Free up space](#free-up-space) · [Scheduled work](#scheduled-work) · [See what you save](#see-what-you-save) ·
+[Keep the archive healthy](#keep-the-archive-healthy) · [Backup to a server or drive](#backup-to-a-server-or-drive) · [Receive from an iPhone or iPad](#receive-from-an-iphone-or-ipad) · [Free up space](#free-up-space) · [Scheduled work](#scheduled-work) · [See what you save](#see-what-you-save) ·
 [Command line](#command-line) · [Options](#options) · [Several versions](#several-versions) · [Speed](#speed) · [Where things are kept](#where-things-are-kept) · [Coming from ARW Packer](#coming-from-arw-packer)
 
 ## Compress and restore
@@ -173,6 +173,42 @@ What it promises:
 - It stops if the server disconnects, if there is not enough space, or if the backup is suddenly empty.
 
 The backup does not start by itself. One backup is not enough for things you can't replace. Keep another copy in a different place, and use "Check every byte" from time to time.
+
+## Receive from an iPhone or iPad
+
+**Tools > Receive from an iPhone or iPad** gets photos, videos and other files from the Fotarka app, directly over your own network. Nothing goes over the internet, and no account is needed.
+
+> [!NOTE]
+> The app is an experiment and isn't in the App Store. Its source code is in the [iphone branch](https://github.com/fotarka-app/fotarka/tree/iphone/phone). To use it, you have to build and sign it with your own Apple developer account.
+
+![The window that receives files](receive-dark.png)
+
+**Pair a device once:**
+
+1. Connect the iPhone or iPad to the same Wi-Fi as the computer, or connect the computer to its personal hotspot.
+2. Open the window. If Windows asks whether networks may access this app, choose **Allow**. If you chose Cancel, or if Windows treats your Wi-Fi as a public network, the window says so and tells you what to change.
+3. In the app, choose **Scan the code** and point the camera at the code. You can also copy the code as text and paste it there.
+
+After that, choose what to send in the app. The window has to be open, or **Receive whenever Fotarka is open** switched on. Otherwise nothing listens.
+
+**How to send** is a choice in the app:
+
+| Choice | What it does |
+|---|---|
+| Automatic | Measures the connection and the phone, and packs a file on the phone only if that gets it here sooner |
+| Least data | Packs on the phone everything that gets smaller, before it is sent |
+| Fastest for the phone | Sends the files as they are, and the computer packs them. This saves the battery |
+
+Two switches can be combined with each of them. **Let the computer do the checking** saves time on the phone. If it is off, the phone also checks what it packed. **Skip what the computer already has** compares contents, so a file that you copied earlier under another name isn't sent again. With **Add a folder...**, Fotarka also looks for those files in other folders, and in `.fka` files.
+
+- **Nothing counts as safe before it is checked.** The computer compares the checksum of every file that arrives. It restores a file that was packed on the phone, compares it with the checksum of the original, and only then tells the phone that it is safe. If the computer packs a file, the original stays until the `.fka` file is restored and compared.
+- **Interrupted?** If the Wi-Fi fails or the app is closed, the transfer continues where it stopped, in the middle of a large video too.
+- Existing files are never overwritten. A different file with the same name gets a number. The parts of one photo, such as HEIC and MOV or RAW and JPEG, get the same number.
+- Photos arrive exactly as they are on the phone, in their original format, with their dates. Edited versions are sent as well, with "(edited)" in their name, unless you switch that off.
+- **Free up space here**, in the app, deletes photos and videos from the phone that are on the computer. First, the computer reads each file again from the disk, completely. Then iOS asks you. They stay in "Recently Deleted" for 30 days.
+- HEIC photos and most phone videos are already compressed so well that packing gains very little. ProRAW, RAW, JPEG, PNG and ProRes get noticeably smaller. Files that don't get smaller are sent and kept as they are.
+- The connection is encrypted with TLS 1.3. The phone only talks to the computer whose code you scanned, and the computer only to devices that you paired. **Remove...** cuts a device off.
+- It only works on the same network for now, not from elsewhere.
 
 ## Free up space
 
@@ -417,6 +453,7 @@ For RAW and JPEG photos compared with other programs, see [What it saves](saving
 | What | Where |
 |---|---|
 | Options | `%APPDATA%\Fotarka\settings.txt` |
+| Paired phones, and what they sent | `%APPDATA%\Fotarka\phones.json` and files beginning with `phone_` |
 | Reports of saved tasks | `%APPDATA%\Fotarka\reports` |
 | Error log of the program window | `%APPDATA%\Fotarka\errors.txt` |
 | Photos you opened | `%TEMP%\Fotarka View` |
