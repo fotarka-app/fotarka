@@ -2,7 +2,7 @@
 name: Linux
 on:
   push:
-    branches: [macos]
+    branches: [macos, linux-try]
   workflow_dispatch:
 permissions:
   contents: read
