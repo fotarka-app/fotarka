@@ -21,10 +21,11 @@ INDEX = os.path.join(options.FOLDER, "phone_index.tsv")
 TODO = os.path.join(options.FOLDER, "phone_todo.tsv")
 CAME = os.path.join(options.FOLDER, "phone_received.txt")
 COMING = "Fotarka incoming"  # the folder for what isn't complete yet, in the folder for received files
+LENS = "camera "  # what comes from a camera and isn't complete yet has a name that begins with this
 WORDS, DATA = 1 << 20, 16 << 20  # the largest message
 WAIT = 600  # seconds that a code for pairing works
 SORTS = {"month": "A folder for each month", "day": "A folder for each day", "one": "All in one folder"}
-SETTINGS = dict(folder="", keep="fka", sort="month", also=[], always=0, port=PORT, copy="", both=1, recent=[], favourites=[])
+SETTINGS = dict(folder="", keep="fka", sort="month", also=[], always=0, port=PORT, copy="", both=1, recent=[], favourites=[], camera=0, camera_port=2121, camera_password="", camera_name="")
 CAN = ["folders", "put", "copy"]  # what older versions don't do. The phone asks before it uses them
 RECENT = 10
 
@@ -62,6 +63,11 @@ def _whole(v):
     return _der(2, v.to_bytes(v.bit_length() // 8 + 1))
 
 
+def pem(kind, b):
+    t = base64.b64encode(b).decode()
+    return f"-----BEGIN {kind}-----\n" + "\n".join(t[k:k + 64] for k in range(0, len(t), 64)) + f"\n-----END {kind}-----\n"
+
+
 def certificate():
     """A new private key and its certificate, as the text that Python's ssl reads. OpenSSL uses the key; here it only signs this one certificate."""
     key = secrets.randbelow(N - 1) + 1
@@ -79,7 +85,6 @@ def certificate():
             break
     whole = _der(0x30, body, sign, _der(3, b"\0" + _der(0x30, _whole(r), _whole(s))))
     private = _der(0x30, _whole(1), _der(4, key.to_bytes(32)), _der(0xA0, curve), _der(0xA1, _der(3, point)))
-    pem = lambda kind, b: f"-----BEGIN {kind}-----\n" + "\n".join(t[k:k + 64] for t in [base64.b64encode(b).decode()] for k in range(0, len(t), 64)) + f"\n-----END {kind}-----\n"
     return pem("EC PRIVATE KEY", private) + pem("CERTIFICATE", whole)
 
 
@@ -298,10 +303,13 @@ class Server:
         self.links, self.open, self.coming, self.taken, self.stems, self.busy, self.told = set(), True, {}, set(), {}, {}, collections.OrderedDict()
         self.index = Index(lambda n: tell("looking", n))
         self.work, self.packing, self.halt = queue.Queue(), queue.Queue(), threading.Event()
-        self.procs, self.packs, self.turn = set(), 0, threading.Lock()  # turn: one check at a time uses all threads
+        self.procs, self.packs, self.turn, self.promised = set(), 0, threading.Lock(), set()  # turn: one check at a time uses all threads
         self.socket = self.listen(host)
+        self.tidy()
         self.port = self.socket.getsockname()[1]
         self.came, self.second = copies.Places(CAME), copies.Second(self)
+        self.host, self.camera, self.camera_wrong = host, None, ""
+        self.cameras()
         self.socket.settimeout(.2)  # closing it doesn't wake a thread that waits for it on every system
         self.door = threading.Thread(target=self.accept, daemon=True)
         self.door.start()
@@ -320,10 +328,23 @@ class Server:
                 return socket.create_server(("", port))
         raise OSError("No other program can connect to this computer: its network is not available")
 
+    def tidy(self):
+        """What was never completed: a camera begins such a file again, and a phone goes on with it, unless it was given up long ago."""
+        place = os.path.join(self.folder, COMING)
+        with contextlib.suppress(OSError):
+            for f in os.listdir(long(place)):
+                p = long(os.path.join(place, f))
+                most = 3600 if re.fullmatch(LENS + r"[0-9a-f]{32}\.part", f) else 30 * 86400 if re.fullmatch(r"[0-9a-f]{64}\.(part|fka)", f) else None
+                if most and time.time() - os.path.getmtime(p) > most:
+                    options.gone(p)
+            os.rmdir(long(place))  # (only if it is empty)
+
     def close(self):
         self.open, self.index.stop = False, True
         self.halt.set()
         self.second.wake.set(), self.second.again.set()
+        if self.camera:
+            self.camera.close()
         self.door.join(2)
         with self.lock:
             links, procs = list(self.links), list(self.procs)
@@ -359,10 +380,27 @@ class Server:
             self.keep()
         if "copy" in values:
             self.second.change()
+        if {"camera", "camera_port", "camera_password"} & set(values):
+            self.cameras()
         if again:
             self.index.stop = True
             self.index = Index(lambda n: self.tell("looking", n))
             threading.Thread(target=self.index_all, daemon=True).start()
+
+    def cameras(self):
+        """Listens for cameras too, or doesn't any more."""
+        import camera
+        old, self.camera, self.camera_wrong = self.camera, None, ""
+        if old:
+            old.close()
+        if self.values["camera"]:
+            if not self.values["camera_password"]:
+                self.values["camera_password"] = camera.password()
+                self.keep()
+            try:
+                self.camera = camera.Cameras(self, self.host)
+            except (OSError, OverflowError) as e:
+                self.camera_wrong = f"Port {self.values['camera_port']} can't be used, probably because another program uses it. ({getattr(e, 'strerror', None) or e})"
 
     # -- pairing
     def pair(self, name=None):
@@ -591,24 +629,26 @@ class Server:
                 self.tell("file", phone["name"], there, size, 0, "have")
                 return dict(ok=True, have=True, name=os.path.basename(there))
             done = to + (os.path.splitext(p)[1] if options.packed(p) else "")
+            pack, good = self.values["keep"] == "fka" and not options.packed(done), False
             try:
-                h = backup.copy(p, done, self.halt)[2]
+                self.promise(done, pack)
+                h = backup.copy(p, done, self.halt, top=self.folder)[2]
                 if (original(long(done)) if options.packed(p) else (size, h)) != (size, sha):  # it isn't what it was any more
                     options.gone(long(done))
                     self.index.drop(p)
                     continue
                 self.stored(done, size, sha)
+                good = True
             except backup.Stopped:
                 raise Refused("The computer stopped receiving.") from None
             except FileNotFoundError:
                 continue
             finally:
                 self.free(to)
+                if not good:
+                    self.forget(done) if pack else self.second.never(done)
             self.tell("file", phone["name"], done, size, 0, "put")
-            if self.values["keep"] == "fka" and not options.packed(done):
-                self.later(done)
-            else:
-                self.second.add(done)
+            self.later(done) if pack else self.second.add(done)
             return dict(ok=True, have=True, name=os.path.basename(done))
         return dict(ok=True, have=False)
 
@@ -658,7 +698,7 @@ class Server:
         if not mine:
             raise Refused("This file is being received already.")
         try:
-            os.makedirs(long(place), exist_ok=True)  # after this file counts as busy: `leave` keeps the folder then
+            backup.make(m["top"], place)  # after this file counts as busy: `leave` keeps the folder then
             c = Coming(phone, dict(m, sha=sha, size=size, bytes=total, packed=packed, sum=whole), part, self.halt)
             if shutil.disk_usage(long(place)).free < total - c.at + (size if packed and self.values["keep"] == "plain" else 0) + (200 << 20):
                 c.close()
@@ -705,13 +745,17 @@ class Server:
             options.gone(long(c.part))
             self.tell("file", c.phone["name"], there, m["size"], m["bytes"], "have")
             return dict(ok=True, have=True, name=os.path.basename(there))
+        fka = self.values["keep"] == "fka"
+        pack, end = fka and not m["packed"], to + (options.PACKED[0] if fka and m["packed"] else "")
         try:
-            os.makedirs(long(os.path.dirname(to)), exist_ok=True)
-            done = self.store_packed(c, to) if m["packed"] else self.store_plain(c, to)
+            backup.make(m["top"], os.path.dirname(to))
+            self.promise(end, pack)
+            done = self.store_packed(c, to, fka) if m["packed"] else self.store_plain(c, to)
         finally:
             self.free(to)
-        if m["packed"] or self.values["keep"] != "fka":  # the others when they are packed
-            self.second.add(done)
+            if not done:
+                self.forget(end) if pack else self.second.never(end)
+        self.later(done) if pack else self.second.add(done)  # what gets packed is copied after that
         self.tell("file", c.phone["name"], done, m["size"], m["bytes"], "new")
         return dict(ok=True, name=os.path.basename(done))
 
@@ -728,17 +772,15 @@ class Server:
         self.dated(c.part, m)
         system.rename_new(long(c.part), long(to))
         self.stored(to, m["size"], m["sha"])
-        if self.values["keep"] == "fka":
-            self.later(to)
         return to
 
-    def store_packed(self, c, to):
+    def store_packed(self, c, to, fka):
         """Packed on the phone. It is restored here completely, and must be what the phone had."""
         m = c.m
         if original(long(c.part)) != (m["size"], m["sha"]):
             options.gone(long(c.part))
             return self.again("The packed file is not complete.")
-        if self.values["keep"] == "plain":
+        if not fka:
             out = tempfile.mkdtemp(prefix="unpacked ", dir=long(os.path.dirname(c.part)))
             try:
                 with self.turn:
@@ -780,9 +822,18 @@ class Server:
             tools.append(tools.HISTORY, f"{int(time.time())}\t{size}\t{os.path.getsize(long(packed))}\t0\t\t{options.plain(packed)}\n".encode("utf-8", "replace"))
 
     # -- packing what came as it was. The phone doesn't wait for this: its file is safe already.
-    def later(self, path):
+    def promise(self, path, pack):
+        """A file gets this name in a moment. What has to be done with it then is written down first: it isn't forgotten if everything ends right after that."""
+        if not pack:
+            return self.second.promise(path)
         with contextlib.suppress(OSError), options.alone("phone todo"), open(TODO, "a", encoding="utf-8", errors="surrogatepass") as f:
+            self.promised.add(path)
             f.write(path + "\n")
+            f.flush()
+            os.fsync(f.fileno())
+
+    def later(self, path):
+        """It was promised before."""
         with self.lock:
             self.packs += 1
         self.packing.put(path)
@@ -792,14 +843,29 @@ class Server:
         with contextlib.suppress(OSError), options.alone("phone todo"):
             with open(TODO, encoding="utf-8", errors="surrogatepass") as f:
                 old = [l.rstrip("\n") for l in f]
-            os.unlink(TODO)
-            for p in dict.fromkeys(old):
-                if os.path.isfile(long(p)):
-                    threading.Thread(target=self.later, args=(p,)).start()
+            new = [p for p in old if p in self.promised]  # it has come since the program was opened
+            old = [p for p in dict.fromkeys(old) if p and p not in self.promised]
+            done = [p for p in old if not os.path.isfile(long(p))]  # packed, but maybe not on the list for the second folder yet
+            self.second.add(*(p + options.PACKED[0] for p in done if os.path.isfile(long(p + options.PACKED[0]))))
+            options.write(TODO, "".join(p + "\n" for p in new + [p for p in old if p not in done]), "surrogatepass")
+            for p in old:
+                if p not in done:
+                    self.later(p)
         while path := self.packing.get():
             now = path
             try:
-                now = self.pack(path) or path
+                for again in (True, True, False):
+                    while copies.within(path, self.folder) and not os.path.isdir(long(self.folder)):  # its drive is away for a moment
+                        if self.halt.wait(2):
+                            raise Refused("")
+                    try:
+                        now = self.pack(path) or path
+                        break
+                    except OSError:  # maybe just because of that
+                        if not again:
+                            raise
+                        if self.halt.wait(2):
+                            raise Refused("") from None
             except Refused:
                 return  # it stays on the list
             except Exception as e:
@@ -811,6 +877,7 @@ class Server:
             self.tell("packed", self.packs)
 
     def forget(self, path):
+        self.promised.discard(path)
         with contextlib.suppress(OSError), options.alone("phone todo"):
             with open(TODO, encoding="utf-8", errors="surrogatepass") as f:
                 rest = [l for l in f if l.rstrip("\n") != path]
@@ -819,14 +886,17 @@ class Server:
     def pack(self, path):
         was, known = os.stat(long(path)), self.index.files.get(path)
         v = options.load(os.path.join(os.path.dirname(self.exe), "fotarka-open.exe"))
-        r = self.fka("pack", *options.pack_choices(v), "--threads", str(options.count(v["threads"])), path)
+        new = path + options.PACKED[0]
+        if os.path.isfile(long(new)) and self.right(new, was.st_size, digests(path)):  # everything ended last time just before the original was removed
+            r = [("ok",)]
+        else:
+            r = self.fka("pack", *options.pack_choices(v), "--threads", str(options.count(v["threads"])), path)
         if self.halt.is_set() and not any(e[0] in ("ok", "keep") for e in r):
             raise Refused("")
-        new = path + options.PACKED[0]
         if not any(e[0] == "ok" for e in r):
             for e in r:
                 if e[0] == "fail":
-                    self.tell("problem", f"{os.path.basename(path)} stays as it is: {e[2]}")
+                    raise OSError(e[2])
             return
         sha = known[3] if known and known[:2] == (was.st_size, was.st_mtime_ns) and known[3] else digests(path)
         now = os.stat(long(path))
@@ -987,7 +1057,7 @@ class Secure:
     def __init__(self, raw, context, server):
         self.raw, self.came, self.goes, self.turn, self.sending = raw, ssl.MemoryBIO(), ssl.MemoryBIO(), threading.Lock(), threading.Lock()
         self.tls, self.over = context.wrap_bio(self.came, self.goes, server_side=server), False
-        self.clean = False  # did the other side end it properly?
+        self.clean = self.sudden = False  # did the other side end it properly? Or did it just end?
         while True:
             try:
                 self.tls.do_handshake()
@@ -1011,6 +1081,7 @@ class Secure:
                     raise ConnectionError
         b = self.raw.recv(1 << 18)
         if not b:
+            self.sudden = True
             raise ConnectionError
         with self.turn:
             self.came.write(b)

@@ -31,13 +31,15 @@ def send(name,*l):
     e=Ev(); e.m.type=33; e.m.window=to; e.m.kind=A(name); e.m.format=32
     for i,v in enumerate((me,*l)): e.m.l[i]=v
     x.XSendEvent(d,to,0,0,c.byref(e)); x.XFlush(d)
-uri=A("text/uri-list"); send("XdndEnter",5<<24,uri,0,0); send("XdndPosition",0,px.value<<16|py.value,0,A("XdndActionCopy"))
+uri=A("text/uri-list"); send("XdndEnter",5<<24,uri,0,0); move=lambda n: send("XdndPosition",0,px.value+n<<16|py.value+n,0,A("XdndActionCopy")); moves=1; move(0)
 end=time.time()+6; dropped=False
 while time.time()<end:
     if not x.XPending(d): time.sleep(.01); continue
     e=Ev(); x.XNextEvent(d,c.byref(e))
     if e.type==33 and e.m.kind==A("XdndStatus"):
-        if not dropped: print("accepts:",bool(e.m.l[1]&1),flush=True); dropped=True; send("XdndDrop",0,0,0)
+        if dropped: continue
+        if not e.m.l[1]&1 and moves<8: time.sleep(.05); move(moves); moves+=1; continue  # a mouse moves all the time, and some versions of tkdnd only say yes the second time
+        print("accepts:",bool(e.m.l[1]&1),"after",moves,flush=True); dropped=True; send("XdndDrop",0,0,0)
     elif e.type==30:
         ok=e.r.target==uri; x.XChangeProperty(d,e.r.requestor,e.r.property,e.r.target,8,0,data,len(data)) if ok else None
         r=Ev(); r.a.type=31; r.a.requestor,r.a.selection,r.a.target,r.a.property,r.a.time=e.r.requestor,e.r.selection,e.r.target,e.r.property if ok else 0,e.r.time; x.XSendEvent(d,e.r.requestor,0,0,c.byref(r)); x.XFlush(d)

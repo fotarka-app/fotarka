@@ -48,7 +48,7 @@ mod system {
         f.set_times(fs::FileTimes::new().set_modified(time(k.modified)).set_created(time(k.created)))?;
         drop(f);
         let mut w = wide(&std::path::absolute(p)?);
-        if w.len() > 240 && !w.starts_with(&[92, 92]) { w.splice(0..0, "\\\\?\\".encode_utf16()); }
+        if w.len() > 240 && !w.starts_with(&[92, 92, 63, 92]) { if w.starts_with(&[92, 92]) { w.splice(..2, "\\\\?\\UNC\\".encode_utf16()) } else { w.splice(0..0, "\\\\?\\".encode_utf16()) }; }
         w.push(0);
         if unsafe { SetFileAttributesW(w.as_ptr(), if k.attributes == 0 { 0x80 } else { k.attributes }) } == 0 { return Err(io::Error::last_os_error()) }
         Ok(())

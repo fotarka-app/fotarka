@@ -203,12 +203,29 @@ def unbuffered(path):
         k.CloseHandle(h)
 
 
-def copy(source, to, stop, tell=lambda n: None, aside=None):
-    """One file, under another name until it was read again and is the same. Returns its size, time and SHA-256. `aside`: where a file goes that is in the way."""
+def make(top, folder):
+    """Makes a folder in another one. That one isn't made: if it isn't there, its drive or server is away, and the files would go to a wrong place."""
+    at, folder = long(top), long(folder)  # both the same way, also where a name ends with a space
+    if not os.path.isdir(at):
+        raise FileNotFoundError(2, f"{top} can't be reached")
+    if not system.same(os.path.join(folder, "")).startswith(system.same(os.path.join(at, ""))):
+        raise ValueError(folder)
+    for part in filter(None, folder[len(at):].split(os.sep)):
+        at = os.path.join(at, part)
+        try:
+            os.mkdir(at)
+        except FileExistsError:
+            if not os.path.isdir(at):
+                raise
+
+
+def copy(source, to, stop, tell=lambda n: None, aside=None, top=None):
+    """One file, under another name until it was read again and is the same. Returns its size, time and SHA-256. `aside`: where a file goes that is in the way.
+    `top`: the folder that all of this is in. It is never made: if it isn't there, its drive is away."""
     was = os.stat(long(source))
     if os.path.exists(long(to)) and not aside:
         raise FileExistsError(17, "Another file with this name has appeared there in the meantime")
-    os.makedirs(long(os.path.dirname(to)), exist_ok=True)
+    make(top, os.path.dirname(to)) if top else os.makedirs(long(os.path.dirname(to)), exist_ok=True)
     if shutil.disk_usage(long(os.path.dirname(to))).free < was.st_size + (64 << 20):
         raise OSError(28, "There is not enough space on that drive")
     part = os.path.join(os.path.dirname(to), uuid.uuid4().hex[:12] + PART)
@@ -232,7 +249,7 @@ def copy(source, to, stop, tell=lambda n: None, aside=None):
             raise OSError(5, "It was changed while it was being copied. Try again")
         os.utime(long(part), ns=(was.st_atime_ns, was.st_mtime_ns))
         if aside and os.path.exists(long(to)):
-            os.makedirs(long(os.path.dirname(aside)), exist_ok=True)
+            make(top, os.path.dirname(aside)) if top else os.makedirs(long(os.path.dirname(aside)), exist_ok=True)
             system.rename_new(long(to), long(aside))
             try:
                 system.rename_new(long(part), long(to))
@@ -351,6 +368,13 @@ class Work(threading.Thread):
             if not reach(self.b[k]):
                 raise OSError(0, f"{self.b[k]} is no longer there. The files copied so far are complete")
 
+    def drive(self, side):
+        """Which drive the folder is on, or None if it isn't there. (On Linux and macOS a drive that is disconnected can leave an empty folder.)"""
+        try:
+            return 0 if WINDOWS and reach(self.b[side]) else None if WINDOWS else os.stat(self.b[side]).st_dev
+        except OSError:
+            return None
+
     def remember(self, rel, sha):
         s = os.stat(long(self.path("here", rel)))
         self.known[system.same(rel)] = (s.st_size, s.st_mtime_ns, sha)
@@ -453,15 +477,17 @@ class Work(threading.Thread):
         free = shutil.disk_usage(long(self.b[target])).free
         if need + (64 << 20) > free:
             raise OSError(28, f"there is not enough space: {size(need)} is needed and {size(free)} is free. Nothing was copied")
-        meter = Meter(self.say, "Bringing back" if back else "Copying", sum(f[2] for f in good))
+        meter, drive = Meter(self.say, "Bringing back" if back else "Copying", sum(f[2] for f in good)), self.drive(target)
         stamp = datetime.datetime.now().strftime("%Y-%m-%d %H%M%S")
         try:
             for f in good:
                 a, name = self.path(source, f[i]), f[j] or f[i]
                 b = self.path(target, name)
                 meter.name = os.path.basename(a)
+                if self.drive(target) != drive:  # without this, the folder would be made again on another drive
+                    raise OSError(0, f"{self.b[target]} is no longer there. The files copied so far are complete")
                 try:
-                    was = copy(a, b, self.halt, meter.add, os.path.join(self.b[target], ASIDE, stamp, name) if replace else None)
+                    was = copy(a, b, self.halt, meter.add, os.path.join(self.b[target], ASIDE, stamp, name) if replace else None, self.b[target])
                     self.known[system.same(name if back else f[0])] = was
                     done += 1
                 except OSError as e:

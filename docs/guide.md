@@ -1,7 +1,7 @@
 # Fotarka guide
 
 [Compress and restore](#compress-and-restore) · [Whole folders in one file](#whole-folders-in-one-file) · [Search all archives](#search-all-archives) · [Look at packed photos](#look-at-packed-photos) · [Use them in other programs](#use-them-in-other-programs) · [Lightroom Classic](#lightroom-classic) ·
-[Keep the archive healthy](#keep-the-archive-healthy) · [Backup to a server or drive](#backup-to-a-server-or-drive) · [Receive from an iPhone or iPad](#receive-from-an-iphone-or-ipad) · [Free up space](#free-up-space) · [Scheduled work](#scheduled-work) · [See what you save](#see-what-you-save) ·
+[Keep the archive healthy](#keep-the-archive-healthy) · [Backup to a server or drive](#backup-to-a-server-or-drive) · [Receive from an iPhone or iPad](#receive-from-an-iphone-or-ipad) · [Receive from a camera](#receive-from-a-camera) · [Free up space](#free-up-space) · [Scheduled work](#scheduled-work) · [See what you save](#see-what-you-save) ·
 [Command line](#command-line) · [Options](#options) · [Several versions](#several-versions) · [Speed](#speed) · [Where things are kept](#where-things-are-kept) · [Coming from ARW Packer](#coming-from-arw-packer)
 
 ## Compress and restore
@@ -176,7 +176,7 @@ The backup does not start by itself. One backup is not enough for things you can
 
 ## Receive from an iPhone or iPad
 
-**Tools > Receive from an iPhone or iPad** gets photos, videos and other files from the Fotarka app, directly over your own network. Nothing goes over the internet, and no account is needed.
+**Tools > Receive from a phone or camera** gets photos, videos and other files from the Fotarka app, directly over your own network. Nothing goes over the internet, and no account is needed.
 
 > [!NOTE]
 > The app is an experiment and isn't in the App Store. Its source code is in the [iphone branch](https://github.com/fotarka-app/fotarka/tree/iphone/phone). To use it, you have to build and sign it with your own Apple developer account.
@@ -223,6 +223,36 @@ Two switches can be combined with each of them. **Let the computer do the checki
 - HEIC photos and most phone videos are already compressed so well that packing gains very little. ProRAW, RAW, JPEG, PNG and ProRes get noticeably smaller. Files that don't get smaller are sent and kept as they are.
 - The connection is encrypted with TLS 1.3. The phone only talks to the computer whose code you scanned, and the computer only to devices that you paired. **Remove...** cuts a device off.
 - It only works on the same network for now, not from elsewhere.
+
+## Receive from a camera
+
+Many cameras can send each photo over Wi-Fi as soon as it is taken. They call this FTP. Fotarka can receive those photos, so they are backed up while you take more.
+
+Open **Tools > Receive from a phone or camera**, click **Camera...**, and switch **Receive photos from a camera** on. The window shows what you have to type in the camera: host name, port, user and password.
+
+![What to type in the camera](camera-dark.png)
+
+In a Sony A7 III:
+
+1. Connect the camera to the same Wi-Fi as the computer: **MENU > Network > Wi-Fi Settings**.
+2. Go to **MENU > Network > FTP Transfer Func. > Server Setting > Server 1**, and type what the window shows.
+3. Switch **Secure Protocol** on, and set **Root Certificate Error** to **Connect**. The photos are encrypted then.
+4. Switch **FTP Function** on, and the automatic transfer, called **Auto Trans When Shot** or **Automatic Transfer**.
+5. If you take RAW and JPEG together, choose under **RAW+J Trans. Trgt.** which of them it sends.
+
+Other cameras with FTP have similar menus.
+
+- The photos go to the same main folder as those of a phone, into a folder with the name of the camera. They are packed, and copied to the second folder, if you chose that.
+- **The computer has to be on and awake,** with the window open or **Receive whenever Fotarka is open** switched on. While a camera is connected, Fotarka keeps the computer awake.
+- **Keep the photos on the card until they are on the computer.** If you switch the camera off before it has sent everything, send the rest with **FTP Transfer** in its menu. Photos that the computer has already aren't kept twice.
+- FTP has no way to compare a photo with the one in the camera. Fotarka therefore checks whether the end of a photo is there, for RAW files based on TIFF (such as ARW, NEF and DNG), JPEG and HEIF. If a part is missing, it refuses the photo. It can't compare the middle of a photo, but with the encryption from step 3, changes on the way are noticed.
+- Nothing is ever overwritten. Another photo with the same name gets a number.
+- A camera can only send. It can't see, read, change or delete anything on the computer.
+- With "Connect" in step 3, the camera doesn't check which computer it talks to. Use this in a network that you trust. The password is saved readably in Fotarka's settings, and protects nothing else.
+- If the address of the computer changes, you have to change it in the camera too. Most routers can always give a computer the same address.
+- Wi-Fi in cameras is slow, and RAW files are large. After a series of photos, it can take minutes until all of them have arrived.
+- Sony cameras only send photos this way, no videos.
+
 
 ## Free up space
 
@@ -467,7 +497,7 @@ For RAW and JPEG photos compared with other programs, see [What it saves](saving
 | What | Where |
 |---|---|
 | Options | `%APPDATA%\Fotarka\settings.txt` |
-| Paired phones, and what they sent | `%APPDATA%\Fotarka\phones.json` and files beginning with `phone_` |
+| Paired phones, the password for cameras, and what was received | `%APPDATA%\Fotarka\phones.json` and files beginning with `phone_` |
 | Reports of saved tasks | `%APPDATA%\Fotarka\reports` |
 | Error log of the program window | `%APPDATA%\Fotarka\errors.txt` |
 | Photos you opened | `%TEMP%\Fotarka View` |

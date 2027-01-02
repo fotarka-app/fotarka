@@ -16,7 +16,7 @@ macro_rules! say { ($($a:tt)*) => { phone::heard(&format!($($a)*)) } }
 #[path = "../phone/src/inside.rs"]
 pub mod phone;
 
-const HELP: &str = "Fotarka 1.20.0 - packs photos and videos without losing anything
+const HELP: &str = "Fotarka 1.21.0 - packs photos and videos without losing anything
 
   fka pack    [-o folder] photos or folders...   makes photo.arw.fka files
   fka unpack  [-o folder] files or folders...    restores the exact files
@@ -438,7 +438,7 @@ fn save(source: &Path, target: &Path, write: impl FnOnce(&mut fs::File) -> Resul
         return Err(format!("{TAKEN}{} already exists.", target.display()));
     }
     let tmp = unfinished(target)?;
-    if let Some(d) = target.parent() {
+    if let Some(d) = target.parent().filter(|d| source.parent() != Some(d)) { // (if the folder of the original is gone, its drive is away: nothing may be made in its place)
         fs::create_dir_all(d).map_err(text)?;
     }
     let clean = Unfinished(&tmp);

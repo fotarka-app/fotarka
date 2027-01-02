@@ -310,7 +310,7 @@ for n in range(16):
 check("a check that is stopped doesn't call a good file damaged", not said_of_it and stopped, (stopped, said_of_it[:2]))
 
 # -- names that end with a space or a dot: Windows leaves that out, and would open the file with the shorter name
-top = "\\\\?\\" + os.path.join(WORK, "ends")
+top = verbatim(os.path.join(WORK, "ends"))
 twins = {"a.txt": b"one" * 200, "a.txt ": b"TWO" * 200, "x\\f.txt": b"1" * 50, "x \\f.txt": b"2" * 50, "x.\\f.txt": b"3" * 50, "x.\\last.": b"4", "nul": b"6", "sub\\con.txt": b"7", "Fotarka cache\\f.txt": b"5"}
 for name, data in twins.items():
     os.makedirs(os.path.dirname(os.path.join(top, "in", name)), exist_ok=True)

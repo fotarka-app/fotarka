@@ -17,7 +17,7 @@ HERE = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
 EXE = os.path.join(HERE, system.FKA)
 DRAGGER = os.path.join(HERE, "fotarka-drag.exe")
 OPENER = os.path.join(HERE, "fotarka-open.exe")
-TITLE = "Fotarka 1.20.0"
+TITLE = "Fotarka 1.21.0"
 PHOTOS = (*options.RAWS, *options.KINDS["take_jpeg"], *options.KINDS["take_other"])
 VIDEOS = options.KINDS["take_video"]
 DOWNLOADS = "https://github.com/fotarka-app/fotarka/releases/latest"
@@ -162,7 +162,7 @@ class App:
         self.hub = receive.Hub(root, EXE)
         more = ttk.Menubutton(bar, text="Tools")
         menu = tk.Menu(more, tearoff=False)
-        menus = (("Receive from an iPhone or iPad...", lambda: self.hub.show()), None, ("Archive a whole folder...", self.archive), ("Put selected files in one archive...", self.join), ("Put selected files in an existing archive...", self.join_known), ("Open an archive of a folder...", self.open_archive), None,
+        menus = (("Receive from a phone or camera...", lambda: self.hub.show()), None, ("Archive a whole folder...", self.archive), ("Put selected files in one archive...", self.join), ("Put selected files in an existing archive...", self.join_known), ("Open an archive of a folder...", self.open_archive), None,
                              ("Search all archives...", lambda: search.Search(root, EXE, self.set)), ("Known archives...", lambda: search.Known(root, EXE, self.set)), ("Find files that are already archived...", lambda: search.Twice(root, EXE, self.set)), None,
                              ("Free up space: remove packed originals...", lambda: self.begin("compare")), ("Backup to a server or drive...", lambda: backup.Backups(root, EXE)), ("Cache manager...", lambda: tools.Cache(root, EXE)), None,
                              ("What isn't packed yet...", self.overview),
@@ -1000,7 +1000,7 @@ class App:
             self.results.pop(i[0], None)
         self.speed = progress.Speed()
         self.mode, self.began, self.total = mode, time.time(), sum(i[2] for i in todo.values())
-        self.done = self.before = self.after = self.bad = self.good = self.skipped = self.kept = self.by_card = self.copied = 0
+        self.done = self.before = self.after = self.bad = self.good = self.skipped = self.kept = self.by_card = self.copied = self.binless = 0
         self.cards = []  # what each of several graphics cards did
         self.read_now, self.stayed_here, self.passed = {}, set(), [0, 0, 0]  # bytes of files in progress that are packed, and what became of them; files left as they are; the same sums of finished files, and bytes that needed no work
         self.parts, self.job, self.active = {}, set(todo), set()  # large files in progress: bytes done; all files in progress
@@ -1289,7 +1289,7 @@ class App:
                 elif self.mode != "check" and self.mode != "repair":
                     self.results[row] = (b, -1)
                 if self.mode == "compare":
-                    self.matches.append((e[1], a, b, self.states.get(e[1]), look))
+                    self.matches.append((e[1], a, b, self.states.get(e[1]), look, e[5], tools.states(e[5:6]).get(e[5])))
                 self.tree.item(row, values=(size(a), size(b) if self.mode not in ("check", "repair") else "", f"{100 * b / a:.1f}%" if self.mode in ("pack", "compare") else "",
                                             f"{word} ({e[4]} s)" + (f", but {look}" if look else "")), tags=("warn" if look else "good",))
             elif e[0] == "skip":
@@ -1299,6 +1299,7 @@ class App:
                 self.tree.item(row, values=(size(n), "", "", {"repair": "not damaged", "protect": "already has repair data"}.get(self.mode, "already done") + (f", but {look}" if look else "")), tags=("warn",) if look else ())
             elif e[0] == "keep":
                 self.kept += 1
+                self.binless += self.mode == "compare" and "has no Recycle Bin" in e[2]
                 copied = len(e) > 3  # to the folder for packed files, as it is
                 self.copied += copied
                 if not copied:
@@ -1380,7 +1381,7 @@ class App:
             self.hint_after_packing()
         if self.mode == "compare":
             matches, self.matches = self.matches, []
-            gone = tools.free_space(self, matches, self.bad, self.kept)
+            gone = tools.free_space(self, matches, self.bad, self.kept - self.binless, self.binless)
             for p in gone:
                 self.problems.pop(p, None)
                 self.tree.item(self.items.pop(p)[0], values=("", "", "", f"original in the {system.BIN}"), tags=())
@@ -1402,7 +1403,7 @@ class App:
         if self.helper:
             options.hush(self.helper)
         if not self.proc:
-            if self.hub.busy() and not messagebox.askyesno(TITLE, "Files from a phone are still arriving, or being packed or copied.\n\nStop and close? The phone continues from there the next time. Files that arrived are safe."):
+            if self.hub.busy() and not messagebox.askyesno(TITLE, "Files from a phone or camera are still arriving, or being packed or copied.\n\nStop and close? What hasn't arrived is sent the next time. Files that arrived are safe."):
                 return
             self.leave()
         elif not self.closing and messagebox.askyesno(TITLE, self.close_text()):

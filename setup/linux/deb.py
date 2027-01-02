@@ -11,7 +11,7 @@ with open(os.path.join(source, "app.pyw"), encoding="utf-8") as f:
     assert f'TITLE = "Fotarka {version}"' in f.read(), "app.pyw and Cargo.toml have different versions"
 machine = subprocess.run(["dpkg", "--print-architecture"], capture_output=True, text=True, check=True).stdout.strip()
 NOT_HERE = ("dnd.py", "mac.py", "mac_dnd.py")
-REVISION = 3  # of the package for the same version of Fotarka; 1 again for a new version
+REVISION = 1  # of the package for the same version of Fotarka; 1 again for a new version
 
 CONTROL = """Package: fotarka
 Version: {version}-{revision}

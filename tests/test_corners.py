@@ -108,7 +108,7 @@ for name, make in pictures.items():
 long = os.path.join(WORK, "long")
 os.makedirs(long)
 for n in (243, 251, 253):
-    shutil.copy(one, "\\\\?\\" + os.path.join(long, "n" * (n - 4) + ".jpg"))
+    shutil.copy(one, verbatim(os.path.join(long, "n" * (n - 4) + ".jpg")))
 r = {len(os.path.basename(l[1])): (l[0], l[-1]) for l in fka("pack", long)[1] if l[0] in ("ok", "fail")}
 check("names of up to 251 letters", r[243][0] == r[251][0] == "ok", r)
 check("longer ones are explained", r[253][0] == "fail" and "255" in r[253][1], r)

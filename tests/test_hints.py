@@ -118,6 +118,33 @@ w.winfo_exists() and w.destroy()
 
 # -- once for those who had Fotarka before
 tips = lambda: [w for w in root.winfo_children() if isinstance(w, first.Tip)]
+# -- while the question is open, hours can go by
+late, names = q("Late"), [f"{k} photo.jpg" for k in ("good", "no fka", "other fka", "changed", "gone")]
+os.makedirs(late)
+for k, n in enumerate(names):
+    noisy(320, 240, k=20 + k).save(os.path.join(late, n), quality=92)
+app.clear(), app.add([late]), wait(lambda: not app.adding)
+work("Compress")
+L = {n: os.path.join(late, n) for n in names}
+
+
+def meanwhile(title, text, **k):
+    asked.append(text)
+    os.rename(L["no fka photo.jpg"] + ".fka", q("away.fka"))
+    with open(L["other fka photo.jpg"] + ".fka", "ab") as f:
+        f.write(b"x")
+    with open(L["changed photo.jpg"], "ab") as f:
+        f.write(b"x")
+    os.rename(L["gone photo.jpg"], q("gone.jpg"))
+    return True
+
+
+was, tools.messagebox.askyesno = tools.messagebox.askyesno, meanwhile
+moved.clear(), asked.clear(), app.start("compare"), wait()
+tools.messagebox.askyesno = was
+check("only an original whose packed file is still there, unchanged, is removed", moved == [L["good photo.jpg"]] and set(app.items) >= {L[n] for n in names[1:]}, (moved, asked))
+check("and that is said", len(asked) == 2 and asked[1].startswith("4 original(s) stay"), asked)
+
 there = [False]
 options.menu_there = lambda: there[0]
 app.set["tip"] = ""
