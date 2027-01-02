@@ -378,7 +378,7 @@ class Receive(Window):
     def ask_rest(self, s, folder, found):
         """What is in the main folder already doesn't go there by itself."""
         if found and self.hub.server is s and self.hub.values["copy"] == folder and messagebox.askyesno(
-                TITLE, f"From now on, everything that a phone sends is also copied to {folder}.\n\nThe main folder already contains {len(found)} file(s) ({size(sum(n for _, n in found))}) that aren't there. Copy them too?", parent=self):
+                TITLE, f"From now on, everything that arrives here is also copied to {folder}.\n\nThe main folder already contains {len(found)} file(s) ({size(sum(n for _, n in found))}) that aren't there. Copy them too?", parent=self):
             s.second.add(*(p for p, _ in found))
 
     def stop_second(self):

@@ -109,7 +109,7 @@ This needs Ubuntu 24.04 or later, or Debian 13 or later, and a 64-bit Intel or A
 1. Download `fotarka_1.18.0-3_amd64.deb` from the [Linux beta](https://github.com/fotarka-app/fotarka/releases/tag/v1.18.0-linux-beta).
 2. Open a terminal in the folder where you saved it, and run `sudo apt install ./fotarka_1.18.0-3_amd64.deb`
 
-You will find Fotarka in the app menu, and `fka` on the command line. [What is different on Linux](docs/guide.md#linux)
+On Ubuntu 24.04, this beta refuses files that you drop on its window, so add them with the buttons. You will find Fotarka in the app menu, and `fka` on the command line. [What is different on Linux](docs/guide.md#linux)
 
 ## Quick start
 

@@ -339,6 +339,7 @@ Missing in the window on Linux:
 - dragging files out of the window. Use the buttons to restore them;
 - the right-click menu in the file manager. Double-clicking `.fka` files works;
 - the Lightroom plug-in, because Lightroom doesn't exist for Linux.
+- In the beta 1.18.0 on **Ubuntu 24.04**, files that you drop on the window are refused. Use the buttons to add them. This will work in the next version for Linux.
 
 Dropping files on the window needs the package `tkdnd`, which the package manager normally installs with Fotarka.
 
