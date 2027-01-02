@@ -7,15 +7,15 @@ from system import FONT, MONO, WINDOWS, wheel
 if WINDOWS:
     import winreg
 else:
-    import linux
+    from system import desktop
 
 LIGHT = dict(back="#f0f0f0", field="#ffffff", text="#000000", grey="#666666", good="#14703a", bad="#b00020", warn="#8a5300", line="#d0d0d0", button="#e6e6e6", over="#dcecfa",
              choice="#0078d7", bar="#2a78d6", tip="#ffffe8", tip_text="#222222")
 DARK = dict(back="#202124", field="#2a2b2f", text="#e8e8ea", grey="#a4a7ae", good="#6fd08c", bad="#ff8a8a", warn="#f0b45a", line="#4a4c52", button="#34363b", over="#43464d",
             choice="#2f62a0", bar="#5a9be8", tip="#3a3c42", tip_text="#f2f2f2")
-MODES = {"auto": "As Windows" if WINDOWS else "As the desktop", "light": "Light", "dark": "Dark"}
+MODES = {"auto": "As Windows" if WINDOWS else "As macOS" if system.MAC else "As the desktop", "light": "Light", "dark": "Dark"}
 C = dict(LIGHT)
-WIDE = 525 if WINDOWS else 660  # lines of text in Options: the letters are larger on Linux
+WIDE = 525 if WINDOWS else 660  # lines of text in Options: the letters are larger on Linux and macOS
 _first = {}  # the theme that ttk begins with
 
 
@@ -23,7 +23,7 @@ def dark(mode):
     if mode != "auto":
         return mode == "dark"
     if not WINDOWS:
-        return linux.dark()
+        return desktop.dark()
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize") as k:
             return winreg.QueryValueEx(k, "AppsUseLightTheme")[0] == 0
@@ -32,7 +32,7 @@ def dark(mode):
 
 
 def own():
-    """Are the colours ours? Windows draws its own light windows; on Linux everything is drawn by Tk."""
+    """Are the colours ours? Windows draws its own light windows; elsewhere everything is drawn by Tk."""
     return not WINDOWS or C["back"] == DARK["back"]
 
 
@@ -45,7 +45,7 @@ def apply(root, mode):
     C.update(DARK if dark(mode) else LIGHT)
     is_dark = own()
     if "theme" not in _first and not WINDOWS:
-        linux.fonts(root)
+        desktop.fonts(root)
     s = ttk.Style(root)
     _first.setdefault("theme", s.theme_use())
     # Windows draws its own buttons, and only in light colours. The dark ones are drawn by Tk.
@@ -102,6 +102,8 @@ def apply(root, mode):
 
 
 def title_bar(window, is_dark):
+    if system.MAC:
+        desktop.title_bar(window, is_dark)
     if not WINDOWS:
         return  # the desktop draws it
     on = ctypes.c_int(is_dark)
@@ -113,7 +115,7 @@ def paint(window):
     is_dark = own()
     window.configure(background=ground())
     window.update_idletasks()
-    title_bar(window, is_dark)
+    title_bar(window, C["back"] == DARK["back"])
     if not getattr(window, "titled", False):  # Tk can give a window a new handle when it is shown: that one begins with a light title bar
         window.titled = True
         window.bind("<Map>", lambda e: e.widget is window and title_bar(window, C["back"] == DARK["back"]), add="+")
@@ -148,7 +150,7 @@ if WINDOWS:
             return None
         return i.work.left, i.work.top, i.work.right, i.work.bottom
 else:
-    from linux import screen
+    screen = system.desktop.screen
 
 
 def asked(window):
@@ -193,7 +195,7 @@ if WINDOWS:
             k.CloseHandle(ctypes.c_void_p(h))
         return 0
 else:
-    from linux import slot
+    slot = system.desktop.slot
 
 
 def stand(window):
@@ -205,6 +207,9 @@ def stand(window):
     size = asked(window)
     wide, high = size if size[0] > 1 else (window.winfo_reqwidth(), window.winfo_reqheight())
     n = 34 * slot()
+    if system.MAC:  # one program has all windows there, and goes on when this one is closed
+        place = desktop.slots[-1]
+        window.bind("<Destroy>", lambda e: e.widget is window and desktop.let_go(place), add=True)
     put(window, max(left, min(left + (right - left - wide) // 2 + n, right - wide)), max(top, min(top + (bottom - top - high) // 2 + n, bottom - high - 32)))
     window.deiconify()
     window.lift()

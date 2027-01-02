@@ -109,6 +109,44 @@ jobs:
         if: (success() || failure()) && matrix.system == 'macos-26'
         with: {name: package-macos, path: dist/*.tar.gz, retention-days: 30}
 
+  window:
+    needs: build
+    if: success() || failure()
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [macos-26, macos-26-intel]
+    runs-on: ${{ matrix.system }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with: {python-version: "3.14"}
+      - uses: actions/download-artifact@v8
+        with: {name: package-macos, path: package}
+      - name: The app
+        run: |
+          pip install -q pillow pyinstaller imageio-ffmpeg
+          mkdir program pictures
+          tar -xzf package/*.tar.gz -C package
+          cp package/fotarka-*/fka program/
+          python setup/mac/app.py program/fka dist
+      - uses: actions/upload-artifact@v7
+        with: {name: "app-${{ matrix.system }}", path: dist/*.dmg, retention-days: 30}
+      - name: Started as a person would
+        run: FOTARKA_EXE=program python tests/mac_app.py dist/Fotarka.app pictures
+      - name: What only the Mac has
+        if: success() || failure()
+        run: |
+          export FFMPEG=$(python -c "import imageio_ffmpeg as f; print(f.get_ffmpeg_exe())") FOTARKA_EXE="$PWD/program"
+          python tests/test_mac_window.py
+      - name: Pictures of the windows
+        if: success() || failure()
+        run: FOTARKA_EXE=program python tests/mac_look.py pictures
+      - uses: actions/upload-artifact@v7
+        if: success() || failure()
+        with: {name: "pictures-${{ matrix.system }}", path: pictures, retention-days: 7}
+
   between:
     needs: build
     if: success() || failure()

@@ -5,7 +5,7 @@ from tkinter import filedialog, messagebox, ttk
 import jobs, options, progress, style, system
 from system import WINDOWS
 if not WINDOWS:
-    import linux
+    from system import desktop
 from tools import Tip, Window, clock
 
 FILE = os.path.join(options.FOLDER, "backups.json")
@@ -75,7 +75,7 @@ def long(path):
 
 def key(rel):
     """The same file has the same key, also when one of the two was renamed from .arwz to .fka."""
-    return os.path.normcase(options.plain(rel) + options.PACKED[0] if options.packed(rel) else rel)
+    return system.same(options.plain(rel) + options.PACKED[0] if options.packed(rel) else rel)
 
 
 def wrong(b):
@@ -84,7 +84,7 @@ def wrong(b):
         return "Choose both folders."
     here, there = (os.path.normcase(os.path.realpath(b[k])) for k in ("here", "there"))
     inside = lambda a, c: (a + os.sep).startswith(c.rstrip(os.sep) + os.sep)
-    if inside(here, there) or inside(there, here) or not WINDOWS and (linux.within(here, there) or linux.within(there, here)):
+    if inside(here, there) or inside(there, here) or not WINDOWS and (desktop.within(here, there) or desktop.within(there, here)):
         return "One of the folders is inside the other. A backup needs its own location on another drive."
     return ""
 
@@ -146,7 +146,11 @@ def scan(top, all, stop, tell=lambda n: None):
                 bad.append(f"{short(p)}: {e.strerror}")
                 continue
             rel = inside(p)
-            out[os.path.normcase(rel)] = (rel, s.st_size, s.st_mtime_ns)
+            k = system.same(rel)
+            if system.MAC and k in out:  # a server can have both
+                bad.append(f"{short(p)}: another file here has the same name, only its accents are stored differently, so it was skipped")
+                continue
+            out[k] = (rel, s.st_size, s.st_mtime_ns)
         tell(len(out))
     return out, bad, left, old
 
@@ -170,7 +174,7 @@ def plain_parts(path):
 
 def unbuffered(path):
     if not WINDOWS:
-        yield from linux.unbuffered(path, STEP)
+        yield from desktop.unbuffered(path, STEP)
         return
     k = ctypes.WinDLL("kernel32", use_last_error=True)
     k.CreateFileW.argtypes, k.CreateFileW.restype = [ctypes.c_wchar_p, ctypes.c_uint, ctypes.c_uint, ctypes.c_void_p, ctypes.c_uint, ctypes.c_uint, ctypes.c_void_p], ctypes.c_void_p
@@ -281,7 +285,7 @@ class Work(threading.Thread):
             ctypes.windll.kernel32.SetThreadExecutionState(0x80000001)  # no sleep while this thread lives
             self.do()
         else:
-            with linux.awake("A backup is being made or checked"):
+            with desktop.awake("A backup is being made or checked"):
                 self.do()
 
     def do(self):
@@ -347,7 +351,7 @@ class Work(threading.Thread):
 
     def remember(self, rel, sha):
         s = os.stat(long(self.path("here", rel)))
-        self.known[os.path.normcase(rel)] = (s.st_size, s.st_mtime_ns, sha)
+        self.known[system.same(rel)] = (s.st_size, s.st_mtime_ns, sha)
 
     def contents(self, look, doubt):
         """Reads both files in full, both at the same time."""
@@ -410,7 +414,7 @@ class Work(threading.Thread):
 
     def by_book(self, d):
         """What was written down when the backup was made can tell too, for files that have no checksum of their own."""
-        was = self.known.get(os.path.normcase(d[0]))
+        was = self.known.get(system.same(d[0]))
         if not was:
             return ""
         try:
@@ -456,7 +460,7 @@ class Work(threading.Thread):
                 meter.name = os.path.basename(a)
                 try:
                     was = copy(a, b, self.halt, meter.add, os.path.join(self.b[target], ASIDE, stamp, name) if replace else None)
-                    self.known[os.path.normcase(name if back else f[0])] = was
+                    self.known[system.same(name if back else f[0])] = was
                     done += 1
                 except OSError as e:
                     failed.append((a, e.strerror or str(e)))

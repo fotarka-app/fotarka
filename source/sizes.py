@@ -2,7 +2,7 @@
 import ctypes, os, tkinter as tk, tkinter.font
 from ctypes import wintypes as w
 from PIL import Image, ImageTk
-import options, style
+import options, style, system
 from system import WINDOWS
 
 size = style.size
@@ -44,7 +44,7 @@ if WINDOWS:
         gdi.SelectObject(dc, before), gdi.DeleteObject(sheet), gdi.DeleteDC(dc)
         return image
 else:
-    from linux import drawn
+    drawn = system.desktop.drawn
 
 
 class Icons:

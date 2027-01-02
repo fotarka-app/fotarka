@@ -2,8 +2,7 @@
 Each archive has a small file of its own in our settings: a line about the archive, then one for each file in it. The archives themselves are never changed."""
 import ctypes, hashlib, json, os, subprocess, threading, time
 from ctypes import wintypes as w
-import options
-import system
+import options, system
 from system import HIDE, WINDOWS
 
 FOLDER = os.path.join(options.FOLDER, "archives")
@@ -49,7 +48,7 @@ class Archive:
 
 
 def key(path, serial):
-    path = os.path.normcase(os.path.abspath(path))
+    path = system.same(os.path.abspath(path))
     return hashlib.sha256(((serial + path[2:]) if serial else path).encode(errors="surrogatepass")).hexdigest()[:20]
 
 

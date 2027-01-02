@@ -10,7 +10,7 @@ with open(os.path.join(source, "engine", "Cargo.toml"), encoding="utf-8") as f:
 with open(os.path.join(source, "app.pyw"), encoding="utf-8") as f:
     assert f'TITLE = "Fotarka {version}"' in f.read(), "app.pyw and Cargo.toml have different versions"
 machine = subprocess.run(["dpkg", "--print-architecture"], capture_output=True, text=True, check=True).stdout.strip()
-ONLY_WINDOWS = ("dnd.py",)
+NOT_HERE = ("dnd.py", "mac.py", "mac_dnd.py")
 REVISION = 3  # of the package for the same version of Fotarka; 1 again for a new version
 
 CONTROL = """Package: fotarka
@@ -56,7 +56,7 @@ with tempfile.TemporaryDirectory() as d:
 
     lib = ("usr", "lib", "fotarka")
     for p in sorted(glob.glob(os.path.join(source, "*.py"))) + [os.path.join(source, "app.pyw")]:
-        if os.path.basename(p) not in ONLY_WINDOWS:
+        if os.path.basename(p) not in NOT_HERE:
             put(text(p), *lib, os.path.basename(p))
     put(text(os.path.join(here, "thumb.py")), *lib, "thumb.py", mode=0o755)
     with open(os.path.join(source, "app.ico"), "rb") as f:

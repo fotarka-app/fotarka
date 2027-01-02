@@ -5,7 +5,7 @@ from tkinter import filedialog, font, messagebox, ttk
 import jobs, options, progress, style, system
 from system import HIDE, WINDOWS
 if not WINDOWS:
-    import linux
+    from system import desktop
 
 HISTORY = os.path.join(options.FOLDER, "history.tsv")
 CACHED = os.path.join(options.FOLDER, "cached.tsv")
@@ -46,7 +46,7 @@ if WINDOWS:
             ctypes.windll.shell32.SHFileOperationW(ctypes.byref(op))
         return [p for p in paths if not os.path.exists(p)]
 else:
-    from linux import has_bin, recycle
+    has_bin, recycle = desktop.has_bin, desktop.recycle
 
 
 def states(paths):
@@ -134,7 +134,7 @@ class Window(tk.Toplevel):
         s.pack(side="right", fill="y")
         t.pack(fill="both", expand=True)
         if mode == "extended":
-            t.bind("<Control-a>", lambda e: t.selection_set(t.get_children()))
+            t.bind(f"<{system.CTRL}-a>", lambda e: t.selection_set(t.get_children()))
         return t
 
     def row(self):
@@ -236,8 +236,8 @@ def rename(paths):
             done[p] = new
         except (OSError, ValueError, struct.error) as e:
             failed.append(f"{os.path.basename(p)}: {getattr(e, 'strerror', None) or 'not one of our files'}")
-    moved = {os.path.normcase(p): n for p, n in done.items()}
-    more = [f"{e[0]}\t{moved[os.path.normcase(e[1])]}\n" for e in lines(CACHED) if len(e) == 2 and os.path.normcase(e[1]) in moved]
+    moved = {system.same(p): n for p, n in done.items()}
+    more = [f"{e[0]}\t{moved[system.same(e[1])]}\n" for e in lines(CACHED) if len(e) == 2 and system.same(e[1]) in moved]
     if more:  # restored copies belong to the new name now
         with open(CACHED, "a", encoding="utf-8", newline="\n") as f:
             f.writelines(more)
@@ -342,7 +342,7 @@ def history(more=()):
 def append(path, data):
     """Puts this at the end in one step. Python looks for the end first and writes then: what fka.exe wrote in between would be lost."""
     if not WINDOWS:
-        return linux.append(path, data)
+        return desktop.append(path, data)
     k = ctypes.WinDLL("kernel32", use_last_error=True)
     k.CreateFileW.argtypes, k.CreateFileW.restype = [ctypes.c_wchar_p, ctypes.c_uint, ctypes.c_uint, ctypes.c_void_p, ctypes.c_uint, ctypes.c_uint, ctypes.c_void_p], ctypes.c_void_p
     k.WriteFile.argtypes, k.CloseHandle.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_uint, ctypes.c_void_p, ctypes.c_void_p], [ctypes.c_void_p]
@@ -385,7 +385,7 @@ class Statistics(Window):
     def __init__(self, root):
         super().__init__(root, "Statistics", "820x620")
         self.more = []
-        self.big = ttk.Label(self.body, font=(style.FONT, 22))
+        self.big = ttk.Label(self.body, font=(style.FONT, system.points(22)))
         self.big.pack(anchor="w")
         self.small = ttk.Label(self.body, style="Grey.TLabel")
         progress.turn(self.small, lambda: self.waits)
@@ -478,14 +478,14 @@ class Statistics(Window):
     def forget(self):
         paths = [self.known[r] for r in self.list.selection()]
         if not paths:
-            messagebox.showinfo("Statistics", "Select one or more files in the list first. Ctrl+A selects all files that are shown.", parent=self)
+            messagebox.showinfo("Statistics", "Select one or more files in the list first. " + system.ALL + " selects all files that are shown.", parent=self)
         elif messagebox.askyesno("Statistics", f"Remove {len(paths)} file(s) from the statistics?\n\nOnly the statistics change. The photos and their .fka files stay as they are.", parent=self):
             try:
                 n = forget(paths)
             except OSError as e:
                 messagebox.showerror("Statistics", f"The statistics can't be changed at the moment: {e}", parent=self)
                 return
-            inside = lambda p: any(os.path.normcase(p).startswith(os.path.normcase(os.path.join(m, ""))) for m in self.more)
+            inside = lambda p: any(system.same(p).startswith(system.same(os.path.join(m, ""))) for m in self.more)
             again = sum(map(inside, paths))
             if again:
                 messagebox.showinfo("Statistics", f"Some of them are also in a folder that you added here ({again}). That folder has been removed as well. Its files appear again if you add it again.", parent=self)
@@ -510,15 +510,15 @@ class Statistics(Window):
             x, h = 10 + step * (k + .5), max(1, room * max(v, 0) / top)
             half = min(18, step / 2 - 3)
             c.create_rectangle(x - half, base - h, x + half, base, fill=style.C["bar"], outline="")
-            c.create_text(x, base - h - 9, text=size(v), fill=style.C["text"], font=(style.FONT, 8))
-            c.create_text(x, base + 11, text=name, fill=style.C["grey"], font=(style.FONT, 8))
+            c.create_text(x, base - h - 9, text=size(v), fill=style.C["text"], font=(style.FONT, system.points(8)))
+            c.create_text(x, base + 11, text=name, fill=style.C["grey"], font=(style.FONT, system.points(8)))
 
 
 # -- estimate
 class Estimate(Window):
     def __init__(self, root, exe, items, threads):
         super().__init__(root, "Estimate", "780x440")
-        self.head = ttk.Label(self.body, text="Packing a few files of each type to measure the savings...", font=(style.FONT, 13))
+        self.head = ttk.Label(self.body, text="Packing a few files of each type to measure the savings...", font=(style.FONT, system.points(13)))
         self.head.pack(anchor="w")
         self.ended = False
         progress.turn(self.head, lambda: not self.ended)
@@ -783,7 +783,7 @@ def plugin_state(exe):
     """Is the plug-in there, and does it use this copy of the program?"""
     try:
         with open(os.path.join(MODULES, PLUGIN, "fotarka.txt"), encoding="utf-8") as f:
-            return "here" if os.path.normcase(f.read().strip()) == os.path.normcase(exe) else "other"
+            return "here" if system.same(f.read().strip()) == system.same(exe) else "other"
     except OSError:
         return "none"
 
@@ -815,7 +815,7 @@ class Lightroom(Window):
     def __init__(self, root, here, exe):
         super().__init__(root, "Lightroom plug-in", "720x420")
         self.here, self.exe = here, exe
-        ttk.Label(self.body, text="Pack and restore photos inside Lightroom Classic", font=(style.FONT, 13)).pack(anchor="w")
+        ttk.Label(self.body, text="Pack and restore photos inside Lightroom Classic", font=(style.FONT, system.points(13))).pack(anchor="w")
         self.note("In Lightroom's Library, select photos, then open Library > Plug-in Extras:\n\n"
                   f"Archive the selected photos: packs the originals, tests every packed file, and then moves the originals to the {system.BIN}. Ratings, keywords and edits stay in the catalog. "
                   "Lightroom shows these photos as missing, but you can still see them. If they have Smart Previews, you can still edit them too.\n\n"

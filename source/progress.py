@@ -2,7 +2,7 @@
 import collections, math, os, tkinter as tk
 from tkinter import font, ttk
 from PIL import Image, ImageDraw, ImageTk
-import style
+import style, system
 
 size = style.size
 STEPS = 12
@@ -120,7 +120,7 @@ class Folder(ttk.Frame):
         files = sorted(((bare(p), n) for p, n in files), key=lambda f: f[0].split(os.sep))
         self.top, self.files, self.start, self.known, at = bare(top), files, [], {}, 0
         for k, (p, n) in enumerate(files):
-            self.known[os.path.normcase(p)] = k
+            self.known[system.same(p)] = k
             self.start.append(at)
             at += n
         self.whole, self.active, self.ended, self.read, self.part, self.checked = at, {}, set(), 0, 0, 0
@@ -129,7 +129,7 @@ class Folder(ttk.Frame):
 
     def told(self, what, path):
         """A file is begun, or packed."""
-        k = self.known.get(os.path.normcase(bare(path)))
+        k = self.known.get(system.same(bare(path)))
         if k is None:
             return
         if what == "file":
@@ -204,7 +204,7 @@ class Folder(ttk.Frame):
             return ""
         k = next(iter(self.active))  # the one that has been in work for the longest time
         p, n = self.files[k]
-        path = p[len(self.top):].lstrip(os.sep) if self.top and os.path.normcase(p).startswith(os.path.normcase(self.top) + os.sep) else os.path.basename(p)
+        path = p[len(self.top):].lstrip(os.sep) if self.top and system.same(p).startswith(system.same(self.top) + os.sep) else os.path.basename(p)
         inside, more = self.inside(), len(self.active) - 1
         end = f"  ({size(n)}" + (f", {100 * inside // n}%" if inside and n else "") + ")" + (f"  and {more} more" if more else "")
         measure = font.nametofont("TkDefaultFont", self).measure

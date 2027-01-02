@@ -7,7 +7,11 @@ from system import HIDE, WINDOWS
 if WINDOWS:
     import dnd
 else:
-    import linux, linux_dnd as dnd
+    from system import desktop
+    if system.MAC:
+        import mac_dnd as dnd
+    else:
+        import linux_dnd as dnd
 
 HERE = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
 EXE = os.path.join(HERE, system.FKA)
@@ -63,7 +67,7 @@ def preview(path):
 def tools_alive(pid):
     """Is this one of our windows that is still open?"""
     if not WINDOWS:
-        return linux.alive(pid)
+        return desktop.alive(pid)
     import ctypes
     k = ctypes.windll.kernel32
     k.OpenProcess.restype = ctypes.c_void_p
@@ -116,7 +120,7 @@ def look_at(folder, write=False):
 
 
 def inside(path, folder):
-    return os.path.normcase(os.path.abspath(path)).startswith(os.path.normcase(folder).rstrip(os.sep) + os.sep)
+    return system.same(os.path.abspath(path)).startswith(system.same(folder).rstrip(os.sep) + os.sep)
 
 
 class App:
@@ -169,6 +173,11 @@ class App:
         for item in menus if WINDOWS else [m for m in menus if m is None or not m[0].startswith(("Lightroom", "Tip", "Versions"))]:
             menu.add_separator() if item is None else menu.add_command(label=item[0], command=item[1])
         more.configure(menu=menu)
+        if system.MAC:
+            desktop.menu_bar(root, (("Add files...", self.add_files, "\u2318O"), ("Add a folder...", self.add_folder, "\u21e7\u2318O")), [None if menu.type(k) == "separator" else (menu.entrycget(k, "label"), lambda k=k: menu.invoke(k))
+                              for k in range(menu.index("end") + 1)], self.show_options, self.close, self.show)
+            root.bind("<Command-o>", lambda e: self.add_files())
+            root.bind("<Command-O>", lambda e: self.add_folder())
         more.pack(side="left", padx=(8, 0))
         self.menu = menu
         for k in range(menu.index("end") + 1):
@@ -219,7 +228,8 @@ class App:
         text = EMPTY if WINDOWS or dnd.there(root) else EMPTY.replace("Drop photos, videos or folders here,\nor use", "Add photos, videos or folders\nwith")
         self.empty = ttk.Label(self.tree, text=text, style="Empty.TLabel", justify="center")
         self.colours()
-        self.tree.bind("<Button-3>", self.menu_at)
+        for key in ("<Button-3>", "<Button-2>", "<Control-Button-1>") if system.MAC else ("<Button-3>",):  # the right button is the second one in older versions of Tk on macOS
+            self.tree.bind(key, self.menu_at)
         for key in ("<App>" if WINDOWS else "<Menu>", "<Shift-F10>"):
             self.tree.bind(key, self.menu_at)
         self.tree.bind("<ButtonPress-1>", self.pressed)
@@ -227,9 +237,10 @@ class App:
         self.tree.bind("<ButtonRelease-1>", self.released)
         self.tree.bind("<Double-1>", lambda e: self.view(self.tree.identify_row(e.y)))
         self.tree.bind("<Return>", lambda e: self.view(self.tree.focus()))
-        self.tree.bind("<Delete>", self.remove)
+        for key in ("<Delete>", "<BackSpace>") if system.MAC else ("<Delete>",):
+            self.tree.bind(key, self.remove)
         self.tree.bind("<Escape>", lambda e: self.tree.selection_set())
-        self.tree.bind("<Control-a>", lambda e: self.tree.selection_set(self.tree.get_children()))
+        self.tree.bind(f"<{system.CTRL}-a>", lambda e: self.tree.selection_set(self.tree.get_children()))
         self.tree.bind("<<TreeviewSelect>>", self.chosen_changed)
         self.tip = tools.Tip(self.tree, self.tip_text)
         bottom = ttk.Frame(root, padding=8)
@@ -473,7 +484,7 @@ class App:
 
     def known(self, p):
         """Is it in the list already? Windows sees no difference between capitals and small letters, except in a few folders."""
-        q = self.names.get(os.path.normcase(p))
+        q = self.names.get(system.loose(p))
         if p in self.items or q not in self.items:
             return p in self.items
         try:
@@ -485,7 +496,7 @@ class App:
         row = self.tree.insert("", "end", text=place, values=(size(n), "", "", ""), image=self.icon(p))
         self.order.append(row)
         self.items[p] = (row, place, n)
-        self.names[os.path.normcase(p)] = p
+        self.names[system.loose(p)] = p
         self.places.add(place.lower())
         self.empty.place_forget()
         if self.only.get() == "1":
@@ -536,10 +547,10 @@ class App:
             m.add_command(label="Put in one archive..." + (f" ({n})" if n > 1 else ""), command=self.join, state="normal" if free else "disabled")
             m.add_command(label="Add to an archive..." + (f" ({n})" if n > 1 else ""), command=self.join_known, state="normal" if free else "disabled")
         m.add_separator()
-        m.add_command(label="Show in Explorer" if WINDOWS else "Show in folder", command=lambda: system.show_file(path))
+        m.add_command(label=system.SHOW, command=lambda: system.show_file(path))
         m.add_command(label="Copy the path", command=lambda: (self.root.clipboard_clear(), self.root.clipboard_append("\n".join(p for p, i in self.items.items() if i[0] in self.tree.selection()))))
         m.add_separator()
-        m.add_command(label="Remove from the list", accelerator="Del", command=lambda: self.remove(None), state="normal" if free else "disabled")
+        m.add_command(label="Remove from the list", accelerator="\u232b" if system.MAC else "Del", command=lambda: self.remove(None), state="normal" if free else "disabled")
         style.paint(self.root)
         box = self.tree.bbox(row)
         x, y = (e.x_root, e.y_root) if e.num == 3 else (self.tree.winfo_rootx() + 60, self.tree.winfo_rooty() + (box[1] + box[3] if box else 40))
@@ -613,7 +624,7 @@ class App:
             place = options.plain(place) + ".fka"
             self.places.add(place.lower())
             self.items[new] = (row, place, n)
-            self.names[os.path.normcase(new)] = new
+            self.names[system.loose(new)] = new
             self.made = {a: new if b == p else b for a, b in self.made.items()}
             self.restored.pop(p, None)
             if p in self.problems:
@@ -921,7 +932,7 @@ class App:
             return listed
         for p, z in made:
             self.put(z, self.items[p][1] + os.path.splitext(z)[1])
-        return listed | {self.names.get(os.path.normcase(z), z) for _, z in made}
+        return listed | {z if z in self.items else self.names.get(system.loose(z), z) for _, z in made}
 
     def fits(self, mode):
         """Files are chosen, but not of the kind for this work: that must not mean the whole list."""
@@ -1431,7 +1442,7 @@ class App:
     def drag(self, paths):
         """Drags files out of the window. Other programs can't read .fka, so these are restored first."""
         if not dnd.OUT:
-            self.status.set("Dragging files out of this window doesn't work on Linux yet. Use Restore, or right-click a file and choose Show in folder.")
+            self.status.set(f"Dragging files out of this window doesn't work on {system.NAME} yet. Use Restore, or right-click a file and choose Show in folder.")
             return
         if self.helper:
             self.status.set("Files are still being restored for dragging.")
@@ -1529,7 +1540,7 @@ class App:
 
         def work():
             try:
-                place = linux.for_now()
+                place = desktop.for_now()
                 r = subprocess.run([EXE, "unpack", "-o", place, path], stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", errors="replace")
                 out = os.path.join(place, name)
                 if r.returncode or not os.path.isfile(out):
@@ -1658,8 +1669,20 @@ def begin(args):
     if args == ["--view"]:  # Linux: started from the menu, without a file
         args = []
     jobs.take_over()
-    threading.Thread(target=options.tidy if WINDOWS else lambda: (options.tidy(), linux.tidy()), daemon=True).start()
+    threading.Thread(target=options.tidy if WINDOWS else lambda: (options.tidy(), desktop.tidy()), daemon=True).start()
     root = tk.Tk()
+    if system.MAC:  # files that are opened in the Finder are told after the start
+        root.withdraw()
+        came, app = [], None
+        desktop.opened(root, lambda paths: came.extend(paths) if app is None else look_into(app, paths))
+        end = time.time() + (.6 if not args and getattr(sys, "frozen", False) else 0)
+        while time.time() < end and not came:
+            root.update()
+            time.sleep(.02)
+        if came:
+            args = ["--view", *came]
+        else:
+            root.deiconify()
     hidden = args[:1] == ["--do"] and len(args) >= 4 or args[:1] in (["--open"], ["--view"]) and len(args) > 1
     if hidden:
         root.withdraw()
@@ -1752,5 +1775,5 @@ if __name__ == "__main__":
                 ctypes.windll.user32.MessageBoxW(None, text, TITLE, 0x10)
             else:
                 print(text, file=sys.stderr)
-                subprocess.run(["zenity", "--error", f"--title={TITLE}", "--no-markup", f"--text={text}"])
+                desktop.alarm(TITLE, text)
         sys.exit(1)

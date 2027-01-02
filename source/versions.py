@@ -2,7 +2,7 @@
 import ctypes, glob, os, re, subprocess, sys, tkinter as tk
 from ctypes import wintypes as w
 from tkinter import filedialog, messagebox, ttk
-import options, style, tools
+import options, style, system, tools
 from system import HIDE, WINDOWS
 
 UNINSTALL = r"Software\Microsoft\Windows\CurrentVersion\Uninstall"
@@ -207,7 +207,7 @@ class Versions(tools.Window):
     def __init__(self, root, here, values, changed):
         super().__init__(root, "Versions and Windows", "760x340")
         self.own, self.values, self.changed, self.more = own_folder(here), values, changed, []
-        ttk.Label(self.body, text="Which version does Windows use?", font=(style.FONT, 13)).pack(anchor="w")
+        ttk.Label(self.body, text="Which version does Windows use?", font=(style.FONT, system.points(13))).pack(anchor="w")
         self.note("You can keep several versions of Fotarka. They share their options and statistics, and all of them open the same .fka files.", pady=6)
         self.boxes = {}
         for key, title, text in (("windows", "Double-click, thumbnails and right-click menu:", "Also for dragging .fka files from Explorer into other programs."),

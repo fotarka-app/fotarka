@@ -7,7 +7,10 @@ from system import WINDOWS
 if WINDOWS:
     import dnd
 else:
-    import linux_dnd as dnd
+    if system.MAC:
+        import mac_dnd as dnd
+    else:
+        import linux_dnd as dnd
 from survey import HIDE, Stopped, Worker
 
 size = style.size
@@ -183,7 +186,7 @@ class Make(Work):
         ttk.Button(r, text="Choose...", command=self.choose_second).pack(side="left")
         ttk.Label(self.body, text="(a second copy, ideally on another drive or a server; empty = none)", style="Grey.TLabel").pack(anchor="w", padx=70)
         ttk.Checkbutton(self.body, text=f"When done, offer to move the originals to the {system.BIN} (everything is compared first)", variable=self.free, onvalue="1", offvalue="0").pack(anchor="w", pady=(6, 0))
-        self.foot(("Make the archive", self.start), ("Show in Explorer" if WINDOWS else "Show in folder", self.show), ("Free up space...", self.free_up))
+        self.foot(("Make the archive", self.start), (system.SHOW, self.show), ("Free up space...", self.free_up))
         self.keys[0].configure(style="Main.TButton")
         self.facts, self.map, self.checking = small.Facts(self.body), progress.Folder(self.body), None
         self.bind("<Return>", lambda e: e.widget.winfo_class() not in ("TButton", "TCheckbutton") and self.start())
@@ -630,7 +633,7 @@ class Contents(Work):
         self.split.pack(fill="both", expand=True)
         left = ttk.Frame(self.split)
         self.split.add(left, weight=4)
-        self.tree = self.table(left, (("Size", 90), ("In the archive", 110), ("Size left", 80)), ("Name", 360), height=6)
+        self.tree = self.table(left, (("Size", 90), ("In the archive", 110), ("Size left", 80)), ("Name", 360 if wide > 1100 else 230), height=6)
         self.side = ttk.Frame(self.split, padding=(8, 6, 0, 6))  # the picture of the chosen file
         self.canvas = tk.Canvas(self.side, width=270, height=80, highlightthickness=0, borderwidth=0)
         self.canvas.pack(fill="both", expand=True)
@@ -675,7 +678,8 @@ class Contents(Work):
         ttk.Label(r, text="or drop files here. Drag files out to restore them, or double-click to open them." if dnd.OUT else "or drop files here. Double-click a file to open it." if dnd.there(self) else "Double-click a file to open it.", style="Grey.TLabel").pack(side="left", padx=6)
         ttk.Checkbutton(r, text="Pictures", variable=self.with_pictures, onvalue="1", offvalue="0", command=self.pictures_changed).pack(side="right")
         self.facts = small.Facts(self.body)
-        self.tree.bind("<Delete>", lambda e: self.remove())
+        for key in ("<Delete>", "<BackSpace>") if system.MAC else ("<Delete>",):
+            self.tree.bind(key, lambda e: self.remove())
         self.dress()
         self.look_pictures()
         self.hwnd = None
@@ -954,7 +958,7 @@ class Contents(Work):
     def drag(self, paths):
         """Other programs can't read an archive. Empty files with the same names are dragged, and when they are let go somewhere the real ones take their place."""
         if not dnd.OUT:
-            self.status.set("Dragging files out of an archive doesn't work on Linux yet. Use \"Restore the selected files...\".")
+            self.status.set(f"Dragging files out of an archive doesn't work on {system.NAME} yet. Use \"Restore the selected files...\".")
             return
         if self.busy:
             self.status.set("Drag again when the current work is finished.")

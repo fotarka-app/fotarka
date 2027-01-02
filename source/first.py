@@ -26,7 +26,7 @@ class First(tk.Toplevel):
         self.transient(root)
         self.body = ttk.Frame(self, padding=(16, 12))
         self.body.pack(fill="both")
-        ttk.Label(self.body, text="Welcome to Fotarka" if fresh else "First setup", font=(style.FONT, 14)).pack(anchor="w")
+        ttk.Label(self.body, text="Welcome to Fotarka" if fresh else "First setup", font=(style.FONT, system.points(14))).pack(anchor="w")
         ttk.Label(self.body, justify="left", text="Fotarka makes photos and videos smaller without losing anything.\n"
                   "Each one becomes a .fka file, which can be restored to exactly the same photo or video.\n"
                   "Your originals stay where they are unless you remove them yourself.").pack(anchor="w", pady=(4, 6))
@@ -189,7 +189,7 @@ class Tip(tk.Toplevel):
         self.transient(root)
         body = ttk.Frame(self, padding=(20, 14))
         body.pack()
-        ttk.Label(body, text="You can start Fotarka from Explorer", font=(style.FONT, 14)).pack(anchor="w")
+        ttk.Label(body, text="You can start Fotarka from Explorer", font=(style.FONT, system.points(14))).pack(anchor="w")
         text = "Right-click photos, videos or a folder, and choose Fotarka."
         if sys.getwindowsversion().build >= 22000:
             text += '\nIn Windows 11, click "Show more options" first, or hold Shift while you right-click.'

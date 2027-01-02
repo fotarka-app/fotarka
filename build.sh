@@ -2,7 +2,8 @@
 # Builds Fotarka for Linux or macOS.
 # Linux: the package for Ubuntu and Debian (dist/fotarka_VERSION_amd64.deb),
 # and the command-line program alone (dist/fotarka-VERSION-linux-x86_64.tar.gz)
-# macOS: the command-line program, for Apple and Intel processors in one (dist/fotarka-VERSION-macos.tar.gz)
+# macOS: the command-line program, for Apple and Intel processors in one (dist/fotarka-VERSION-macos.tar.gz),
+# and the app for the processor of this Mac (dist/Fotarka.app and a .dmg), if Python has Pillow and PyInstaller
 # Needs Rust (https://rustup.rs) and a C compiler for linking (Ubuntu: sudo apt install gcc; macOS: xcode-select --install).
 set -e
 cd "$(dirname "$0")"
@@ -28,6 +29,9 @@ fi
 cp LICENSE README.md setup/linux/copyright "dist/$name/"
 tar -C dist -czf "dist/$name.tar.gz" "$name"
 echo "dist/$name.tar.gz"
+if [ "$(uname -s)" = Darwin ] && python3 -c "import PIL, PyInstaller, tkinter" 2>/dev/null; then
+    python3 setup/mac/app.py "dist/$name/fka" dist
+fi
 if command -v dpkg-deb >/dev/null; then
     python3 setup/linux/deb.py "dist/$name/fka" dist
 fi

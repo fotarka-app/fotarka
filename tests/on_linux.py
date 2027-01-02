@@ -1,4 +1,4 @@
-"""Runs a test that was written on Windows on Linux: python3 on_linux.py test_folders.py
+"""Runs a test that was written on Windows on Linux or macOS: python3 on_linux.py test_folders.py
 
 Paths with \\ get /, and a part that needs something only Windows has is left out and named (SKIP), instead of ending the whole test.
 Each SKIP and FAIL must be looked at: what it tests may need a test of its own in test_linux_window.py."""
@@ -12,6 +12,9 @@ os.makedirs(base, exist_ok=True)
 tempfile.tempdir = os.environ["TMPDIR"] = base
 
 
+AWAY = "/Volumes/NOT THERE" if sys.platform == "darwin" else "/media/nobody/NOT THERE"
+
+
 class Words(ast.NodeTransformer):
     def visit_Constant(self, n):
         if isinstance(n.value, str):
@@ -20,8 +23,8 @@ class Words(ast.NodeTransformer):
             elif not n.value.startswith("\\\\"):
                 n.value = n.value.replace("\\", "/")
             if n.value.startswith("Q:/"):  # a drive that isn't there
-                n.value = "/media/nobody/NOT THERE" + n.value[2:]
-            n.value = n.value.replace("Recycle Bin", "Trash").replace("Show in Explorer", "Show in folder")
+                n.value = AWAY + n.value[2:]
+            n.value = n.value.replace("Recycle Bin", "Trash").replace("Show in Explorer", "Show in Finder" if sys.platform == "darwin" else "Show in folder")
         elif isinstance(n.value, bytes) and n.value.startswith(b"\\") and n.value.endswith(b".jpg"):  # a name in a list
             n.value = n.value.replace(b"\\", b"/")
         return n
@@ -50,10 +53,10 @@ os.listdrives = lambda: []
 os.startfile = missing("os.startfile")
 ctypes.WinDLL = missing("ctypes.WinDLL")
 sys.path.insert(0, os.path.join(here, "..", "source"))
-import linux, system  # noqa: E402
+import system  # noqa: E402
 
 # The tests let os.rename fail. Here it is another function that gives files their last name.
-refuses = linux.rename_new
+refuses = system.desktop.rename_new
 os.rename = lambda a, b: refuses(a, b)
 system.rename_new = lambda a, b: os.rename(a, b)
 name = sys.argv[1]
@@ -78,7 +81,7 @@ subprocess.run = rights
 os.environ.setdefault("USERNAME", "me"), os.environ.setdefault("USERDOMAIN", "here")
 for part in tree.body:
     if ast.unparse(part).startswith("gone = next("):  # a letter that no drive has
-        part = ast.parse("gone = '/media/nobody/NOT THERE/Archive'").body[0]
+        part = ast.parse(f"gone = '{AWAY}/Archive'").body[0]
     if "real_info()" in ast.unparse(part) and isinstance(part, ast.Expr):  # a message that only Windows functions can close
         print(f"SKIP   lines {part.lineno}-{part.end_lineno}: a real message", flush=True)
         continue

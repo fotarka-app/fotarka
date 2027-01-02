@@ -274,7 +274,16 @@ Also different on Linux:
 
 ### macOS
 
-There is no version to download yet. You can [build the command-line program yourself](building.md#macos), for Apple and Intel processors. It needs macOS 11 or later on Apple processors, and 10.15 or later on Intel. The files are the same as on Windows and Linux: what you pack on one system can be restored exactly on the others.
+There is no version to download yet. You can [build the app and the command-line program yourself](building.md#macos), for Apple and Intel processors. They need macOS 11 or later on Apple processors, and 10.15 or later on Intel. The files are the same as on Windows and Linux: what you pack on one system can be restored exactly on the others.
+
+The window has only been tested by programs, on macOS 26, and not yet by a person on their own Mac.
+
+Missing in the window on macOS:
+
+- dragging files out of the window. Use the buttons to restore them;
+- a right-click menu and previews in the Finder. Double-clicking `.fka` files works, and so does dropping files on the window or on the icon in the Dock;
+- the Lightroom plug-in;
+- screen readers such as VoiceOver don't hear the names of buttons and lists.
 
 What is different on macOS:
 
@@ -284,6 +293,8 @@ What is different on macOS:
 - **Stopping:** press <kbd>Ctrl</kbd>+<kbd>C</kbd>. Fotarka removes what is unfinished and then ends. The exit code is 130.
 - **Speed:** on Apple processors, Fotarka doesn't use their fastest instructions yet.
 - **The graphics card** is not used.
+- **Trash:** originals go to the Trash instead of the Recycle Bin, also on other disks. What can't go there stays where it is, such as files on many servers.
+- **Permission:** macOS asks once whether Fotarka may read folders such as Desktop, Documents and Downloads, or other disks.
 - The settings are in `~/Library/Application Support/Fotarka`.
 
 ## Options

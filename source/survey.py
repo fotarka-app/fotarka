@@ -379,7 +379,7 @@ class Overview(Worker):
         """{folder: [packed, [(path, bytes)], nothing to win, could save, bytes that are not known]}. Subfolders of subfolders count in the first one."""
         bad, out, photos, packed = [], {}, [], set()
         for p, b in walk(top, self.values, self.halt, lambda n: self.say("status", f"{n} file(s) found"), bad):
-            packed.add(os.path.normcase(options.plain(p))) if options.packed(p) else photos.append((p, b))
+            packed.add(system.same(options.plain(p))) if options.packed(p) else photos.append((p, b))
         kept = {(l[0], l[1]) for l in lines(jobs.KEPT) if len(l) > 2 and (l[-1] == "6" and len(l) > 3 or not l[0].lower().endswith(jobs.AGAIN))}
         ratio = guesses()
         have = set()
@@ -388,9 +388,9 @@ class Overview(Worker):
                 raise Stopped
             f = out.setdefault(self.group(top, p), [0, [], 0, 0, 0])
             other = options.found(os.path.join(self.out, os.path.basename(top) or top[:1], os.path.relpath(p, top))) if self.out else None
-            if os.path.normcase(p) in packed or other:
+            if system.same(p) in packed or other:
                 f[0] += 1
-                have.add(os.path.normcase(p))
+                have.add(system.same(p))
             elif (p, str(b)) in kept:
                 f[2] += 1
             else:
@@ -409,7 +409,7 @@ class Overview(Worker):
         name = first[0] if len(first) > 1 else ""
         if small:  # only the small letters are known: take the name as it is written
             if not hasattr(self, "written") or self.written[0] != top:
-                self.written = (top, {os.path.normcase(d): d for d in os.listdir(top)})
+                self.written = (top, {system.same(d): d for d in os.listdir(top)})
             name = self.written[1].get(name, name)
         return name
 

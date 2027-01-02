@@ -6,7 +6,7 @@ from system import HIDE, WINDOWS
 if WINDOWS:
     import winreg
 else:
-    import linux
+    from system import desktop
 
 PACKED = (".fka", ".arwz")  # ours, and that of versions before 1.0 (ARW Packer). Only the name is different.
 
@@ -28,7 +28,7 @@ def found(path):
 def own_folder():
     """Our settings. The first time they begin as those of ARW Packer, which keeps its own."""
     if not WINDOWS:
-        return linux.settings()
+        return desktop.settings()
     base = os.environ.get("APPDATA", os.path.expanduser("~"))
     ours, old, new = os.path.join(base, "Fotarka"), os.path.join(base, "ARW Packer"), os.path.join(base, f"Fotarka.{os.getpid()}.tmp")
     if not os.path.exists(ours) and os.path.isdir(old):
@@ -311,7 +311,7 @@ def aside(path):
 def alone(what):
     """Reading a list, changing it and saving it, while no other window of ours does the same."""
     if not WINDOWS:
-        with linux.alone(what):
+        with desktop.alone(what):
             yield
         return
     k = ctypes.WinDLL("kernel32")
@@ -408,16 +408,17 @@ class Options(tk.Toplevel):
         if WINDOWS:
             self.check(page, "low", "Give other programs priority when opening photos")
         self.check(page, "pack_low", "Give other programs priority when compressing")
-        self.check(page, "fast_video", "Faster method for R3D and ProRes videos", "Packs and restores 3 to 5 times as fast, without a graphics card. R3D and ProRes 422 files get 1 to 2 percentage points larger, ProRes 4444 files smaller. Versions before 1.15 can't open them.")
-        self.check(page, "gpu", "Use the graphics card for RAW photos, R3D and ProRes", "They are compressed, checked and restored several times as fast. The files are about the same size, at most a few percent larger. "
+        self.check(page, "fast_video", "Faster method for R3D and ProRes videos", "Packs and restores 3 to 5 times as fast" + ("" if system.MAC else ", without a graphics card") + ". R3D and ProRes 422 files get 1 to 2 percentage points larger, ProRes 4444 files smaller. Versions before 1.15 can't open them.")
+        here = ttk.Frame(page) if system.MAC else page  # no graphics card is used on a Mac: that part is not shown
+        self.check(here, "gpu", "Use the graphics card for RAW photos, R3D and ProRes", "They are compressed, checked and restored several times as fast. The files are about the same size, at most a few percent larger. "
                    "The processor still checks every file before it is saved. Versions before 1.12 can't open these photos, and versions before 1.15 can't open these videos. No graphics card is needed to open them.")
-        self.card = ttk.Label(page, text="Looking for a graphics card...", style="Grey.TLabel", wraplength=style.WIDE, justify="left")
+        self.card = ttk.Label(here, text="Looking for a graphics card...", style="Grey.TLabel", wraplength=style.WIDE, justify="left")
         self.card.pack(anchor="w", padx=20)
         progress.turn(self.card, lambda: self.card["text"].endswith("..."))
-        self.card_row, self.cards = ttk.Frame(page), {}  # a box for every card, if there are several
+        self.card_row, self.cards = ttk.Frame(here), {}  # a box for every card, if there are several
         self.found = queue.Queue()
         found = self.found  # (not self: the search may take longer than the window is open, and would keep it in memory)
-        threading.Thread(target=lambda: found.put(cards(os.path.join(os.path.dirname(opener), system.FKA))), daemon=True).start()
+        threading.Thread(target=lambda: found.put([] if system.MAC else cards(os.path.join(os.path.dirname(opener), system.FKA))), daemon=True).start()
         self.look = self.after(100, self.show_card)
         row = ttk.Frame(page)
         row.pack(fill="x", pady=(10, 0))

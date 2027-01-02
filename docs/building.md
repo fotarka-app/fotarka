@@ -57,7 +57,7 @@ To test it, run `python3 tests/test_linux.py` and `python3 tests/test_linux_wind
 
 ## macOS
 
-This makes the command-line program, for Apple and Intel processors in one file. There is no window for macOS yet. [What is different on macOS](guide.md#macos)
+This makes the command-line program, for Apple and Intel processors in one file, and the app for the processor of your Mac. [What is different on macOS](guide.md#macos)
 
 1. Install [Rust](https://rustup.rs) and Apple's command-line tools: `xcode-select --install`
 2. Build:
@@ -68,9 +68,11 @@ This makes the command-line program, for Apple and Intel processors in one file.
    sh build.sh
    ```
 
-3. Copy `fka` from `dist` to a folder in your `PATH`, such as `/usr/local/bin`.
+   The app needs Python 3.12 or later from [python.org](https://www.python.org/downloads/macos/), with two packages: `python3 -m pip install pillow pyinstaller`. Without them, only the command-line program is made.
 
-To test it, run `python3 tests/test_linux.py`, which also has the tests for macOS. GitHub runs it on Macs with both kinds of processors, and checks that Windows, Linux and macOS restore each other's files: [systems.yml](../.github/workflows/systems.yml).
+3. Copy `Fotarka.app` from `dist` to Applications, and `fka` to a folder in your `PATH`, such as `/usr/local/bin`.
+
+To test it, run `python3 tests/test_linux.py`, which also has the tests for macOS, and `python3 tests/test_mac_window.py`. `tests/mac_app.py` starts the finished app and takes pictures. GitHub runs them on Macs with both kinds of processors, and checks that Windows, Linux and macOS restore each other's files: [systems.yml](../.github/workflows/systems.yml).
 
 ## How the source code is organized
 
