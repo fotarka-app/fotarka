@@ -88,7 +88,7 @@ shutil.copy(os.path.join(src, "good.mov"), places[1])
 with open(places[2], "wb") as f:
     f.write(rnd.randbytes(5_000_000))
 app.add([places[0], places[2]])
-press("Compress"), wait()
+press("Compress"), wait(lambda: not app.proc and state(places[0]) and state(places[2]))
 check("the list says that it isn't supported", state(places[0]).startswith("left as it is: this kind of video (xyz1) is not supported yet"), state(places[0]))
 check("other files: as before", state(places[2]).startswith("left as it is: can't be made smaller"), state(places[2]))
 w = plugin.Plugin(EXE, "archive", [places[0]])
