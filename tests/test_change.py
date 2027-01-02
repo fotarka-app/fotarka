@@ -189,9 +189,9 @@ code, said = fka("add", file, os.path.join(WORK, "more.jpg"))
 h.close()
 check("the archive is open in another program: said, and it is as it was", code and words(said, "fail") and sha(file) == state and os.listdir(box) == ["Film.dra.fka"], said)
 os.rename(file, file[:-4] + " (before).fka")  # everything ended between the two new names
-code, said = fka("list", file)
+said = subprocess.run([EXE, "list", file], capture_output=True, text=True, encoding="utf-8")
 code2, said2 = fka("check", file)
-check("the archive only has its other name: that one is told", code and code2 and "now called" in str(said) and "(before).fka" in str(said2), (said, said2))
+check("the archive only has its other name: that one is told", said.returncode and code2 and "now called" in said.stderr and "(before).fka" in str(said2), (said, said2))
 os.rename(file[:-4] + " (before).fka", file)
 older = os.environ.get("OLDER")
 if older:
