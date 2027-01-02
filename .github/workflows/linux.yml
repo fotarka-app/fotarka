@@ -8,6 +8,13 @@ permissions:
   contents: read
 jobs:
   window:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {part: 1, tests: linux_window phone phone_folders camera receive backup second third film}
+          - {part: 2, tests: rough window lists change comfort problems hints join places view_window small}
+          - {part: 3, tests: survey search versions folders contents rest corners archive damage formats view}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -19,6 +26,7 @@ jobs:
       - name: Build
         run: sh build.sh
       - uses: actions/upload-artifact@v7
+        if: matrix.part == 1
         with: {name: package-linux, path: "dist/fotarka*.*", retention-days: 30}
       - name: Install the package as a person would
         run: |
@@ -48,10 +56,10 @@ jobs:
             echo "$1: $(tail -1 out/$1.txt | cut -c1-200)"
           }
           export -f one
-          echo linux_window phone phone_folders camera receive rough window lists change comfort problems hints join places view_window small survey search second third versions folders contents backup rest corners archive damage formats view film \
+          echo ${{ matrix.tests }} \
             | tr ' ' '\n' | xargs -P 3 -I{} bash -c 'one {}'
           for t in out/*.txt; do if grep -q "^FAIL\|^SKIP\|^Traceback" $t; then echo "== $t"; grep -A3 "^FAIL\|^SKIP" $t | cut -c1-500 | head -40; fi; done
           ! grep -q "^FAIL\|^Traceback" out/*.txt
       - uses: actions/upload-artifact@v7
         if: success() || failure()
-        with: {name: results-linux, path: out, retention-days: 7}
+        with: {name: "results-linux-${{ matrix.part }}", path: out, retention-days: 7}
