@@ -698,7 +698,7 @@ class Server:
         if not mine:
             raise Refused("This file is being received already.")
         try:
-            os.makedirs(long(place), exist_ok=True)  # after this file counts as busy: `leave` keeps the folder then
+            copies.make(m["top"], place)  # after this file counts as busy: `leave` keeps the folder then
             c = Coming(phone, dict(m, sha=sha, size=size, bytes=total, packed=packed, sum=whole), part, self.halt)
             if shutil.disk_usage(long(place)).free < total - c.at + (size if packed and self.values["keep"] == "plain" else 0) + (200 << 20):
                 c.close()
@@ -748,7 +748,7 @@ class Server:
         fka = self.values["keep"] == "fka"
         pack, end = fka and not m["packed"], to + (options.PACKED[0] if fka and m["packed"] else "")
         try:
-            os.makedirs(long(os.path.dirname(to)), exist_ok=True)
+            copies.make(m["top"], os.path.dirname(to))
             self.promise(end, pack)
             done = self.store_packed(c, to, fka) if m["packed"] else self.store_plain(c, to)
         finally:
@@ -854,7 +854,18 @@ class Server:
         while path := self.packing.get():
             now = path
             try:
-                now = self.pack(path) or path
+                for again in (True, True, False):
+                    while copies.within(path, self.folder) and not os.path.isdir(long(self.folder)):  # its drive is away for a moment
+                        if self.halt.wait(2):
+                            raise Refused("")
+                    try:
+                        now = self.pack(path) or path
+                        break
+                    except OSError:  # maybe just because of that
+                        if not again:
+                            raise
+                        if self.halt.wait(2):
+                            raise Refused("") from None
             except Refused:
                 return  # it stays on the list
             except Exception as e:
@@ -885,7 +896,7 @@ class Server:
         if not any(e[0] == "ok" for e in r):
             for e in r:
                 if e[0] == "fail":
-                    self.tell("problem", f"{os.path.basename(path)} stays as it is: {e[2]}")
+                    raise OSError(e[2])
             return
         sha = known[3] if known and known[:2] == (was.st_size, was.st_mtime_ns) and known[3] else digests(path)
         now = os.stat(long(path))

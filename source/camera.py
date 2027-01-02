@@ -4,7 +4,7 @@ This is the part of FTP (RFC 959, 2428 and 4217) that a camera needs to send, an
 Every photo goes the same way as those of a phone: it gets its name when it is complete and was read again from the disk, and only then the camera hears that it has arrived.
 FTP has no checksum, and a camera that is switched off in the middle looks as if the file had ended. So the file itself is asked whether its end is there."""
 import contextlib, hashlib, hmac, ipaddress, math, os, re, secrets, select, shutil, socket, ssl, struct, threading, time, uuid
-import options, phone, system
+import copies, options, phone, system
 from backup import digest, long
 from system import WINDOWS
 if not WINDOWS:
@@ -573,7 +573,7 @@ class Visit:
         s.tell("camera", "open" if isinstance(way, Plain) else "hidden")
         mine = True
         try:
-            os.makedirs(long(os.path.dirname(part)), exist_ok=True)
+            copies.make(top, os.path.dirname(part))
             with open(long(part), "xb") as f:
                 while True:
                     if n % (64 << 20) < len(room) and not enough():
