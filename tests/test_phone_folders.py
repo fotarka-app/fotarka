@@ -167,7 +167,7 @@ with open(phone.TODO, "w", encoding="utf-8") as f:
 with open(phone.copies.TODO, "w", encoding="utf-8") as f:
     f.write("".join(phone.json.dumps([os.path.join(top, n), os.path.join("in5", n)]) + "\n" for n in ("never2.jpg",)))
 s5 = serve("in5", keep="fka", copy=nas)
-check("what was going on is ended", quiet(s5), (s5.packs, list(s5.second.todo), s5.second.trouble))
+check("what was going on is ended", wait(lambda: not os.path.exists(phone.TODO), 60) and quiet(s5), (s5.packs, list(s5.second.todo), s5.second.trouble))
 t, u = tree("in5"), {k[len("in5/"):]: v for k, v in tree("nas5").items()}
 check("an original that was packed already is only kept packed", "both.jpg" not in t and original(t["both.jpg.fka"]) == (len(one["both.jpg"]), sha(one["both.jpg"])), sorted(t))
 check("one whose packed file is something else stays, and both are as they were", read(t["other.jpg"]) == one["other.jpg"] and original(t["other.jpg.fka"]) == (len(strange), sha(strange)), sorted(t))
