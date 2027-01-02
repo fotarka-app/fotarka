@@ -24,6 +24,21 @@ struct Choices: Codable, Equatable {
     var edits = true                // also edited versions
 }
 
+/// Where files go on the computer: into folders for this device and for the date, or exactly into one that was chosen.
+struct Goal: Codable, Equatable {
+    var path: [String]?             // the names that lead there from the computer's main folder; none at all: the computer sorts them itself
+    var fill = true                 // what the computer has in another folder already also gets a place there, without being sent
+    var recent: [[String]] = []
+
+    var title: String { Goal.title(path) }
+    static func title(_ p: [String]?) -> String { p.map { $0.isEmpty ? "Main folder" : $0.joined(separator: " / ") } ?? "Automatic" }
+
+    mutating func choose(_ p: [String]?) {
+        path = p
+        if let p, !p.isEmpty { recent = Array(([p] + recent.filter { $0 != p }).prefix(6)) }
+    }
+}
+
 /// Learns while it works how much smaller each kind of file gets, how fast this device packs it, and how fast the connection is.
 struct Plan {
     struct Kind { var size = 0.0, packed = 0.0, seconds = 0.0 }

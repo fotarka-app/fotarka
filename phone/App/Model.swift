@@ -11,6 +11,7 @@ final class Model: ObservableObject {
         var choices = Choices()
         var device = UUID().uuidString
         var name = ""
+        var goals: [String: Goal]?  // for each computer. (Optional: what an older version has saved doesn't have it)
     }
     struct Trouble1: Identifiable { let id = UUID(); var title: String, text: String }
 
@@ -29,7 +30,7 @@ final class Model: ObservableObject {
     private var plan = Plan()
     private var last: (@Sendable (@escaping @Sendable (Int, Int) -> Void) -> ([Piece], [String: Double]))?
 
-    enum Page: Hashable { case new, choose, sending, free, options }
+    enum Page: Hashable { case new, choose, folder, sending, free, options }
 
     init() {
         let fm = FileManager.default
@@ -50,6 +51,10 @@ final class Model: ObservableObject {
     }
 
     var computer: Computer? { kept.computers.first { $0.id == kept.active } ?? kept.computers.first }
+    var goal: Goal {
+        get { computer.flatMap { kept.goals?[$0.id] } ?? Goal() }
+        set { if let c = computer { kept.goals = (kept.goals ?? [:]).merging([c.id: newValue]) { $1 } } }
+    }
     var temporary: URL { FileManager.default.temporaryDirectory.appendingPathComponent("sending") }
 
     // -- pairing
@@ -80,6 +85,7 @@ final class Model: ObservableObject {
 
     func forget(_ c: Computer) {
         kept.computers.removeAll { $0.id == c.id }
+        kept.goals?[c.id] = nil
         for k in ledger.entries.keys { ledger.entries[k]!.there.remove(c.id) }
         keepLedger()
         count()
@@ -116,16 +122,16 @@ final class Model: ObservableObject {
         }.value
     }
 
-    /// Those of which the computer has just read every file again, and how many it couldn't confirm.
-    func sure(_ which: [(PHAsset, [Ledger.File])], tell: (Int) -> Void) async -> ([PHAsset], Int) {
-        guard let c = computer else { return ([], which.count) }
+    /// Those of which the computer has just read every file again, and why it couldn't confirm the others.
+    func sure(_ which: [(PHAsset, [Ledger.File])], tell: (Int) -> Void) async -> ([PHAsset], [String]) {
+        guard let c = computer else { return ([], which.map { _ in "There is no computer." }) }
         let s = Sender(c, kept.choices, device: kept.device, name: kept.name, folder: temporary) { _ in }
-        var good: [PHAsset] = [], bad = 0
+        var good: [PHAsset] = [], bad: [String] = []
         for (k, (a, files)) in which.enumerated() {
             if Task.isCancelled { break }
-            var all = !files.isEmpty
-            for f in files where all { all = await s.sure(f.size, f.sha) }
-            if all { good.append(a) } else if !Task.isCancelled { bad += 1 }
+            var why = files.isEmpty ? "Nothing is known about them." : nil
+            for f in files where why == nil { why = await s.sure(f.size, f.sha) }
+            if why == nil { good.append(a) } else if !Task.isCancelled { bad.append(why!) }
             tell(k + 1)
         }
         await s.close()
@@ -195,7 +201,7 @@ final class Model: ObservableObject {
         for d in done { ledger.add(d.0, changed: d.1, d.2, computer) }
         keepLedger()
     }
-    fileprivate func know(_ c: Computer) { if let k = kept.computers.firstIndex(where: { $0.id == c.id }), kept.computers[k] != c { kept.computers[k] = c } }
+    func know(_ c: Computer) { if let k = kept.computers.firstIndex(where: { $0.id == c.id }), kept.computers[k] != c { kept.computers[k] = c } }
     fileprivate func over(_ p: Plan) { plan = p; count() }
 }
 
@@ -203,7 +209,7 @@ final class Model: ObservableObject {
 @MainActor
 final class Run: ObservableObject {
     struct Row: Identifiable { var id: String, name: String, state: Stage }
-    let computer: Computer
+    let computer: Computer, goal: Goal
     private unowned let model: Model
     @Published var going = true
     @Published var text = "Looking at the files..."
@@ -227,7 +233,7 @@ final class Run: ObservableObject {
     private var seen: [(Date, Int64, Int64)] = []
     private var changed: [String: Double] = [:], open: [String: Int] = [:], files: [String: [String: Ledger.File]] = [:], bad = Set<String>()
 
-    init(_ c: Computer, _ m: Model) { (computer, model) = (c, m) }
+    init(_ c: Computer, _ m: Model) { (computer, goal, model) = (c, m.goal, m) }
 
     var part: Double { size > 0 ? min(1, Double(finished) / Double(size)) : 0 }
 
@@ -243,7 +249,7 @@ final class Run: ObservableObject {
             for p in pieces { open[p.owner, default: 0] += 1 }
             (total, size) = (pieces.count, pieces.reduce(0) { $0 + max($1.size, 1) })
             text = pieces.isEmpty ? "There is nothing to send." : ""
-            let s = Sender(computer, choices, device: device, name: name, plan: plan, folder: folder) { [weak self] n in self?.hear(n) }
+            let s = Sender(computer, choices, goal, device: device, name: name, plan: plan, folder: folder) { [weak self] n in self?.hear(n) }
             s.threads = { Engine.threads(hot: ProcessInfo.processInfo.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue) } // it is getting hot
             if !pieces.isEmpty {
                 do { try await s.run(pieces) } catch is CancellationError {} catch { self.error = error.localizedDescription }

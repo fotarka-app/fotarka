@@ -93,11 +93,47 @@ actor Line {
         throw Trouble.lost
     }
 
+    /// A question that can be asked again if the connection is lost before the answer.
+    func ask(_ m: [String: Any]) async throws -> [String: Any] {
+        while true {
+            do { return try await get().ask(m) } catch Trouble.lost { try Task.checkCancellation() }
+        }
+    }
+
     func close() { making?.cancel(); link?.close(); link = nil }
 }
 
+/// Looks at the folders on a computer, and makes new ones.
+final class Browser: Sendable {
+    struct Listing: Equatable, Sendable { var root: String, names: [String], more: Bool }
+    static let old = "Fotarka on the computer can't do this yet. Install version 1.20.0 or later there."
+    private let line: Line
+
+    init(_ c: Computer, device: String, name: String, tell: @escaping @Sendable (News) -> Void) { line = Line(c, device: device, name: name, tell: tell) }
+
+    private func ask(_ what: String, _ path: [String], _ name: String? = nil) async throws -> [String: Any] {
+        guard try await line.get().can("folders") else { throw Trouble.other(Browser.old) }
+        var m: [String: Any] = ["do": what, "into": path]
+        if let name { m["name"] = name }
+        return try await line.ask(m)
+    }
+
+    func list(_ path: [String]) async throws -> Listing {
+        let r = try await ask("folders", path)
+        return Listing(root: r["root"] as? String ?? "", names: r["names"] as? [String] ?? [], more: r["more"] as? Bool ?? false)
+    }
+
+    /// The name that it has now: not every sign is possible on a computer. If there was one with this name already, it is that one.
+    func make(_ name: String, in path: [String]) async throws -> String {
+        guard let n = try await ask("make", path, name)["name"] as? String else { throw Trouble.lost }
+        return n
+    }
+
+    func close() async { await line.close() }
+}
+
 final class Sender: @unchecked Sendable {
-    private let choices: Choices, line: Line, tell: @Sendable (News) -> Void, folder: URL
+    private let choices: Choices, goal: Goal, line: Line, tell: @Sendable (News) -> Void, folder: URL
     private let sending = Gate(1), packing = Gate(1), reading = Gate(1), ahead = Gate(6)
     private let room: Room
     private let lock = NSLock()
@@ -106,8 +142,8 @@ final class Sender: @unchecked Sendable {
     private let step = 1 << 20, window = 12
     var threads: () -> UInt32? = { Engine.threads(hot: false) }
 
-    init(_ computer: Computer, _ choices: Choices, device: String, name: String, plan: Plan = Plan(), folder: URL, room: Int64 = 1 << 30, tell: @escaping @Sendable (News) -> Void) {
-        (self.choices, self.tell, self.folder, self.plan, self.room) = (choices, tell, folder, plan, Room(room))
+    init(_ computer: Computer, _ choices: Choices, _ goal: Goal = Goal(), device: String, name: String, plan: Plan = Plan(), folder: URL, room: Int64 = 1 << 30, tell: @escaping @Sendable (News) -> Void) {
+        (self.choices, self.goal, self.tell, self.folder, self.plan, self.room) = (choices, goal, tell, folder, plan, Room(room))
         line = Line(computer, device: device, name: name, tell: tell)
     }
 
@@ -120,6 +156,12 @@ final class Sender: @unchecked Sendable {
         defer { try? FileManager.default.removeItem(at: folder) }
         let first = try await line.get()
         guard first.hello["ready"] as? Bool == true else { await line.close(); throw Trouble.other("The folder for received files can't be reached on the computer. Choose one there.") }
+        if let into = goal.path {
+            do {
+                guard first.can("folders") else { throw Trouble.other("\(Browser.old) Or choose \"Automatic\" under \"Save in\".") }
+                _ = try await line.ask(["do": "folders", "into": into]) // it says so now if the folder isn't there any more, and not for each file
+            } catch { await line.close(); throw error }
+        }
         let beat = Task { [line] in // the computer hears something, also while this device packs a long video
             while !Task.isCancelled {
                 try await Task.sleep(nanoseconds: 25_000_000_000)
@@ -168,7 +210,7 @@ final class Sender: @unchecked Sendable {
             } catch { held = false; await reading.leave(); throw error }
             held = false
             await reading.leave()
-            if choices.skipKnown, try await known(size, sha) { return say(.have) }
+            if choices.skipKnown, try await known(p, size, sha) { return say(.have) }
             let asked = Date()
 
             var packed: URL?
@@ -204,11 +246,14 @@ final class Sender: @unchecked Sendable {
         return n.isEmpty || n.hasPrefix(".") ? "file" + n : n
     }
 
-    private func known(_ size: Int64, _ sha: String) async throws -> Bool {
-        while true {
-            do { return (try await line.get().ask(["do": "have", "files": [["size": size, "sha": sha] as [String: Any]]])["have"] as? [Bool])?.first ?? false }
-            catch Trouble.lost { try Task.checkCancellation() }
+    /// Does the computer have it already? If a folder was chosen, it also puts it there.
+    private func known(_ p: Piece, _ size: Int64, _ sha: String) async throws -> Bool {
+        guard let into = goal.path, goal.fill else {
+            return (try await line.ask(["do": "have", "files": [["size": size, "sha": sha] as [String: Any]]])["have"] as? [Bool])?.first ?? false
         }
+        var m: [String: Any] = ["do": "put", "into": into, "name": p.name, "group": p.owner, "size": size, "sha": sha]
+        if let d = p.date { m["date"] = d.timeIntervalSince1970 }
+        return try await line.ask(m)["have"] as? Bool ?? false
     }
 
     /// How many bytes were sent for this file, or -1 if the computer has it already. Whatever happens to the connection, it goes on.
@@ -224,7 +269,7 @@ final class Sender: @unchecked Sendable {
                 await sending.enter()
                 let end: Answer
                 do {
-                    if choices.skipKnown, Date().timeIntervalSince(asked) > 0.1, try await known(size, sha) { // another device may have sent it meanwhile
+                    if choices.skipKnown, Date().timeIntervalSince(asked) > 0.1, try await known(p, size, sha) { // another device may have sent it meanwhile
                         await sending.leave()
                         return -1
                     }
@@ -252,6 +297,7 @@ final class Sender: @unchecked Sendable {
         let link = try await line.get()
         var m: [String: Any] = ["do": "begin", "name": p.name, "group": p.owner, "size": size, "sha": sha, "bytes": total, "packed": packed, "sum": sum]
         if let d = p.date { m["date"] = d.timeIntervalSince1970 }
+        if let into = goal.path { m["into"] = into }
         let r = try await link.ask(m)
         guard let id = r["id"] as? Int, var at = (r["at"] as? NSNumber)?.int64Value else { throw Trouble.lost }
         let f = try FileHandle(forReadingFrom: source)
@@ -284,13 +330,13 @@ final class Sender: @unchecked Sendable {
         return link.send(["do": "end", "id": id])
     }
 
-    /// Asks the computer to read a file again, all of it, before it is deleted here.
-    func sure(_ size: Int64, _ sha: String) async -> Bool {
+    /// Asks the computer to read a file again, all of it, before it is deleted here. Returns why it has to stay, or nil if it is safe.
+    func sure(_ size: Int64, _ sha: String) async -> String? {
         for _ in 0..<3 {
-            do { return try await line.get().ask(["do": "sure", "size": size, "sha": sha])["ok"] as? Bool ?? false }
-            catch Trouble.lost { continue } catch { return false }
+            do { return try await line.get().ask(["do": "sure", "size": size, "sha": sha])["ok"] as? Bool == true ? nil : "The computer isn't sure." }
+            catch Trouble.lost { continue } catch { return error.localizedDescription }
         }
-        return false
+        return "The computer could not be reached."
     }
     func close() async { await line.close() }
 }

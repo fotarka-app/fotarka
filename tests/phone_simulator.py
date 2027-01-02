@@ -138,6 +138,19 @@ for name in NAMES:
     t = go("sure", "sure", 120)
     m = [int(x) for x in re.findall(r"=(\d+)", t)][:4]
     check(f"{short}: and doesn't confirm one that is damaged there", len(m) == 4 and m[3] == 1 and m[2] == n[2] - 1, (os.path.basename(lost), t))
+    settings = os.path.join(box, "Library", "Application Support", "settings.json")
+    kept = json.load(open(settings, encoding="utf-8"))
+    kept.pop("goals", None)  # as an older version of the app has saved them
+    json.dump(kept, open(settings, "w", encoding="utf-8"))
+    t = go("make", "make", FOLDER="Trips/Summer by the sea")
+    check(f"{short}: after an update it is still paired, and it can make folders on the computer", "goal=Trips / Summer by the sea" in t and 'root ' + short + ': ["' in t and '"Trips"' in t and os.path.isdir(os.path.join(folder, "Trips", "Summer by the sea")), t)
+    for n in ("Family", "Weddings", "Winter 2026"):
+        os.makedirs(os.path.join(folder, n))
+    t = go("all", "all", 120)
+    got = [original(p)[1] if p.endswith(".fka") else sha(open(p, "rb").read()) for d, _, fs in os.walk(os.path.join(folder, "Trips")) for p in (os.path.join(d, f) for f in fs)]
+    check(f"{short}: everything goes into that folder, and only the damaged one is sent again", " wrong=0 " in t and "error=-" in t and want <= set(got) and int(re.search("had=(\\d+)", t)[1]) >= int(re.search("files=(\\d+)", t)[1]) - 1, (t, len(want), len(want & set(got))))
+    go("folder", "folder"), time.sleep(3), shot("9-folder")
+    go("automatic,folder", "folder"), time.sleep(3), shot("9-folders")
     for k, p in enumerate(("choose", "free", "options"), 5):
         go(p, p), shot(f"{k}-{p}")
     sim("ui", u, "appearance", "dark")

@@ -37,6 +37,7 @@ struct Root: View {
                 switch model.page {
                 case .new, .choose: Choose(new: model.page == .new).id(model.page)
                 case .sending: if let r = model.run { Sending(run: r) } else { Empty() }
+                case .folder: Folders(model).id(model.computer?.id)
                 case .free: Free()
                 case .options: Options()
                 case nil: Empty()
@@ -93,6 +94,11 @@ struct Home: View {
 
             if model.computer != nil {
                 if let r = model.run { Section { NavigationLink(value: Model.Page.sending) { Status(run: r) } } }
+                Section {
+                    NavigationLink(value: Model.Page.folder) {
+                        HStack { Label("Save in", systemImage: "tray.and.arrow.down"); Spacer(); Text(model.goal.title).foregroundStyle(.secondary).lineLimit(1).truncationMode(.head) }
+                    }
+                } footer: { if model.goal.path == nil { Text("The computer makes folders for this \(UIDevice.current.model) and for the date.") } }
                 Section {
                     NavigationLink(value: Model.Page.new) {
                         HStack { Label("New photos and videos", systemImage: "sparkles"); Spacer(); if let n = model.fresh { Text("\(n)").foregroundStyle(.secondary).monospacedDigit() } }
@@ -159,6 +165,7 @@ struct Sending: View {
                 }
             }
             Section {
+                if run.goal.path != nil { Fact("Saved in", run.goal.title) }
                 Fact("Original size of what is done", bytes(run.finished))
                 Fact("Sent over the network", bytes(run.sent))
                 if run.saved > 0 { Fact("Data saved by packing here", bytes(run.saved)) }

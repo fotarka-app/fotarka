@@ -89,7 +89,9 @@ struct Choose: View {
             }
         }
         .safeAreaInset(edge: .bottom) {
-            HStack {
+            VStack(spacing: 8) {
+                if model.goal.path != nil { Label("Save in: \(model.goal.title)", systemImage: "folder").font(.footnote).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle) }
+                HStack {
                 Button(chosen.isEmpty ? "Choose all" : "Choose none") { chosen = chosen.isEmpty ? Set(shown.map(\.localIdentifier)) : [] }
                 Spacer()
                 Button(title) {
@@ -97,6 +99,7 @@ struct Choose: View {
                     model.send(c.isEmpty ? shown : all.filter { c.contains($0.localIdentifier) })
                 }
                 .buttonStyle(.borderedProminent).disabled(model.run?.going == true || chosen.isEmpty && !new)
+                }
             }
             .padding(12).background(.bar)
         }
@@ -190,7 +193,7 @@ struct Free: View {
         defer { busy = false; UIApplication.shared.isIdleTimerDisabled = false }
         let (good, bad) = await model.sure(which) { checked = $0 }
         if Task.isCancelled { result = "Stopped. Nothing was deleted."; return }
-        let more = bad > 0 ? " \(bad) stay, because the computer doesn't have them any more or could not be reached." : ""
+        let more = bad.isEmpty ? "" : "\n\n\(bad.count) stay here. " + Array(Set(bad)).sorted().prefix(3).joined(separator: " ")
         if good.isEmpty { result = "Nothing was deleted." + more; return }
         result = await Library.delete(good) ? "\(good.count) deleted." + more : "Nothing was deleted." + more
         await look()

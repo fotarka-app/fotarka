@@ -34,7 +34,7 @@ jobs:
       - run: sh phone/build.sh check && python -u tests/phone_app.py dist/phone/check | sed -l 's/^      /SAY /'
         timeout-minutes: 12
       - if: success() || failure()
-        run: python -u tests/test_phone.py | sed -l 's/^      /SAY /'
+        run: for t in phone phone_folders; do python -u tests/test_$t.py | sed -l 's/^      /SAY /'; [ ${PIPESTATUS[0]} = 0 ] || exit 1; done
         timeout-minutes: 8
 
   device:

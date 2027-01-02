@@ -90,6 +90,44 @@ for way, checks, keep in (("least", 1, "fka"), ("least", 0, "plain"), ("fastest"
     check(f"{name}: a second time nothing is sent", code == 0 and sent(r) == 0 and arrived(name) == RIGHT, r[-3:])
     s.close()
 
+# -- folders on the computer
+s = serve("chosen", keep="plain")
+r, code = send(s.pair(), BROWSE="Trips/\u00c9t\u00e9 a:b")
+key = next(e[1] for e in r if e[0] == "key" and e[1])
+made = [e[1] for e in r if e[0] == "made"]
+check("folders can be made, and seen", code == 0 and [unicodedata.normalize("NFC", m) for m in made] == ["Trips", "Trips/\u00c9t\u00e9 a_b"] and [e[1:3] for e in r if e[0] == "list"][:2] == [["chosen", ""], ["chosen", "Trips"]] and os.path.isdir(os.path.join(WORK, "chosen", "Trips", "\u00c9t\u00e9 a_b")), r)
+inside = lambda *d: {k: v for k, v in arrived(os.path.join("chosen", *d)).items()}
+r, code = send(s.pair(), "least", KEY=key, INTO="Trips", SURE="1")
+check("files go into the chosen one, and nowhere else", code == 0 and inside("Trips") == RIGHT and sorted(os.listdir(os.path.join(WORK, "chosen"))) == ["Trips"] and [e[2] for e in r if e[0] == "sure"] == ["true"] * len(WHAT), (r[-3:], os.listdir(os.path.join(WORK, "chosen"))))
+r, code = send(s.pair(), KEY=key, INTO=made[1])
+check("into another one they come without being sent again", code == 0 and sent(r) == 0 and inside(*made[1].split("/")) == RIGHT, (r[-3:], inside(*made[1].split("/"))))
+os.makedirs(os.path.join(WORK, "chosen", "Third"))
+r, code = send(s.pair(), KEY=key, INTO="Third", FILL="0")
+check("unless they should stay where they are", code == 0 and sent(r) == 0 and not inside("Third"), r[-3:])
+r, code = send(s.pair(), KEY=key, INTO="Third", FILL="0", skip=0, way="fastest")
+check("without skipping they are sent", code == 0 and sent(r) == TOTAL and inside("Third") == RIGHT, r[-3:])
+r, code = send(s.pair(), KEY=key, INTO="Not there")
+check("a folder that is gone is said once, before anything is sent", code == 3 and "Choose another one" in str(r) and not [e for e in r if e[0] == "state"], r)
+can, phone.CAN = phone.CAN, []
+r, code = send(s.pair(), KEY=key, INTO="Third")
+check("with an older version on the computer that is said", code == 3 and "1.20.0" in str(r), r)
+r, code = send(s.pair(), KEY=key)
+check("without a folder it works with that too", code == 0 and sent(r) == 0, r[-3:])
+phone.CAN = can
+nas = os.path.join(WORK, "nas")
+s.change(copy=nas)
+r, code = send(s.pair(), KEY=key, SURE="1")
+check("why the phone should keep its files is said", "second folder can't be reached" in str([e for e in r if e[0] == "sure"]) and not [e for e in r if e[0] == "sure" and e[2] == "true"], r[-3:])
+os.makedirs(nas)
+s.change(copy=nas)
+send(s.pair(), KEY=key, SURE="1")
+end = time.monotonic() + 60
+while (s.second.todo or s.second.now) and time.monotonic() < end:
+    time.sleep(.05)
+r, code = send(s.pair(), KEY=key, SURE="1")
+check("and when both folders have them, they may go", [e[2] for e in r if e[0] == "sure"] == ["true"] * len(WHAT) and arrived("nas") == RIGHT, (r[-5:], arrived("nas")))
+s.close()
+
 # -- without skipping, and with the connection going away
 s = serve("again", keep="plain")
 port, link, lines = s.port, s.pair(), []
@@ -183,7 +221,8 @@ if shutil.disk_usage(WORK).free > 16 << 30:
     there = [os.path.join(d, f) for d, _, fs in os.walk(os.path.join(WORK, "large there")) for f in fs]
     with open(there[0], "rb") as f:
         same = hashlib.file_digest(f, "sha256").hexdigest() == h.hexdigest()
-    check("a video of more than 4 GB arrives exactly, with a break in the middle", p.returncode == 0 and same and len(there) == 1 and size <= sent(r) < size + (100 << 20), (p.returncode, same, there, sent(r), r[-4:]))
+    # (up to 12 MB may have arrived without the phone hearing of it: it counts only what was confirmed)
+    check("a video of more than 4 GB arrives exactly, with a break in the middle", p.returncode == 0 and same and len(there) == 1 and size - (12 << 20) <= sent(r) < size + (100 << 20), (p.returncode, same, there, sent(r), r[-4:]))
     s.close()
 check("no problem was told", not [x for x in told if x[0] == "problem" and "sends the original" not in x[1]], [x for x in told if x[0] == "problem"])
 shutil.rmtree(WORK, ignore_errors=True)

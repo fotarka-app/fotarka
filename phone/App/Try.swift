@@ -41,7 +41,20 @@ enum Try {
                 say("new \(model.fresh ?? -1)")
             case "sure": // everything that is needed before something is deleted, without deleting it
                 let all = await model.there(), (good, bad) = await model.sure(all) { _ in }
-                say("sure library=\(Library.all().count) there=\(all.count) good=\(good.count) bad=\(bad)")
+                say("sure library=\(Library.all().count) there=\(all.count) good=\(good.count) bad=\(bad.count) \(Set(bad))")
+            case "make": // a new folder on the computer, and then one in it, as with the button
+                let s = Shelf(model)
+                for n in (e["FOLDER"] ?? "").components(separatedBy: "/") { await s.make(n) }
+                say("make goal=\(model.goal.title) at=\(s.at) names=\(s.list?.names ?? []) \(s.wrong ?? "-")")
+                await s.back(to: 0)
+                say("root \(s.list?.root ?? "-"): \(s.list?.names ?? [])")
+                s.close()
+            case "automatic": model.goal.choose(nil)
+            case "all": // everything once more, also what was sent
+                model.send({ var a: [PHAsset] = []; Library.all().enumerateObjects { x, _, _ in a.append(x) }; return a }())
+                while model.run?.going == true { try? await Task.sleep(nanoseconds: 100_000_000) }
+                if let r = model.run { say("all files=\(r.total) done=\(r.done) had=\(r.had) wrong=\(r.wrong.count) network=\(r.sent) error=\(r.error ?? "-")") }
+            case "folder": model.page = .folder
             case "new": model.page = .new
             case "choose": model.page = .choose
             case "free": model.page = .free

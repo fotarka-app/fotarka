@@ -16,7 +16,7 @@ macro_rules! say { ($($a:tt)*) => { phone::heard(&format!($($a)*)) } }
 #[path = "../phone/src/inside.rs"]
 pub mod phone;
 
-const HELP: &str = "Fotarka 1.19.1 - packs photos and videos without losing anything
+const HELP: &str = "Fotarka 1.20.0 - packs photos and videos without losing anything
 
   fka pack    [-o folder] photos or folders...   makes photo.arw.fka files
   fka unpack  [-o folder] files or folders...    restores the exact files

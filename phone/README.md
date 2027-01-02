@@ -1,6 +1,6 @@
 # Fotarka for iPhone and iPad (experiment)
 
-Sends photos, videos and other files to Fotarka on a computer, over your own network. It needs iOS or iPadOS 16 or later, and Fotarka 1.19.0 or later on the computer. How it is used is in the [guide](../docs/guide.md#receive-from-an-iphone-or-ipad).
+Sends photos, videos and other files to Fotarka on a computer, over your own network. It needs iOS or iPadOS 16 or later, and Fotarka 1.19.0 or later on the computer (1.20.0 to choose folders there). How it is used is in the [guide](../docs/guide.md#receive-from-an-iphone-or-ipad).
 
 | Folder | What it contains |
 |---|---|

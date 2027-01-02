@@ -183,6 +183,9 @@ final class Link: @unchecked Sendable {
 
     func ask(_ m: [String: Any]) async throws -> [String: Any] { try await send(m).get() }
 
+    /// Does Fotarka on the computer know this? Older versions don't say anything about it.
+    func can(_ what: String) -> Bool { (hello["can"] as? [String])?.contains(what) == true }
+
     /// Says who we are. The first time the computer gives us a key for the next times.
     func greet(_ c: inout Computer, device: String, name: String) async throws {
         var m: [String: Any] = ["do": "hello", "version": 1, "device": device, "name": name]

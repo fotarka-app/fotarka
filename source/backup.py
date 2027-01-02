@@ -195,6 +195,8 @@ def unbuffered(path):
             if not n.value:
                 return
             yield ctypes.string_at(room, n.value)
+            if n.value < STEP:  # the end. Asking once more, from a place that isn't a multiple of 512, is an error on some servers
+                return
     finally:
         if room:
             k.VirtualFree(room, 0, 0x8000)

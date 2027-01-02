@@ -84,6 +84,75 @@ check("files in another folder don't have to come again", phoned(lambda: p.ask(d
 w.choose()
 phoned(lambda: p.give(b"to the other folder", "y.txt", date=WHEN))
 check("another folder can be chosen", os.path.exists(os.path.join(other, "My iPhone", "y.txt")) and phone.settings()[0]["folder"] == other)
+
+# -- favourites, and the folders that were used before
+def menu():
+    w.fill_known()
+    return [w.known.entrycget(k, "label") if w.known.type(k) == "command" else "-" for k in range(w.known.index("end") + 1)]
+
+
+def click(text):
+    w.known.invoke(next(k for k, l in enumerate(menu()) if text in l))
+
+
+m = menu()
+check("the folder before is in the menu", "Add this folder" in m[0] and "    " + there in m and "Recent" in m and "Favourites" not in m, m)
+click("Add this folder")
+click("    " + there)
+check("one click goes back to it", w.folder.get() == there == hub.values["folder"] and phone.settings()[0]["folder"] == there, w.folder.get())
+m = menu()
+check("the other one is a favourite now, and not in both lists", m.index("Favourites") < m.index("    " + other) and sum(other in l for l in m) == 1 and phone.settings()[0]["favourites"] == [other], m)
+click("    " + other)
+check("the one that is used has a mark", "\u2713 " + other in menu() and "Remove this folder" in menu()[0], menu())
+click("Clear the recent folders")
+check("the recent ones can be forgotten, the favourites stay", "Recent" not in menu() and "\u2713 " + other in menu() and not phone.settings()[0]["recent"], menu())
+click("Remove this folder")
+check("a favourite can be taken out", "Favourites" not in menu())
+if os.environ.get("SHOT"):
+    for f in ("Weddings", "Family"):
+        os.makedirs(os.path.join(WORK, f), exist_ok=True)
+    w.change(favourites=[os.path.join(WORK, f) for f in ("Weddings", "Family")], recent=[there]), w.fill_known()
+
+# -- the second folder
+nas, warned = os.path.join(WORK, "On the server"), []
+os.makedirs(nas)
+receive.messagebox.showwarning = lambda title, text, **k: warned.append(text)
+check("without a second folder nothing about it can be clicked", str(w.no_second["state"]) == "disabled" == str(w.both_box["state"]) and "nowhere" in w.second.get())
+receive.filedialog.askdirectory = lambda **k: os.path.join(other, "My iPhone")
+w.choose_second()
+check("it can't be inside the main one", len(warned) == 1 and "inside the other" in warned[0] and not hub.values["copy"], warned)
+receive.filedialog.askdirectory = lambda **k: nas
+ANSWER["value"] = False
+asked.clear(), w.choose_second()
+check("on the same drive it asks", len(asked) == 1 and "same drive" in asked[0] and not hub.values["copy"], asked)
+ANSWER["value"] = True
+asked.clear(), w.choose_second()
+check("it asks about what is here already", wait(lambda: len(asked) == 2, 20) and "already contains" in asked[1] and w.second.get() == nas and phone.settings()[0]["copy"] == nas, asked)
+beyond = os.path.join(nas, os.path.basename(other))
+check("that is copied", wait(lambda: os.path.exists(os.path.join(beyond, "My iPhone", "y.txt")) and os.path.exists(os.path.join(beyond, "x.bin")) and not hub.busy(), 30))
+phoned(lambda: p.give(b"to both", "both.txt", date=WHEN))
+check("and what comes from now on, which the list says", wait(lambda: "in both folders" in str(w.tree.item(w.tree.get_children()[0])["values"][3]), 20) and os.path.exists(os.path.join(beyond, "My iPhone", "both.txt")), w.tree.item(w.tree.get_children()[0]))
+check("and the line beside it", wait(lambda: "copied there, none waiting" in w.copying["text"], 5), w.copying["text"])
+if os.environ.get("SHOT"):
+    wait(lambda: False, .5)
+    ImageGrab.grab((w.winfo_rootx(), w.winfo_rooty(), w.winfo_rootx() + w.winfo_width(), w.winfo_rooty() + w.winfo_height())).save(os.environ["SHOT"] + "-second.png")
+os.rename(nas, nas + " off")
+phoned(lambda: p.give(b"later to both", "both2.txt", date=WHEN))
+check("a server that is off is said", wait(lambda: "can't be reached" in w.copying["text"], 20) and str(w.copying["style"]) == "Warn.TLabel" and not hub.busy(), w.copying["text"])
+if os.environ.get("SHOT"):
+    wait(lambda: False, .5)
+    ImageGrab.grab((w.winfo_rootx(), w.winfo_rooty(), w.winfo_rootx() + w.winfo_width(), w.winfo_rooty() + w.winfo_height())).save(os.environ["SHOT"] + "-off.png")
+w.both.set("0")
+check("the choice about deleting counts at once", phone.settings()[0]["both"] == 0)
+warned.clear(), w.use(nas)
+check("the second folder can't become the main one", len(warned) == 1 and w.folder.get() == other, warned)
+ANSWER["value"] = False
+asked.clear(), w.stop_second()
+check("to stop copying asks if something waits", len(asked) == 1 and "haven't been copied" in asked[0] and hub.values["copy"] == nas, asked)
+ANSWER["value"] = True
+w.stop_second()
+check("then it ends", not hub.values["copy"] and not hub.server.second.todo and wait(lambda: not w.copying["text"], 5))
+
 x = phoned(lambda: p.begin(b"z" * 1000, "z.txt"))
 ANSWER["value"] = False
 asked.clear(), w.destroy()
