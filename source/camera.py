@@ -13,7 +13,6 @@ if not WINDOWS:
 KEY = os.path.join(options.FOLDER, "camera_key.pem")
 USER = "fotarka"
 PORT = 2121
-MINE = "camera "  # the names of what isn't complete yet begin with this
 LETTERS = "abcdefghkmnpqrstuvwxyz23456789"  # without those that look alike: the password is typed on the camera
 
 
@@ -227,22 +226,10 @@ class Cameras:
     def __init__(self, server, host=None):
         self.server, self.context, self.open, self.visits = server, context(), True, set()
         self.socket = socket.create_server((host or "", server.values["camera_port"]))
-        self.tidy()
         self.port = self.socket.getsockname()[1]
         self.socket.settimeout(.2)
         self.door = threading.Thread(target=self.accept, daemon=True)
         self.door.start()
-
-    def tidy(self):
-        """What a crash left behind: a camera begins such a file again."""
-        place = os.path.join(self.server.folder, phone.COMING)
-        with contextlib.suppress(OSError):
-            for f in os.listdir(long(place)):
-                p = long(os.path.join(place, f))
-                if f.startswith(MINE) and f.endswith(".part") and os.path.getmtime(p) < time.time() - 86400:
-                    options.gone(p)
-            if not self.server.busy:
-                os.rmdir(long(place))  # (only if it is empty)
 
     def accept(self):
         with self.socket:
@@ -578,7 +565,7 @@ class Visit:
         if not s.there():
             raise phone.Refused("The folder for received files can't be reached on the computer")
         top, h, n, room, sudden = s.folder, hashlib.sha256(), 0, bytearray(1 << 18), False
-        part = os.path.join(top, phone.COMING, f"{MINE}{uuid.uuid4().hex}.part")
+        part = os.path.join(top, phone.COMING, f"{phone.LENS}{uuid.uuid4().hex}.part")
         enough = lambda: shutil.disk_usage(long(top)).free > 200 << 20
         with s.lock:
             s.busy[part] = phone.Job("camera", None)
@@ -618,6 +605,8 @@ class Visit:
             sha = h.hexdigest()
             if s.index.ready.is_set() and (old := s.index.find(n, sha)):
                 s.tell("file", who["name"], old, n, n, "have")
+                if not s.second.there.get(n, sha) and (options.packed(old) or not s.packs):
+                    s.second.add(old)  # (if one is wanted)
                 return n
             m = dict(name=plain, size=n, bytes=n, sha=sha, sum=sha, packed=False, date=facts.when or time.time(), group=f"{os.path.splitext(plain)[0]} {facts.when}", top=top)
             m["in"] = None

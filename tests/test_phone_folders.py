@@ -1,5 +1,6 @@
 """Receiving from a phone: folders that it chooses and makes, and the second copy on a server. All files are made here."""
 from phone_common import *
+import re
 
 # -- folders that the phone chooses
 s3 = serve("in3", keep="plain")
@@ -151,4 +152,40 @@ s4.change(copy="")
 check("without a second folder nothing waits for it", not s4.second.todo and wait(lambda: not s4.second.trouble) and not os.path.exists(phone.copies.TODO))
 check("the name of a whole drive or server", [phone.copies.called(x) for x in (r"D:\\"[:3], "/home/me/Photos/", "//nas/Photos")] == ["D", "Photos", "Photos"], [phone.copies.called(x) for x in (r"D:\\"[:3], "/home/me/Photos/", "//nas/Photos")])
 s4.close()
+
+# -- everything ends at the worst moment: what the folders and lists look like then, and what happens the next time
+top, nas = os.path.join(WORK, "in5"), os.path.join(WORK, "nas5")
+os.makedirs(top), os.makedirs(nas)
+one = {n: picture(60 + k) for k, n in enumerate(("both.jpg", "packed.jpg", "other.jpg", "named.jpg", "moved.jpg"))}
+strange, put = picture(80), lambda n, b: open(os.path.join(top, n), "wb").write(b)
+put("both.jpg", one["both.jpg"]), put("both.jpg.fka", packed(one["both.jpg"], "both.jpg"))  # it was packed, and the original was about to be removed
+put("packed.jpg.fka", packed(one["packed.jpg"], "packed.jpg"))  # it was removed, but the second folder didn't know yet
+put("other.jpg", one["other.jpg"]), put("other.jpg.fka", packed(strange, "other.jpg"))  # somebody's file with that name
+put("named.jpg", one["named.jpg"])  # it had just got its name
+with open(phone.TODO, "w", encoding="utf-8") as f:
+    f.write("".join(os.path.join(top, n) + "\n" for n in ("both.jpg", "packed.jpg", "other.jpg", "named.jpg", "never.jpg")))
+with open(phone.copies.TODO, "w", encoding="utf-8") as f:
+    f.write("".join(phone.json.dumps([os.path.join(top, n), os.path.join("in5", n)]) + "\n" for n in ("never2.jpg",)))
+s5 = serve("in5", keep="fka", copy=nas)
+check("what was going on is ended", quiet(s5), (s5.packs, list(s5.second.todo), s5.second.trouble))
+t, u = tree("in5"), {k[len("in5/"):]: v for k, v in tree("nas5").items()}
+check("an original that was packed already is only kept packed", "both.jpg" not in t and original(t["both.jpg.fka"]) == (len(one["both.jpg"]), sha(one["both.jpg"])), sorted(t))
+check("one whose packed file is something else stays, and both are as they were", read(t["other.jpg"]) == one["other.jpg"] and original(t["other.jpg.fka"]) == (len(strange), sha(strange)), sorted(t))
+check("the others are packed", sorted(t) == ["both.jpg.fka", "named.jpg.fka", "other.jpg", "other.jpg.fka", "packed.jpg.fka"], sorted(t))
+check("and all are in the second folder", all(read(u.get(n, t[n])) == read(t[n]) and n in u for n in ("both.jpg.fka", "packed.jpg.fka", "named.jpg.fka", "other.jpg")), sorted(u))
+check("nothing waits any more", not os.path.exists(phone.TODO) and not os.path.exists(phone.copies.TODO))
+told[:] = [x for x in told if not (x[0] == "problem" and "other.jpg" in x[1])]
+written, real = [], phone.system.rename_new
+phone.system.rename_new = lambda a, b: (written.append((os.path.basename(b), [os.path.basename(x) for f in (phone.TODO, phone.copies.TODO) if os.path.exists(f) for x in re.findall(r"[^\\/\"]+\.\w+(?=[\"\n])", open(f, encoding="utf-8").read())])), real(a, b))[1]
+p = Phone(s5.pair(), name="My phone", device="k1")
+p.give(one["moved.jpg"], "moved.jpg", into=[], date=WHEN), quiet(s5)
+ready = picture(71)
+p.give(ready, "ready.jpg", packed(ready, "ready.jpg"), into=[], date=WHEN), quiet(s5)
+s5.change(keep="plain"), p.give(picture(72), "plain.jpg", into=[], date=WHEN), quiet(s5)
+phone.system.rename_new = real
+first = {}
+[first.setdefault(n, l) for n, l in written]
+check("before a file gets its name it is written down what has to be done with it", all(n in first.get(n, ()) for n in ("moved.jpg", "plain.jpg")), first)
+check("and that is done", quiet(s5) and {"in5/moved.jpg.fka", "in5/ready.jpg.fka", "in5/plain.jpg"} <= set(tree("nas5")) and not os.path.exists(phone.copies.TODO), sorted(tree("nas5")))
+s5.close()
 end()

@@ -20,10 +20,13 @@ def lines(path):
                     yield e
 
 
-def add_lines(path, all):
+def add_lines(path, all, sure=False):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "a", encoding="utf-8", newline="\n") as f:
         f.write("".join("\n" + json.dumps(e) for e in all))  # first the end of the line before: it may have been cut off
+        if sure:
+            f.flush()
+            os.fsync(f.fileno())
 
 
 def within(path, top):
@@ -66,6 +69,7 @@ class Second:
     def __init__(self, server):
         self.server, self.lock, self.wake, self.again = server, threading.RLock(), threading.Event(), threading.Event()
         self.there, self.todo, self.trouble, self.now, self.empty = Places(THERE), collections.OrderedDict(), "", None, False
+        self.coming = {}  # see promise
         with options.alone("phone copies"):
             for e in lines(TODO):
                 if all(isinstance(x, str) for x in e):
@@ -76,14 +80,14 @@ class Second:
     def keep(self):
         """The list, as short as it can be."""
         with contextlib.suppress(OSError):
-            if self.todo:
-                options.write(TODO, "".join(json.dumps(e) + "\n" for e in self.todo.items()))
+            if all := [*self.todo.items(), *self.coming.items()]:
+                options.write(TODO, "".join(json.dumps(e) + "\n" for e in all))
             elif os.path.exists(TODO):
                 os.unlink(TODO)
 
     def note(self, all):
         with contextlib.suppress(OSError), options.alone("phone copies"):
-            add_lines(TODO, all) if self.todo else self.keep()
+            add_lines(TODO, all, True) if self.todo or self.coming else self.keep()
 
     @property
     def folder(self):
@@ -103,8 +107,22 @@ class Second:
         with self.lock:
             new = [(p, self.rel(p)) for p in paths if p not in self.todo]
             self.todo.update(new)
-            self.note(new)
+            there = {p: self.coming.pop(p, None) for p in paths}
+            self.note([e for e in new if there[e[0]] != e[1]])
         self.wake.set()
+
+    def promise(self, path):
+        """This file gets its name in a moment, and then `add` is called. It is on the list before, so that it isn't forgotten if everything ends right between the two."""
+        if self.folder:
+            with self.lock:
+                self.coming[path] = self.rel(path)
+                self.note([(path, self.coming[path])])
+
+    def never(self, path):
+        """It didn't get that name."""
+        with self.lock:
+            if self.coming.pop(path, None) and path not in self.todo:
+                self.note([[path]])
 
     def change(self):
         """Another folder was chosen, or the same one again: whoever does that wants it now."""

@@ -222,6 +222,8 @@ s.change(copy=os.path.join(WORK, "nas"))
 f.storbinary("STOR DSC00080.ARW", io.BytesIO(arw(80)))
 quiet(s)
 check("the second folder gets it too", wait(lambda: original(tree("nas").get(f"in/{LENS}/2026-07/DSC00080.ARW.fka", "")) == (len(arw(80)), sha(arw(80))), 20), sorted(tree("nas")))
+f.storbinary("STOR DSC00010.ARW", io.BytesIO(arw(10)))
+check("so does an older photo, when the camera sends it again", wait(lambda: f"in/{LENS}/2026-07/DSC00010.ARW.fka" in tree("nas"), 20) and quiet(s) and len(tree("nas")) == 2, sorted(tree("nas")))
 s.change(keep="plain", sort="day")
 f.storbinary("STOR DSC00081.ARW", io.BytesIO(arw(81)))
 check("unpacked and by day, if that is chosen", read(tree("in")[f"{LENS}/2026-07/2026-07-14/DSC00081.ARW"]) == arw(81))
@@ -236,15 +238,16 @@ with socket.create_server(("127.0.0.1", 0)) as taken:
     check("a port that is taken is explained", s.camera is None and "another program" in s.camera_wrong, s.camera_wrong)
 s.change(camera_port=0)
 port = s.camera.port
-left = os.path.join(WORK, "in", phone.COMING)
-os.makedirs(left)
-for name, age in ((camera.MINE + "old.part", 3 * 86400), (camera.MINE + "new.part", 60), ("f" * 64 + ".part", 3 * 86400)):
-    open(os.path.join(left, name), "wb").close()
-    os.utime(os.path.join(left, name), (time.time() - age,) * 2)
 s.change(camera=0)
 check("switched off, nothing listens", s.camera is None and refused(lambda: ftplib.FTP().connect("127.0.0.1", port, 3)))
-s.change(camera=1)
-check("what a crash left is removed, but not what belongs to a phone or is new", sorted(os.listdir(left)) == sorted([camera.MINE + "new.part", "f" * 64 + ".part"]), os.listdir(left))
 s.close()
+left, n32 = os.path.join(WORK, "in", phone.COMING), phone.LENS + "ab" * 16
+os.makedirs(left)
+ages = {n32 + ".part": 7200, n32.replace("ab", "cd") + ".part": 60, "f" * 64 + ".part": 86400, "e" * 64 + ".part": 40 * 86400, "d" * 64 + ".fka": 40 * 86400, "somebody's.part": 90 * 86400}
+for name, age in ages.items():
+    open(os.path.join(left, name), "wb").close()
+    os.utime(os.path.join(left, name), (time.time() - age,) * 2)
+serve("in").close()
+check("what was never completed is removed after a while, and nothing else", sorted(os.listdir(left)) == sorted([n32.replace("ab", "cd") + ".part", "f" * 64 + ".part", "somebody's.part"]), os.listdir(left))
 told.clear()
 end()
