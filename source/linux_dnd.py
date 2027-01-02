@@ -1,5 +1,5 @@
 """Drag and drop for Linux, as dnd.py does it for Windows. It needs the package tkdnd; without it, files are added with the buttons."""
-import tkinter as tk
+import re, tkinter as tk
 
 _known = {}
 OUT = False  # dragging files out of the window is not possible yet
@@ -9,7 +9,7 @@ def there(window):
     """Is tkdnd installed?"""
     if "there" not in _known:
         try:
-            window.tk.call("package", "require", "tkdnd")
+            _known["version"] = [int(n) for n in re.findall(r"\d+", str(window.tk.call("package", "require", "tkdnd")))]
             _known["there"] = True
         except tk.TclError:
             _known["there"] = False
@@ -23,8 +23,19 @@ def accept_files(window, on_drop):
             on_drop([p for p in window.tk.splitlist(data) if p])
             return "copy"
         command = window.register(dropped)
-        window.tk.call("tkdnd::drop_target", "register", window._w, "DND_Files")
-        window.tk.call("bind", window._w, "<<Drop:DND_Files>>", f"{command} %D")
+
+        def takes(path):
+            window.tk.call("tkdnd::drop_target", "register", path, "DND_Files")
+            window.tk.call("bind", path, "<<Drop:DND_Files>>", f"{command} %D")
+
+        def inside(path):
+            for w in window.tk.splitlist(window.tk.call("winfo", "children", path)):
+                if str(window.tk.call("winfo", "toplevel", w)) == window._w:
+                    takes(w), inside(w)
+        takes(window._w)
+        if _known["version"] < [2, 9]:  # Ubuntu 24.04 has 2.6, which only asks what is right under the mouse, and not the window around that
+            inside(window._w)
+            window.bind("<Map>", lambda e: takes(str(e.widget)) if str(e.widget) != window._w else None, add=True)  # and what is made later
     return True
 
 
