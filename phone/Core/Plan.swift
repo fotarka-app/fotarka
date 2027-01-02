@@ -1,6 +1,7 @@
 // How a file goes to the computer, and the engine that packs it.
 import CryptoKit
 import Foundation
+import os
 
 enum Way: String, Codable, CaseIterable, Identifiable {
     case automatic, least, fastest
@@ -72,6 +73,21 @@ struct Plan {
 /// The engine works on one file at a time, with all of the processor.
 enum Engine {
     private static let queue = DispatchQueue(label: "engine", qos: .userInitiated)
+
+    /// How many parts of the processor may work at once: 0 for all, nil if nothing should be packed here now.
+    /// iOS ends an app that takes too much memory. A video of 4K needs about 400 MB, and 200 more for every part.
+    static func threads(hot: Bool) -> UInt32? {
+        #if os(iOS) && !targetEnvironment(simulator)
+        let n = fitting(Int(os_proc_available_memory()), cores: ProcessInfo.processInfo.activeProcessorCount)
+        #else
+        let n: UInt32? = 0
+        #endif
+        return n.map { hot ? ($0 == 0 ? 2 : min($0, 2)) : $0 }
+    }
+    static func fitting(_ free: Int, cores: Int) -> UInt32? {
+        let n = (free - 400_000_000) / 200_000_000
+        return n < 1 ? nil : UInt32(min(n, cores))
+    }
 
     /// The packed file in `folder`, or nil if it wouldn't be smaller.
     static func pack(_ file: URL, to folder: URL, trust: Bool, threads: UInt32 = 0) async throws -> URL? {

@@ -104,7 +104,7 @@ final class Sender: @unchecked Sendable {
     private var plan: Plan
     private var ended: Error?
     private let step = 1 << 20, window = 12
-    var threads: () -> UInt32 = { 0 }
+    var threads: () -> UInt32? = { Engine.threads(hot: false) }
 
     init(_ computer: Computer, _ choices: Choices, device: String, name: String, plan: Plan = Plan(), folder: URL, room: Int64 = 1 << 30, tell: @escaping @Sendable (News) -> Void) {
         (self.choices, self.tell, self.folder, self.plan, self.room) = (choices, tell, folder, plan, Room(room))
@@ -169,19 +169,20 @@ final class Sender: @unchecked Sendable {
             held = false
             await reading.leave()
             if choices.skipKnown, try await known(size, sha) { return say(.have) }
+            let asked = Date()
 
             var packed: URL?
             await packing.enter()
-            if lock.withLock({ plan.packHere(p.name, size: size, way: choices.way) }), !Task.isCancelled, failed == nil {
+            if lock.withLock({ plan.packHere(p.name, size: size, way: choices.way) }), !Task.isCancelled, failed == nil, let threads = threads() {
                 say(.packing)
                 let began = Date()
-                packed = try? await Engine.pack(file, to: place.appendingPathComponent("out"), trust: choices.computerChecks, threads: threads())
+                packed = try? await Engine.pack(file, to: place.appendingPathComponent("out"), trust: choices.computerChecks, threads: threads)
                 let left = packed.flatMap { (try? fm.attributesOfItem(atPath: $0.path)[.size] as? NSNumber)?.int64Value } ?? size
                 if !Task.isCancelled { lock.withLock { plan.packed(Plan.kind(p.name), size: size, left: left, seconds: Date().timeIntervalSince(began)) } }
             }
             await packing.leave()
             try Task.checkCancellation()
-            let sent = try await send(p, file, packed, size, sha, say)
+            let sent = try await send(p, file, packed, size, sha, asked, say)
             say(sent < 0 ? .have : .done(saved: max(0, size - sent)))
         } catch {
             if held { await reading.leave() }
@@ -211,7 +212,7 @@ final class Sender: @unchecked Sendable {
     }
 
     /// How many bytes were sent for this file, or -1 if the computer has it already. Whatever happens to the connection, it goes on.
-    private func send(_ p: Piece, _ file: URL, _ packed: URL?, _ size: Int64, _ sha: String, _ say: (Stage) -> Void) async throws -> Int64 {
+    private func send(_ p: Piece, _ file: URL, _ packed: URL?, _ size: Int64, _ sha: String, _ asked: Date, _ say: (Stage) -> Void) async throws -> Int64 {
         var packed = packed, wasted: Int64 = 0, tries = 0
         var sum = try packed.map(checksum) ?? sha
         while true {
@@ -223,6 +224,10 @@ final class Sender: @unchecked Sendable {
                 await sending.enter()
                 let end: Answer
                 do {
+                    if choices.skipKnown, Date().timeIntervalSince(asked) > 0.1, try await known(size, sha) { // another device may have sent it meanwhile
+                        await sending.leave()
+                        return -1
+                    }
                     say(.sending)
                     end = try await upload(p, source, packed != nil, size, sha, total, sum)
                 } catch { await sending.leave(); throw error }

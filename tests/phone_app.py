@@ -1,6 +1,6 @@
 """The part of the iPhone app that has no screen, against the real receiving side. Only on a Mac: phone/build.sh check makes the program first.
 python tests/phone_app.py PROGRAM"""
-import faulthandler, os, random, re, shutil, subprocess, sys, tempfile, threading, time, unicodedata
+import faulthandler, hashlib, os, random, re, shutil, subprocess, sys, tempfile, threading, time, unicodedata
 faulthandler.dump_traceback_later(400, exit=True)  # where it hangs, if it does
 WORK = tempfile.mkdtemp(prefix="fotarka_phone_")
 os.environ["FOTARKA_SETTINGS"] = os.path.join(WORK, "settings")
@@ -54,8 +54,8 @@ def serve(folder, port=0, **values):
     return phone.Server(EXE, {**phone.SETTINGS, "also": [], "port": port, "folder": top, **values}, None, lambda *a: told.append(a))
 
 
-def send(link, way="automatic", checks=1, skip=1, background=False, **env):
-    p = subprocess.Popen([TOOL, link, files, way, str(checks), str(skip)], stdout=subprocess.PIPE, text=True, env={**os.environ, **env})
+def send(link, way="automatic", checks=1, skip=1, background=False, folder=files, **env):
+    p = subprocess.Popen([TOOL, link, folder, way, str(checks), str(skip)], stdout=subprocess.PIPE, text=True, env={**os.environ, **env})
     if background:
         return p
     return [l.rstrip("\n").split("\t") for l in p.communicate(timeout=180)[0].splitlines()], p.returncode
@@ -125,6 +125,22 @@ r, code = send(s.pair(), "least")
 check("what can't be restored there is sent once more, as it is", code == 0 and len(n) == 3 and arrived("broken") == RIGHT, (code, n, arrived("broken")))
 key = next(e[1] for e in r if e[0] == "key")
 
+# -- an iPhone and an iPad with the same photos, at the same time
+for way in ("fastest", "least"):
+    b2 = serve("both " + way, keep="plain")
+    two = []
+    for d in ("iphone", "ipad"):
+        two.append(send(b2.pair(), way, background=True, DEVICE=d))
+        end = time.monotonic() + 20
+        while b2.code and time.monotonic() < end:  # the code works once
+            time.sleep(.005)
+    r2 = [[l.split("\t") for l in p.communicate(timeout=180)[0].splitlines()] for p in two]
+    wrong = [e for r in r2 for e in r if e[0] == "error" or e[0] == "state" and "failed" in e[2]]
+    check(f"{way}: two devices with the same files at the same time: everything arrives, and nothing is refused", [p.returncode for p in two] == [0, 0] and not wrong and arrived("both " + way) == RIGHT, (wrong, arrived("both " + way)))
+    print(f"      {way}: both together sent {sum(map(sent, r2)) / 1e6:.1f} MB of 2 x {TOTAL / 1e6:.1f} MB")
+    check(f"{way}: and most of it only once", sum(map(sent, r2)) < TOTAL * 1.4, [sent(r) for r in r2])
+    b2.close()
+
 # -- it stops, and only talks to the right one
 link = s.pair()
 out, _ = (p := send(link, "least", 1, 0, KEY=key, STOP="0.4", background=True)).communicate(timeout=30)
@@ -140,6 +156,35 @@ check("another computer at the same address isn't told anything", "key\t" not in
 r, code = send(re.sub("a=[^&]+", "a=192.0.2.77", re.sub("h=[^&]+", "h=nowhere.local", link)), KEY=key)
 check("a computer with a new address is found on the network", code == 0, (code, phone.addresses(), r[-4:]))
 s.close()
+
+# -- a video of more than 4 GB, with a break in the middle
+if shutil.disk_usage(WORK).free > 16 << 30:
+    large = os.path.join(WORK, "large")
+    os.makedirs(large)
+    block, h, size = random.Random(5).randbytes(8 << 20), hashlib.sha256(), 0
+    with open(os.path.join(large, "IMG_9000.MOV"), "wb") as f:
+        while size < 4400 << 20:
+            b = size.to_bytes(8) + block[8:]
+            f.write(b), h.update(b)
+            size += len(b)
+    s, lines, began = serve("large there", keep="plain"), [], time.monotonic()
+    port = s.port
+    p = send(s.pair(), "fastest", background=True, folder=large)
+    part = os.path.join(WORK, "large there", phone.COMING)
+    while time.monotonic() < began + 120 and not any(os.path.getsize(os.path.join(part, f)) > 2200 << 20 for f in (os.listdir(part) if os.path.isdir(part) else [])):
+        time.sleep(.02)
+    s.close()
+    time.sleep(1)
+    s = serve("large there", port, keep="plain")
+    r = [l.split("\t") for l in p.communicate(timeout=300)[0].splitlines()]
+    memory = next((int(e[1]) for e in r if e[0] == "memory"), 1 << 40)
+    print(f"      {size / 1e9:.1f} GB in {time.monotonic() - began:.0f} s, sent {sent(r) / 1e9:.2f} GB, with {memory / 1e6:.0f} MB of memory")
+    check("without needing much memory", memory < 200e6, memory)
+    there = [os.path.join(d, f) for d, _, fs in os.walk(os.path.join(WORK, "large there")) for f in fs]
+    with open(there[0], "rb") as f:
+        same = hashlib.file_digest(f, "sha256").hexdigest() == h.hexdigest()
+    check("a video of more than 4 GB arrives exactly, with a break in the middle", p.returncode == 0 and same and len(there) == 1 and size <= sent(r) < size + (100 << 20), (p.returncode, same, there, sent(r), r[-4:]))
+    s.close()
 check("no problem was told", not [x for x in told if x[0] == "problem" and "sends the original" not in x[1]], [x for x in told if x[0] == "problem"])
 shutil.rmtree(WORK, ignore_errors=True)
 print(f"{good} passed, {bad} failed")

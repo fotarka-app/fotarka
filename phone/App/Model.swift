@@ -37,6 +37,7 @@ final class Model: ObservableObject {
         kept = (try? JSONDecoder().decode(Kept.self, from: Data(contentsOf: folder.appendingPathComponent("settings.json")))) ?? Kept()
         ledger = (try? JSONDecoder().decode(Ledger.self, from: Data(contentsOf: folder.appendingPathComponent("sent.json")))) ?? Ledger()
         if kept.name.isEmpty { kept.name = UIDevice.current.name }
+        try? fm.removeItem(at: temporary) // if iOS ended the app while it was sending
     }
 
     private func save() {
@@ -243,7 +244,7 @@ final class Run: ObservableObject {
             (total, size) = (pieces.count, pieces.reduce(0) { $0 + max($1.size, 1) })
             text = pieces.isEmpty ? "There is nothing to send." : ""
             let s = Sender(computer, choices, device: device, name: name, plan: plan, folder: folder) { [weak self] n in self?.hear(n) }
-            s.threads = { ProcessInfo.processInfo.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue ? 2 : 0 } // it is getting hot
+            s.threads = { Engine.threads(hot: ProcessInfo.processInfo.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue) } // it is getting hot
             if !pieces.isEmpty {
                 do { try await s.run(pieces) } catch is CancellationError {} catch { self.error = error.localizedDescription }
             }

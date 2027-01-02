@@ -24,6 +24,8 @@ if args.count == 2, args[1] == "plan" {
     s.sent(2_000_000, seconds: 1)
     s.packed("jpg", size: 100_000_000, left: 80_000_000, seconds: 500)
     check("nor if this device is slower than the network", !s.packHere("a.jpg", size: 5_000_000, way: .automatic))
+    check("with little memory fewer parts work at once", Engine.fitting(1_250_000_000, cores: 6) == 4 && Engine.fitting(3_000_000_000, cores: 6) == 6 && Engine.fitting(600_000_000, cores: 6) == 1)
+    check("and with too little nothing is packed here", Engine.fitting(500_000_000, cores: 6) == nil)
     exit(good ? 0 : 1)
 }
 if args.count > 2, args[1] == "qr" { // can the camera's own reader read our codes?
@@ -54,6 +56,9 @@ let sender = Sender(computer, choices, device: ProcessInfo.processInfo.environme
 let work = Task {
     do { try await sender.run(pieces) } catch { print("error\t\(error.localizedDescription)"); exit(3) }
     print(String(format: "sent\t%lld\t%.2f", total, Date().timeIntervalSince(began)))
+    var used = rusage()
+    getrusage(RUSAGE_SELF, &used)
+    print("memory\t\(used.ru_maxrss)")
     if ProcessInfo.processInfo.environment["SURE"] != nil {
         for n in names {
             let u = top.appendingPathComponent(n)
