@@ -2,11 +2,13 @@
 import collections, os, queue, sys, threading, time, tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 from PIL import ImageTk
-import phone, progress, qr, style, system
+import backup, phone, progress, qr, style, system
 from tools import Tip, Window
 
 size = style.size
 KEEP = {"fka": "Packed .fka files (smaller, can be restored exactly)", "plain": "The original files, unchanged"}
+TWICE = ", in both folders"
+NOWHERE = "nowhere: received files are only in the folder above"
 TITLE = "Receive from an iPhone or iPad"
 
 
@@ -22,7 +24,7 @@ class Hub:
         self.values, self.phones = phone.settings()
         self.values["folder"] = self.values["folder"] or first_folder()
         self.here, self.files, self.total, self.came, self.saved, self.looked, self.now = collections.Counter(), [], 0, 0, 0, 0, ""
-        self.problems, self.timer, self.last = [], None, 0
+        self.problems, self.timer, self.last, self.twice, self.copies = [], None, 0, set(), 0
         if self.values["always"]:
             root.after(1500, self.start)
 
@@ -45,8 +47,8 @@ class Hub:
             s.close()
 
     def busy(self):
-        """Is something arriving, or being packed or checked?"""
-        return bool(self.server and (self.server.busy or self.server.packs or any(l.files for l in list(self.server.links))))
+        """Is something arriving, or being packed, checked or copied?"""
+        return bool(self.server and (self.server.busy or self.server.packs or self.server.second.now or any(l.files for l in list(self.server.links))))
 
     def look(self):
         news = False
@@ -70,13 +72,18 @@ class Hub:
             elif what == "file":
                 name, path, full, sent, how = a
                 self.files.append((name, path, full, sent, how))
-                self.came += how == "new"
+                self.came += how != "have"
                 if self.window:
                     self.window.add(len(self.files) - 1)
             elif what == "smaller":
                 self.saved += a[1] - a[2]
                 if self.window:
                     self.window.smaller(a[0], a[2])
+            elif what == "copied":
+                self.twice.update((a[0], a[0] + ".fka") if a[1] else ())
+                self.copies += bool(a[1])
+                if self.window:
+                    self.window.copied(a[0])
             elif what == "looking":
                 self.looked = a[0]
             elif what == "paired" and self.window:
@@ -150,7 +157,31 @@ class Receive(Window):
         e.pack(side="left", fill="x", expand=True, padx=6)
         style.path_field(e, self.folder)
         ttk.Button(row, text="Choose...", command=self.choose).pack(side="left")
+        known = ttk.Menubutton(row, text="Favourites and recent")
+        self.known = tk.Menu(known, tearoff=False, postcommand=self.fill_known)
+        known.configure(menu=self.known)
+        known.pack(side="left", padx=(6, 0))
         ttk.Button(row, text="Open", command=lambda: self.hub.server and self.hub.server.there() and system.open_file(self.folder.get())).pack(side="left", padx=(6, 0))
+        row = ttk.Frame(self.body)
+        row.pack(fill="x", pady=2)
+        ttk.Label(row, text="Also copy to:").pack(side="left")
+        self.second = tk.StringVar(self)
+        e = ttk.Entry(row, textvariable=self.second, state="readonly")
+        e.access_name = "Second folder for received files"
+        e.pack(side="left", fill="x", expand=True, padx=6)
+        style.path_field(e, self.second)
+        ttk.Button(row, text="Choose...", command=self.choose_second).pack(side="left")
+        self.no_second = ttk.Button(row, text="Don't copy", command=self.stop_second)
+        self.no_second.pack(side="left", padx=(6, 0))
+        row = ttk.Frame(self.body)
+        row.pack(fill="x", pady=(0, 2))
+        self.both = tk.StringVar(self, str(hub.values["both"]))
+        self.both_box = ttk.Checkbutton(row, text="The phone may only delete what is in both folders", variable=self.both, onvalue="1", offvalue="0")
+        self.both_box.pack(side="left")
+        self.copying = ttk.Label(row, style="Grey.TLabel", anchor="e")
+        self.copying.live = True
+        self.copying.pack(side="right", fill="x", expand=True, padx=(12, 0))
+        self.copying.bind("<Configure>", lambda e: self.copying.configure(wraplength=max(200, e.width - 4)))
         row = ttk.Frame(self.body)
         row.pack(fill="x", pady=2)
         ttk.Label(row, text="Keep:").pack(side="left")
@@ -170,7 +201,7 @@ class Receive(Window):
         self.clear_also.pack(side="right", padx=6)
 
         # -- what came
-        self.tree = self.table(self.body, (("Device", 130), ("Original", 90), ("Sent", 90), ("Result", 190)), ("File", 340), 4, "browse")
+        self.tree = self.table(self.body, (("Device", 130), ("Original", 90), ("Sent", 90), ("Result", 215)), ("File", 315), 4, "browse")
         self.tip = Tip(self.tree, lambda row, column: self.hub.files[int(row)][1] if column == "#0" else "")
         self.tree.bind("<Double-1>", lambda e: self.reveal())
         for k in range(max(0, len(hub.files) - 500), len(hub.files)):
@@ -195,10 +226,11 @@ class Receive(Window):
         ttk.Button(row, text="Close", command=self.destroy).pack(side="right")
 
         for var, do in ((self.keep, lambda: dict(keep=self.keep.get())), (self.sort, lambda: dict(sort=next(k for k, v in phone.SORTS.items() if v == self.sort.get()))),
-                        (self.always, lambda: dict(always=int(self.always.get())))):
+                        (self.always, lambda: dict(always=int(self.always.get()))), (self.both, lambda: dict(both=int(self.both.get())))):
             style.follow(self, var, lambda *_, do=do: self.change(**do()))
         self.protocol("WM_DELETE_WINDOW", self.destroy)
         hub.start()
+        self.show_second()
         self.list_devices()
         self.ask_windows()
         if hub.phones:
@@ -280,8 +312,71 @@ class Receive(Window):
     # -- folders
     def choose(self):
         if d := filedialog.askdirectory(parent=self, initialdir=self.folder.get() or None):
-            self.folder.set(os.path.normpath(d))
-            self.change(folder=os.path.normpath(d))
+            self.use(os.path.normpath(d))
+
+    def use(self, folder):
+        """Another main folder."""
+        v = self.hub.values
+        if v["copy"] and (why := backup.wrong(dict(here=folder, there=v["copy"]))):
+            return messagebox.showwarning(TITLE, f"{folder}\n\nThis folder can't be used together with the second one, {v['copy']}.\n\n{why}", parent=self)
+        self.folder.set(folder)
+        self.change(**phone.main_folder(v, folder))
+
+    def fill_known(self):
+        """The menu, each time it is opened."""
+        m, v, now = self.known, self.hub.values, self.folder.get()
+        like = lambda f, all: any(system.same(f) == system.same(g) for g in all)
+        m.delete(0, "end")
+        if like(now, v["favourites"]):
+            m.add_command(label="Remove this folder from the favourites", command=lambda: self.change(favourites=[f for f in v["favourites"] if system.same(f) != system.same(now)]))
+        else:
+            m.add_command(label="Add this folder to the favourites", command=lambda: self.change(favourites=v["favourites"] + [now]))
+        recent = [f for f in v["recent"] if not like(f, v["favourites"] + [now])]
+        for title, all in (("Favourites", sorted(v["favourites"], key=str.lower)), ("Recent", recent)):
+            if all:
+                m.add_separator()
+                m.add_command(label=title, state="disabled")
+                for f in all:
+                    m.add_command(label=("\u2713 " if like(f, [now]) else "    ") + f, command=lambda f=f: self.use(f))
+        if recent:
+            m.add_separator()
+            m.add_command(label="Clear the recent folders", command=lambda: self.change(recent=[]))
+
+    def choose_second(self):
+        v = self.hub.values
+        d = filedialog.askdirectory(parent=self, initialdir=v["copy"] or None, title="Where should received files also go? For example to a folder on your server")
+        if not d:
+            return
+        d = os.path.normpath(d)
+        pair = dict(here=self.folder.get(), there=d)
+        if why := backup.wrong(pair):
+            return messagebox.showwarning(TITLE, f"{d}\n\n{why}", parent=self)
+        if backup.one_drive(pair) and not messagebox.askyesno(TITLE, f"{d}\n\nThis is on the same drive as the main folder. If this drive fails, both copies are gone.\n\nUse it anyway?", parent=self):
+            return
+        self.change(copy=d)
+        self.show_second()
+        if s := self.hub.server:
+            self.later(lambda: s.second.missing(s.halt), lambda found: self.ask_rest(s, d, found))
+
+    def ask_rest(self, s, folder, found):
+        """What is in the main folder already doesn't go there by itself."""
+        if found and self.hub.server is s and self.hub.values["copy"] == folder and messagebox.askyesno(
+                TITLE, f"From now on, everything that a phone sends is also copied to {folder}.\n\nThe main folder already contains {len(found)} file(s) ({size(sum(n for _, n in found))}) that aren't there. Copy them too?", parent=self):
+            s.second.add(*(p for p, _ in found))
+
+    def stop_second(self):
+        s = self.hub.server
+        n = len(s.second.todo) if s else 0
+        if n and not messagebox.askyesno(TITLE, f"{n} file(s) haven't been copied yet.\n\nStop copying? What is there already stays.", parent=self):
+            return
+        self.change(copy="")
+        self.show_second()
+
+    def show_second(self):
+        c = self.hub.values["copy"]
+        self.second.set(c or NOWHERE)
+        for b in (self.no_second, self.both_box):
+            b.configure(state="normal" if c else "disabled")
 
     def add_also(self):
         if d := filedialog.askdirectory(parent=self, title="Where else may files be that the phone doesn't have to send again?"):
@@ -296,8 +391,8 @@ class Receive(Window):
     # -- what comes
     def add(self, k):
         name, path, full, sent, how = self.hub.files[k]
-        text = "was here already" if how == "have" else "safe" if sent >= full else f"safe, {100 - 100 * sent / max(full, 1):.0f}% less to send"
-        self.tree.insert("", 0, iid=str(k), text=os.path.basename(path), values=(name, size(full), size(sent) if how == "new" else "-", text))
+        text = "was here already" if how == "have" else "copied from a folder here" if how == "put" else "safe" if sent >= full else f"safe, {100 - 100 * sent / max(full, 1):.0f}% less to send"
+        self.tree.insert("", 0, iid=str(k), text=os.path.basename(path), values=(name, size(full), size(sent) if how == "new" else "-", text + (TWICE if path in self.hub.twice else "")))
         if len(rows := self.tree.get_children()) > 2000:
             self.tree.delete(rows[-1])
 
@@ -307,7 +402,15 @@ class Receive(Window):
                 name, _, full, sent, how = self.hub.files[k]
                 self.hub.files[k] = (name, path + ".fka", full, sent, how)
                 if self.tree.exists(str(k)):
-                    self.tree.item(str(k), text=os.path.basename(path) + ".fka", values=(name, size(full), *((size(sent), f"safe, now {size(now)}") if how == "new" else ("-", "was here already"))))
+                    self.tree.item(str(k), text=os.path.basename(path) + ".fka", values=(name, size(full), *((size(sent) if how == "new" else "-", f"safe, now {size(now)}") if how != "have" else ("-", "was here already"))))
+
+    def copied(self, path):
+        """It is in the second folder too."""
+        for k in range(len(self.hub.files) - 1, max(-1, len(self.hub.files) - 3000), -1):
+            if self.hub.files[k][1] in (path, path + ".fka") and self.tree.exists(str(k)):
+                v = self.tree.item(str(k), "values")
+                if not v[3].endswith(TWICE):
+                    self.tree.item(str(k), values=(*v[:3], v[3] + TWICE))
 
     def reveal(self):
         if s := self.tree.selection():
@@ -337,6 +440,13 @@ class Receive(Window):
             text = f"Packing {s.packs} received file(s)" if s.packs else "Ready. Open Fotarka on your phone." if h.phones else "Ready for a phone to pair."
         if self.status["text"] != text:
             self.status["text"] = text
+        text, bad = "", False
+        if s and h.values["copy"]:
+            n = len(s.second.todo)
+            bad = bool(s.second.trouble)
+            text = (s.second.trouble + (f"  ({n} waiting)" if n > 1 else "")) if bad else f"Copying, {n} to go" if n else f"{h.copies} file(s) copied there, none waiting." if h.copies else ""
+        if self.copying["text"] != text:
+            self.copying.configure(text=text, style="Warn.TLabel" if bad else "Grey.TLabel")
         if news or not self.more["text"]:
             parts = [f"{h.came} file(s) received"] if h.came else []
             parts += [f"{size(h.total)} came over the network"] if h.total else []
@@ -349,8 +459,8 @@ class Receive(Window):
 
     def destroy(self):
         h = self.hub
-        if not h.values["always"] and h.busy() and not messagebox.askyesno(TITLE, "Files are still arriving or being packed.\n\nStop receiving? The phone keeps what hasn't arrived, and continues from there the next time. "
-                                                                           "Files that arrived and aren't packed yet are safe, and get packed the next time.", parent=self):
+        if not h.values["always"] and h.busy() and not messagebox.askyesno(TITLE, "Files are still arriving, or being packed or copied.\n\nStop receiving? The phone keeps what hasn't arrived, and continues from there the next time. "
+                                                                           "Files that arrived and aren't packed or copied yet are safe here, and that is done the next time.", parent=self):
             return
         h.window = None
         if h.server:

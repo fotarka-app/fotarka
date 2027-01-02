@@ -17,7 +17,7 @@ HERE = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
 EXE = os.path.join(HERE, system.FKA)
 DRAGGER = os.path.join(HERE, "fotarka-drag.exe")
 OPENER = os.path.join(HERE, "fotarka-open.exe")
-TITLE = "Fotarka 1.19.1"
+TITLE = "Fotarka 1.20.0"
 PHOTOS = (*options.RAWS, *options.KINDS["take_jpeg"], *options.KINDS["take_other"])
 VIDEOS = options.KINDS["take_video"]
 DOWNLOADS = "https://github.com/fotarka-app/fotarka/releases/latest"
@@ -1402,7 +1402,7 @@ class App:
         if self.helper:
             options.hush(self.helper)
         if not self.proc:
-            if self.hub.busy() and not messagebox.askyesno(TITLE, "Files from a phone are still arriving or being packed.\n\nStop and close? The phone continues from there the next time. Files that arrived are safe."):
+            if self.hub.busy() and not messagebox.askyesno(TITLE, "Files from a phone are still arriving, or being packed or copied.\n\nStop and close? The phone continues from there the next time. Files that arrived are safe."):
                 return
             self.leave()
         elif not self.closing and messagebox.askyesno(TITLE, self.close_text()):

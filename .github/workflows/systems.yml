@@ -76,7 +76,7 @@ jobs:
       - name: Receiving from a phone
         if: success() || failure()
         timeout-minutes: 8
-        run: FOTARKA_EXE="$PWD/program" python -u tests/test_phone.py | grep -v "^PASS"
+        run: for t in phone phone_folders; do FOTARKA_EXE="$PWD/program" python -u tests/test_$t.py | grep -v "^PASS"; [ ${PIPESTATUS[0]} = 0 ] || exit 1; done
       - name: Tests of the program
         if: (success() || failure()) && runner.os == 'macOS'
         run: |

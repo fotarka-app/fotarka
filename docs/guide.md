@@ -191,6 +191,20 @@ The backup does not start by itself. One backup is not enough for things you can
 
 After that, choose what to send in the app. The window has to be open, or **Receive whenever Fotarka is open** switched on. Otherwise nothing listens.
 
+**Where the files go:**
+
+- **The main folder** is the one under "Save in" on the computer. **Favourites and recent** lists the folders that you marked and the last ten that you used, so you can change it with two clicks.
+- **In the app, "Save in" chooses a folder in the main folder,** or makes a new one. Files then go exactly there. With "Automatic", the computer makes a folder for each device, and folders for the months or days. The app only sees the names of the folders in the main folder, and nothing outside it.
+- If a file is already in another folder on the computer, the computer copies it to the folder that you chose. It isn't sent again. You can switch this off in the app.
+
+**A second copy on a server:** choose a folder under **Also copy to**, for example on your server. The phone still sends each file only once, and the computer makes the copy.
+
+- The copies go into a folder with the same name as the main folder, with the same folders in it. They are packed if the files on the computer are packed.
+- Each copy is read again from the server and compared. Nothing on the server is ever overwritten or deleted.
+- If the server is off, the files wait on a list. They are copied when the server is there again and this window is open, or Fotarka if it receives without the window.
+- Files that were in the main folder before are only copied if you say yes when Fotarka asks.
+- **The phone may only delete what is in both folders** is on at first. "Free up space here" in the app then also has the copy on the server read completely.
+
 **How to send** is a choice in the app:
 
 | Choice | What it does |

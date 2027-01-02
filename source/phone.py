@@ -6,7 +6,7 @@ the phone only talks to the computer with that certificate, and we only listen t
 A message is: the length of its words and of its data (4 bytes each, the first one is the highest), the words as JSON, the data. Every question has a number "n", and the answer
 has the same one: answers come when they are ready, not in order. A file gets its name only when it is complete and was read again from the disk."""
 import base64, collections, contextlib, ctypes, hashlib, hmac, json, os, queue, re, secrets, select, shutil, socket, ssl, struct, subprocess, tempfile, threading, time, urllib.parse, uuid
-import options, system
+import backup, copies, options, system
 from backup import digest, long
 from catalogue import original
 from system import HIDE, WINDOWS
@@ -19,11 +19,14 @@ DEVICES = os.path.join(options.FOLDER, "phones.json")
 KEY = os.path.join(options.FOLDER, "phone_key.pem")
 INDEX = os.path.join(options.FOLDER, "phone_index.tsv")
 TODO = os.path.join(options.FOLDER, "phone_todo.tsv")
+CAME = os.path.join(options.FOLDER, "phone_received.txt")
 COMING = "Fotarka incoming"  # the folder for what isn't complete yet, in the folder for received files
 WORDS, DATA = 1 << 20, 16 << 20  # the largest message
 WAIT = 600  # seconds that a code for pairing works
 SORTS = {"month": "A folder for each month", "day": "A folder for each day", "one": "All in one folder"}
-SETTINGS = dict(folder="", keep="fka", sort="month", also=[], always=0, port=PORT)
+SETTINGS = dict(folder="", keep="fka", sort="month", also=[], always=0, port=PORT, copy="", both=1, recent=[], favourites=[])
+CAN = ["folders", "put", "copy"]  # what older versions don't do. The phone asks before it uses them
+RECENT = 10
 
 
 # -- who we are: a certificate that we sign ourselves. The phone knows its checksum, so nobody else has to vouch for it.
@@ -138,17 +141,31 @@ def addresses():
 
 
 # -- what is kept between two times
+def fresh(v):
+    return list(v) if isinstance(v, list) else v
+
+
+def main_folder(values, folder):
+    """The settings that change when this becomes the main folder. The one before is remembered."""
+    out = []
+    for f in [folder, values["folder"], *values["recent"]]:
+        if f and not any(system.same(f) == system.same(g) for g in out):
+            out.append(f)
+    return dict(folder=folder, recent=out[:RECENT])
+
+
 def settings():
     try:
         with open(DEVICES, encoding="utf-8") as f:
             d = json.load(f)
-        s = {k: v if type(d.get("settings", {}).get(k)) is not type(v) else d["settings"][k] for k, v in SETTINGS.items()}
+        s = {k: fresh(v) if type(d.get("settings", {}).get(k)) is not type(v) else d["settings"][k] for k, v in SETTINGS.items()}
+        s.update({k: [f for f in v if isinstance(f, str) and f] for k, v in s.items() if isinstance(v, list)})
         return s, [p for p in d["phones"] if all(isinstance(p[k], str) for k in ("id", "name", "key"))]
     except (ValueError, TypeError, KeyError, AttributeError):  # damaged: kept, not written over
         options.aside(DEVICES)
     except OSError:
         pass
-    return dict(SETTINGS, also=[]), []
+    return {k: fresh(v) for k, v in SETTINGS.items()}, []
 
 
 def save(values, phones):
@@ -168,6 +185,16 @@ def clean(name, other="file"):
             return other
     name = (stem + end).lstrip(".") or other
     return "_" + name if name.split(".")[0].strip().lower() in RESERVED else name
+
+
+def allowed(name):
+    """Can this be the name of a folder that a phone chooses? One name only, and none that leads somewhere else or that is ours."""
+    try:
+        name.encode()
+    except UnicodeEncodeError:
+        return False
+    return name not in ("", ".", "..") and not re.search(r'[\x00/\\]', name) and not (WINDOWS and (re.search(r'[\x01-\x1f<>:"|?*]', name) or name[-1] in ". ")) \
+        and system.loose(name) != system.loose(COMING) and name.lower() not in options.CACHE_NAMES
 
 
 def digests(path):
@@ -231,10 +258,12 @@ class Index:
         with contextlib.suppress(OSError):
             options.write(INDEX, text, "surrogatepass")
 
-    def find(self, size, sha):
-        """Where this original is, or None. What has changed since is looked at again; only files with the right size are ever read."""
+    def find(self, size, sha, folder=None):
+        """Where this original is, or None. What has changed since is looked at again; only files with the right size are ever read. `folder`: only directly in this one."""
         with self.lock:
             paths = sorted(self.sizes.get(size, ()))
+        if folder:
+            paths = [p for p in paths if system.same(os.path.dirname(p)) == system.same(folder)]
         for p in paths:
             try:
                 s, e = os.stat(long(p)), self.files.get(p)
@@ -272,6 +301,7 @@ class Server:
         self.procs, self.packs, self.turn = set(), 0, threading.Lock()  # turn: one check at a time uses all threads
         self.socket = self.listen(host)
         self.port = self.socket.getsockname()[1]
+        self.came, self.second = copies.Places(CAME), copies.Second(self)
         self.socket.settimeout(.2)  # closing it doesn't wake a thread that waits for it on every system
         self.door = threading.Thread(target=self.accept, daemon=True)
         self.door.start()
@@ -293,6 +323,7 @@ class Server:
     def close(self):
         self.open, self.index.stop = False, True
         self.halt.set()
+        self.second.wake.set(), self.second.again.set()
         self.door.join(2)
         with self.lock:
             links, procs = list(self.links), list(self.procs)
@@ -321,8 +352,13 @@ class Server:
         """Other settings, from now on."""
         with self.lock:
             again = any(values.get(k, self.values[k]) != self.values[k] for k in ("folder", "also"))
+            if again:  # what is in the folder before can still be asked for
+                with self.index.lock:
+                    self.came.put(*((size, sha, p) for p, (_, _, size, sha) in self.index.files.items() if sha))
             self.values.update(values)
             self.keep()
+        if "copy" in values:
+            self.second.change()
         if again:
             self.index.stop = True
             self.index = Index(lambda n: self.tell("looking", n))
@@ -445,13 +481,15 @@ class Server:
 
     # -- names
     def spot(self, phone, m):
-        """The folder for a file."""
+        """The folder for a file: the one that the phone chose, or one for this phone and for its date."""
         try:
             t = time.localtime(max(0, min(float(m.get("date") or 0), 32503680000)) or time.time())
         except (OSError, OverflowError, ValueError, TypeError):
             t = time.localtime()
+        if m["in"]:
+            return m["in"]
         how = self.values["sort"]
-        return os.path.join(self.folder, clean(phone["name"], "iPhone"), *([time.strftime("%Y-%m", t)] if how in ("month", "day") else []), *([time.strftime("%Y-%m-%d", t)] if how == "day" else []))
+        return os.path.join(m["top"], clean(phone["name"], "iPhone"), *([time.strftime("%Y-%m", t)] if how in ("month", "day") else []), *([time.strftime("%Y-%m-%d", t)] if how == "day" else []))
 
     def name(self, phone, m):
         """A name that is free, and is ours from now on. If it needs a number, the other files of the same photo get the same one. None: exactly this file has this name already."""
@@ -483,6 +521,107 @@ class Server:
                 return p, None
         raise Refused("There is no free name for this file.")
 
+    # -- folders that the phone chooses in the main one
+    def inside(self, into):
+        """The full path of such a folder. `into`: the names that lead to it. It has to be there, and it can't be anywhere else."""
+        if not isinstance(into, list) or len(into) > 40 or not all(isinstance(x, str) for x in into):
+            raise Refused("The computer doesn't understand this folder.")
+        if not self.there():
+            raise Refused("The folder for received files can't be reached on the computer.")
+        path = self.folder
+        for x in into:
+            path = os.path.join(path, x)
+            if not allowed(x) or os.path.islink(long(path)) or os.path.isjunction(long(path)):
+                raise Refused("The computer can't save in this folder.")
+        if not os.path.isdir(long(path)):
+            raise Refused(f"The folder \"{' / '.join(into)}\" isn't in \"{self.root()}\" on the computer. Choose another one.")
+        return path
+
+    def root(self):
+        """What the main folder is called."""
+        return re.split(r"[\\/]" if WINDOWS else "/", self.folder.rstrip("\\/"))[-1] or self.folder
+
+    def folders(self, into):
+        """What a phone sees of the main folder: only the names of the folders in it."""
+        names, room = [], WORDS - 50000
+        with os.scandir(long(self.inside(into))) as d:
+            for e in d:
+                with contextlib.suppress(OSError):
+                    if e.is_dir(follow_symlinks=False) and not e.is_junction() and allowed(e.name) and not e.name.startswith(".") and not (WINDOWS and e.stat(follow_symlinks=False).st_file_attributes & 6):
+                        names.append(e.name)
+        names.sort(key=lambda n: [(0, int(x), "") if x.isdecimal() else (1, 0, x) for x in re.split(r"(\d+)", n.lower())])
+        out = []
+        for n in names:
+            room -= len(json.dumps(n)) + 2
+            if room < 0 or len(out) == 5000:
+                break
+            out.append(n)
+        return dict(ok=True, root=self.root(), names=out, more=len(out) < len(names))
+
+    def make(self, into, name):
+        """A new folder there. If there is one with this name already, it is that one."""
+        top, n = self.inside(into), clean(name, "")
+        if not n or not allowed(n):
+            raise Refused("A folder can't have this name.")
+        with os.scandir(long(top)) as d:
+            there = next((e for e in d if system.loose(e.name) == system.loose(n)), None)
+        if there and not (there.is_dir(follow_symlinks=False) and not there.is_junction()):
+            raise Refused(f"There is a file called \"{there.name}\" already.")
+        if not there:
+            os.mkdir(long(os.path.join(top, n)))
+        return dict(ok=True, name=there.name if there else n, there=bool(there))
+
+    def put(self, phone, m):
+        """A file that is on this computer already also gets a place in the folder that the phone chose, without being sent. have=False: it has to be sent."""
+        size, sha = m.get("size"), str(m.get("sha", ""))
+        if type(size) is not int or not re.fullmatch("[0-9a-f]{64}", sha) or not m.get("name"):
+            raise Refused("The computer doesn't understand this file.")
+        self.ready()
+        m = dict(m, size=size, sha=sha, top=self.folder)
+        m["in"] = self.inside(m.get("into"))
+        for _ in range(3):  # the one that is here may just be getting packed
+            if p := self.index.find(size, sha, m["in"]):
+                self.tell("file", phone["name"], p, size, 0, "have")
+                return dict(ok=True, have=True, name=os.path.basename(p))
+            p = self.index.find(size, sha)
+            if not p:
+                break
+            to, there = self.name(phone, m)
+            if there:
+                self.tell("file", phone["name"], there, size, 0, "have")
+                return dict(ok=True, have=True, name=os.path.basename(there))
+            done = to + (os.path.splitext(p)[1] if options.packed(p) else "")
+            try:
+                h = backup.copy(p, done, self.halt)[2]
+                if (original(long(done)) if options.packed(p) else (size, h)) != (size, sha):  # it isn't what it was any more
+                    options.gone(long(done))
+                    self.index.drop(p)
+                    continue
+                self.stored(done, size, sha)
+            except backup.Stopped:
+                raise Refused("The computer stopped receiving.") from None
+            except FileNotFoundError:
+                continue
+            finally:
+                self.free(to)
+            self.tell("file", phone["name"], done, size, 0, "put")
+            if self.values["keep"] == "fka" and not options.packed(done):
+                self.later(done)
+            else:
+                self.second.add(done)
+            return dict(ok=True, have=True, name=os.path.basename(done))
+        return dict(ok=True, have=False)
+
+    def ready(self):
+        """Waits until it is known what is here."""
+        while not self.index.ready.wait(1):
+            if self.halt.is_set():
+                raise Refused("The computer stopped receiving.")
+
+    def stored(self, path, size, sha):
+        self.index.put(path, os.stat(long(path)), size, sha)
+        self.came.put((size, sha, path))
+
     def free(self, path):
         with self.lock:
             self.taken.discard(system.loose(path))
@@ -496,7 +635,9 @@ class Server:
             raise Refused("The computer doesn't understand this file.")
         if not self.there():
             raise Refused("The folder for received files can't be reached on the computer.")
-        place = os.path.join(self.folder, COMING)
+        m = dict(m, top=self.folder)  # (also when another folder is chosen while it arrives)
+        m["in"] = self.inside(m["into"]) if m.get("into") is not None else None
+        place = os.path.join(m["top"], COMING)
         part = os.path.join(place, whole + (".fka" if packed else ".part"))
         with self.lock:
             job = self.told.get(part)
@@ -569,6 +710,8 @@ class Server:
             done = self.store_packed(c, to) if m["packed"] else self.store_plain(c, to)
         finally:
             self.free(to)
+        if m["packed"] or self.values["keep"] != "fka":  # the others when they are packed
+            self.second.add(done)
         self.tell("file", c.phone["name"], done, m["size"], m["bytes"], "new")
         return dict(ok=True, name=os.path.basename(done))
 
@@ -584,7 +727,7 @@ class Server:
             raise Refused("The disk of the computer returned different data. Check this disk.")
         self.dated(c.part, m)
         system.rename_new(long(c.part), long(to))
-        self.index.put(to, os.stat(long(to)), m["size"], m["sha"])
+        self.stored(to, m["size"], m["sha"])
         if self.values["keep"] == "fka":
             self.later(to)
         return to
@@ -623,7 +766,7 @@ class Server:
             self.dated(c.part, m)
             system.rename_new(long(c.part), long(to))
             self.record(to, m["size"])
-        self.index.put(to, os.stat(long(to)), m["size"], m["sha"])
+        self.stored(to, m["size"], m["sha"])
         return to
 
     def again(self, why):
@@ -654,12 +797,14 @@ class Server:
                 if os.path.isfile(long(p)):
                     threading.Thread(target=self.later, args=(p,)).start()
         while path := self.packing.get():
+            now = path
             try:
-                self.pack(path)
+                now = self.pack(path) or path
             except Refused:
                 return  # it stays on the list
             except Exception as e:
                 self.tell("problem", f"{os.path.basename(path)} stays as it is: {getattr(e, 'strerror', None) or e}")
+            self.second.add(now)  # first: it is always on one of the two lists
             with self.lock:
                 self.packs -= 1
             self.forget(path)
@@ -687,29 +832,35 @@ class Server:
         now = os.stat(long(path))
         if (now.st_size, now.st_mtime_ns) != (was.st_size, was.st_mtime_ns) or original(long(new)) != (was.st_size, sha):
             return  # somebody is working on it: both stay
-        self.index.put(new, os.stat(long(new)), was.st_size, sha)
+        self.stored(new, was.st_size, sha)
         os.unlink(long(path))
         self.index.drop(path)
         self.tell("smaller", path, was.st_size, os.path.getsize(long(new)))
+        return new
+
+    def right(self, path, size, sha):
+        """Is this file, or what is packed in it, exactly this original? All of it is read from the disk again, and restored if it is packed."""
+        if not options.packed(path):
+            return os.path.getsize(long(path)) == size and digests(path) == sha
+        with self.turn:
+            return original(long(path)) == (size, sha) and any(e[0] == "ok" for e in self.fka("check", path))
 
     def sure(self, m):
-        """The phone wants to delete its own file. Reads everything again from the disk, and restores it if it is packed."""
+        """The phone wants to delete its own file. Reads everything again from the disk, here and, if that is wanted, in the second folder."""
+        size, sha = m["size"], m["sha"]
         for _ in range(2):  # it may just be getting packed
-            p = self.index.find(m["size"], m["sha"])
-            if not p:
-                continue
+            p = self.index.find(size, sha) or self.came.get(size, sha)
             try:
-                if options.packed(p):
-                    with self.turn:
-                        good = original(long(p)) == (m["size"], m["sha"]) and any(e[0] == "ok" for e in self.fka("check", p))
-                else:
-                    good = digests(p) == m["sha"]
-                if good:
+                if p and self.right(p, size, sha):
+                    if self.values["both"] and self.values["copy"]:
+                        if why := self.second.sure(p, size, sha):
+                            return dict(ok=False, why=why)
                     return dict(ok=True, name=os.path.basename(p))
-                self.index.drop(p)
             except OSError:
+                pass
+            if p:
                 self.index.drop(p)
-        return dict(ok=False, why="The computer doesn't have this file, or can't read it.")
+        return dict(ok=False, why="The computer doesn't have this file any more, or can't read it.")
 
 
 class Again(Refused):
@@ -984,7 +1135,9 @@ class Link:
             free = shutil.disk_usage(long(self.server.folder)).free if self.server.there() else 0
         except OSError:
             free = 0
-        return dict(ready=bool(free), free=free, keep=v["keep"], looking=not self.server.index.ready.is_set(), packing=self.server.packs)
+        s = self.server
+        return dict(ready=bool(free), free=free, keep=v["keep"], looking=not s.index.ready.is_set(), packing=s.packs, can=CAN, root=s.root(), sort=v["sort"],
+                    copy=v["copy"], both=bool(v["both"] and v["copy"]), copies=len(s.second.todo))
 
     def do(self, m, data):
         s, n, what = self.server, m.get("n"), m.get("do")
@@ -1004,7 +1157,7 @@ class Link:
             elif what == "end":
                 c = self.files.pop(m["id"])
                 if isinstance(c, Waiting):
-                    threading.Thread(target=self.wait, args=(n, c.job), daemon=True).start()
+                    threading.Thread(target=self.wait, args=(n, c), daemon=True).start()
                 else:
                     with s.lock:
                         s.busy[c.part].ending = True
@@ -1020,6 +1173,12 @@ class Link:
             elif what == "sure":
                 f = dict(size=int(m["size"]), sha=str(m["sha"]))
                 later(lambda: s.sure(f))
+            elif what == "folders":
+                later(lambda: s.folders(m.get("into", [])))
+            elif what == "make":
+                later(lambda: s.make(m.get("into", []), m.get("name", "")))
+            elif what == "put":
+                later(lambda: s.put(self.phone, m))
             elif what == "state":
                 self.answer(n, dict(ok=True, **self.state()))
             else:
@@ -1029,15 +1188,18 @@ class Link:
         except OSError as e:
             self.answer(n, dict(ok=False, why=f"The computer can't save it: {e.strerror or e}", stop=e.errno == 28))
 
-    def wait(self, n, job):
+    def wait(self, n, c):
+        job = c.job
         while not job.done.wait(.5):
             if self.sock.over or self.server.halt.is_set():
                 return
-        self.answer(n, dict(job.out, have=True) if job.out["ok"] and (job.link is self or job.phone != self.phone["id"]) else job.out)
+        out = job.out
+        if out["ok"] and c.m.get("into") is not None and job.phone != self.phone["id"]:  # the other device may have sent it to another folder
+            out = self.server.said(lambda: self.server.put(self.phone, c.m))
+            if out["ok"] and not out["have"]:
+                out = dict(ok=False, why="It has to be sent again.")
+        self.answer(n, dict(out, have=True) if out["ok"] and (job.link is self or job.phone != self.phone["id"]) else out)
 
     def have(self, wanted):
-        s = self.server
-        while not s.index.ready.wait(1):
-            if s.halt.is_set():
-                raise Refused("The computer stopped receiving.")
-        return dict(ok=True, have=[bool(s.index.find(*w)) for w in wanted])
+        self.server.ready()
+        return dict(ok=True, have=[bool(self.server.index.find(*w)) for w in wanted])
