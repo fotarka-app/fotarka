@@ -9,7 +9,7 @@ here=$(pwd)
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' source/engine/Cargo.toml | head -1)
 name=fotarka-$version-$(uname -s | tr '[:upper:]' '[:lower:]')-$(uname -m)
 mkdir -p "dist/$name"
-cp "${CARGO_TARGET_DIR:-$here/source/engine/target}/release/fka" LICENSE README.md "dist/$name/"
+cp "${CARGO_TARGET_DIR:-$here/source/engine/target}/release/fka" LICENSE README.md setup/linux/copyright "dist/$name/"
 strip "dist/$name/fka" 2>/dev/null || true
 tar -C dist -czf "dist/$name.tar.gz" "$name"
 echo "dist/$name.tar.gz"

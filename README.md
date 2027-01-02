@@ -87,7 +87,7 @@ See [all measurements](docs/savings.md), made with about 1,300 files, including 
 
 ## Install
 
-You need 64-bit Windows 10 or 11. For Linux, there is [a first version](docs/guide.md#linux), which you have to build yourself.
+You need 64-bit Windows 10 or 11. For Ubuntu and Debian, there is [a beta](#linux-beta).
 
 1. Download `Fotarka-Setup-1.18.0.exe` from the [latest release](https://github.com/fotarka-app/fotarka/releases/latest).
 2. Run it. The installer is not signed, so Windows may warn you about an unknown publisher. If it does, choose "More info", then "Run anyway".
@@ -99,6 +99,15 @@ If you have two versions, you can choose [which one Windows uses](docs/guide.md#
 
 > [!NOTE]
 > **Fotarka no longer uses scheduled tasks.** Microsoft Defender blocked versions before 1.18.0 when they were used for scheduled tasks. You can still save tasks and start them yourself. [More about it](docs/guide.md#scheduled-work)
+
+### Linux (beta)
+
+This needs Ubuntu 24.04 or later, or Debian 13 or later, and a 64-bit Intel or AMD processor. So far, the window has only been tested on Ubuntu 26.04, so please keep another copy of your photos.
+
+1. Download `fotarka_1.18.0-3_amd64.deb` from the [Linux beta](https://github.com/fotarka-app/fotarka/releases/tag/v1.18.0-linux-beta).
+2. Open a terminal in the folder where you saved it, and run `sudo apt install ./fotarka_1.18.0-3_amd64.deb`
+
+You will find Fotarka in the app menu, and `fka` on the command line. [What is different on Linux](docs/guide.md#linux)
 
 ## Quick start
 
@@ -191,7 +200,7 @@ Many cameras already compress their photos. If yours lets you choose between unc
 <details>
 <summary><b>Does it work on macOS or Linux?</b></summary>
 
-On Linux, there is a first version, with the window and the command line. You have to [build it yourself](docs/building.md#linux), and [a few things are missing](docs/guide.md#linux). There is no version for macOS yet.
+There is [a beta for Ubuntu and Debian](#linux-beta), in which [a few things are missing](docs/guide.md#linux). There is no version for macOS yet.
 </details>
 
 <details>

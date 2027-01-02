@@ -252,7 +252,7 @@ Run `fka` without arguments to see all commands and options.
 
 ### Linux
 
-There is a first version for Linux, with the window and the command line. You have to [build it yourself](building.md#linux). It needs a 64-bit Intel or AMD processor, and has been tested on Ubuntu 26.04 with GNOME. The files are the same as on Windows: what you pack on one system can be restored exactly on the other.
+There is [a beta for Ubuntu and Debian](../README.md#linux-beta), with the window and the command line. On other systems, you have to [build it yourself](building.md#linux). It needs a 64-bit Intel or AMD processor. The window has been tested on Ubuntu 26.04 with GNOME, and the command line on Ubuntu 24.04 too. The files are the same as on Windows: what you pack on one system can be restored exactly on the other.
 
 Missing in the window on Linux:
 
